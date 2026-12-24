@@ -47,7 +47,8 @@ typedef enum {
     ZY_AST_CALL, ZY_AST_ASSIGN, ZY_AST_EXPR_STMT, ZY_AST_BLOCK,
     ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
     ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE,
-    ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER
+    ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER,
+    ZY_AST_BLUEPRINT
 } ZyAstKind;
 
 /* A single token is identified by its exact span. The parser marks the
@@ -94,7 +95,10 @@ typedef struct {
         struct { const ZyAstNode *condition, *body; } until;
         struct { ZySourceSpan name; const ZyAstNode *source, *body; } cycle;
         struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; } func;
-        ZySourceSpan module_name;                       /* USE */
+        /* Ordered base NAMEs and a BLOCK. Methods are FUNCs with an explicit
+         * first NAME parameter for this. Its uses are NAME expressions. */
+        struct { ZySourceSpan name; ZyAstList bases; const ZyAstNode *body; } blueprint;
+        ZySourceSpan module_name;                 /* USE */
     } as;
 } ZyAstSpec;
 

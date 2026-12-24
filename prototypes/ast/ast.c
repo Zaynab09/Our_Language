@@ -41,7 +41,7 @@ static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
                kind == ZY_AST_CYCLE || kind == ZY_AST_FUNC || kind == ZY_AST_EMIT ||
                kind == ZY_AST_STOP || kind == ZY_AST_SKIP || kind == ZY_AST_USE ||
                kind == ZY_AST_GIVE || kind == ZY_AST_WHEN || kind == ZY_AST_UNTIL ||
-               kind == ZY_AST_NULL;
+               kind == ZY_AST_NULL || kind == ZY_AST_BLUEPRINT;
     case ZY_CHILD_NAME:
         return kind == ZY_AST_NAME;
     case ZY_CHILD_BLOCK:
@@ -127,6 +127,14 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
             return false;
         }
         *list = &spec->as.func.params;
+        role = ZY_CHILD_NAME;
+        break;
+    case ZY_AST_BLUEPRINT:
+        if (!zy_token_span(span, spec->as.blueprint.name) ||
+            !zy_child(arena, span, spec->as.blueprint.body, ZY_CHILD_BLOCK)) {
+            return false;
+        }
+        *list = &spec->as.blueprint.bases;
         role = ZY_CHILD_NAME;
         break;
     case ZY_AST_BLOCK:

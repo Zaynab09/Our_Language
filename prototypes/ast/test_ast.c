@@ -343,6 +343,59 @@ static const ZyAstNode *zy_null_block(ZyAstArena *arena, size_t begin)
     return zy_block(arena, zy_leaf(arena, ZY_AST_NULL, begin, begin + 4));
 }
 
+static void zy_test_blueprint(void)
+{
+    const char source[] = "blueprint Dog(Animal, Pet):\n"
+                          "    func speak(this):\n"
+                          "        give this.sound\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *bases[] = {
+        zy_leaf(arena, ZY_AST_NAME, 14, 20), zy_leaf(arena, ZY_AST_NAME, 22, 25)
+    };
+    const ZyAstNode *param = zy_leaf(arena, ZY_AST_NAME, 43, 47);
+    const ZyAstNode *receiver = zy_leaf(arena, ZY_AST_NAME, 63, 67);
+    const ZyAstNode *sound = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MEMBER, .span = zy_span(63, 73),
+        .as.member = {receiver, zy_span(68, 73)}
+    });
+    const ZyAstNode *give = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_GIVE, .span = zy_span(58, 73), .as.single.expr = sound
+    });
+    const ZyAstNode *method = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_FUNC, .span = zy_span(32, 73),
+        .as.func = {zy_span(37, 42), {&param, 1}, zy_block(arena, give)}
+    });
+    const ZyAstNode *dog = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BLUEPRINT, .span = zy_span(0, 73),
+        .as.blueprint = {zy_span(10, 13), {bases, 2}, zy_block(arena, method)}
+    });
+    bases[0] = NULL;
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = zy_span(0, sizeof(source) - 1), .as.children = {&dog, 1}
+    });
+    const ZyAstSpec *decl = zy_ast_view(zy_ast_view(module)->as.children.items[0]);
+    zy_text(source, decl->as.blueprint.name, "Dog");
+    ZyAstList saved = decl->as.blueprint.bases;
+    assert(saved.count == 2);
+    zy_text(source, zy_ast_view(saved.items[0])->span, "Animal");
+    zy_text(source, zy_ast_view(saved.items[1])->span, "Pet");
+    assert(zy_ast_view(decl->as.blueprint.body)->as.children.items[0] == method);
+    zy_text(source, zy_ast_view(method)->as.func.name, "speak");
+    zy_text(source, zy_ast_view(zy_ast_view(method)->as.func.params.items[0])->span, "this");
+    zy_text(source, zy_ast_view(sound)->span, "this.sound");
+
+    const char plain[] = "blueprint Empty:\n    null\n";
+    const ZyAstNode *empty = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BLUEPRINT, .span = zy_span(0, 25),
+        .as.blueprint = {.name = zy_span(10, 15), .body = zy_null_block(arena, 21)}
+    });
+    zy_text(plain, zy_ast_view(empty)->as.blueprint.name, "Empty");
+    assert(!zy_ast_view(empty)->as.blueprint.bases.count);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
 static void zy_test_branches(void)
 {
     const char source[] = "when a:\n    null\nmaybe b:\n    null\nmaybe c:\n    null\n"
@@ -606,7 +659,11 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_CYCLE, .span = all, .as.cycle = {op, name, literal}},
         {.kind = ZY_AST_FUNC, .span = all, .as.func = {zy_span(9, 11), {NULL, 0}, block}},
         {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {&literal, 1}, block}},
-        {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {NULL, 0}, NULL}}
+        {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {NULL, 0}, NULL}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {op, {&literal, 1}, block}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {op, {&foreign, 1}, block}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {op, {NULL, 0}, give}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {{7, 2, 2}, {NULL, 0}, block}}
     };
     size_t before = storage.live;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
@@ -651,6 +708,7 @@ int main(void)
     zy_test_lists();
     zy_test_nested_blocks();
     zy_test_give();
+    zy_test_blueprint();
     zy_test_branches();
     zy_test_nested_when();
     zy_test_postfix_and_seal();
@@ -658,7 +716,7 @@ int main(void)
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
-    puts("OK: AST structure, spans, copied lists, nested blocks, give, when, until, null, "
+    puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, when, until, null, "
          "index, member, seal, not within, bad input, OOM");
     return 0;
 }

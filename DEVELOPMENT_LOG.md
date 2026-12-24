@@ -115,12 +115,21 @@
 
 **Шаг 2** — реализован изолированный C17-прототип перебора. Интеграция с коллекциями и выполнение `cycle` на VM запланированы.
 
-**Шаг 3** — сохранение и возобновление кадра на `emit` запланированы.
+**Шаг 3** — реализован [изолированный C17-прототип генератора](prototypes/iteration/generator.h). Кадр хранит локальные данные и точку продолжения между выдачами. Для интеграции с языком ещё нужны кадры вызова, инструкции VM и правила GC.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 · Foundation, план Parser и Iterator Protocol | Прототип протестирован отдельно, общая сборка отсутствует | `cc -std=c17 -pedantic-errors -Wall -Wextra -Werror prototypes/iteration/iterator.c prototypes/iteration/test_iterator.c -o /tmp/zyron-iterator && /tmp/zyron-iterator` — код 0. Проверены независимые курсоры, OK с NULL, DONE, ERROR и повторный вызов после завершения. ASan и UBSan — код 0 с `ASAN_OPTIONS=detect_leaks=0`. | [4cae24c](https://github.com/Zaynab09/Our_Language/commit/4cae24ce5c58be8668ae0d8d9a89330a4fb7dfe2) | — | Ожидает ревью |
 | 2026-12-24 · Review Iterator Protocol и предложения API | Исправлена проверка состояния курсора и callback. Для Firuz и Umed подготовлены отдельные [Token API](docs/TOKEN_API_PROPOSAL.md) и [AST API](docs/AST_API_PROPOSAL.md). Ожидается согласование. | Полный C17-тест из предыдущей записи прошёл с `-fanalyzer` и отдельно с `-fsanitize=address,undefined -fno-sanitize-recover=all` и `ASAN_OPTIONS=detect_leaks=0`. Проверены конечные состояния и граница SIZE_MAX. Сборка тестов с `-DNDEBUG` отклонена как ожидалось. | [2e3e229](https://github.com/Zaynab09/Our_Language/commit/2e3e229dee15a192e76bd2c4b82a5246c2491d76) | — | Ожидает ревью |
+| 2026-12-24 · Generator Prototype | Реализованы CREATED, RUNNING, SUSPENDED, CLOSED и выдача через `return zy_generator_emit(item)`. Переиспользуется результат Iterator Protocol. | Тесты генератора и итератора прошли в четырёх сборках GCC. Проверены ленивый старт, повторный вход, две точки выдачи, независимые кадры, пустое значение, DONE и ERROR до и после выдачи. | См. историю этого раздела | — | Ожидает ревью |
+
+Из корня репозитория выполнить команды ниже в Bash. Для повторения проверок заменить `generator` на `iterator`. Для анализа и инструментальных проверок пересобрать с `-fanalyzer`, `-fsanitize=address -fno-omit-frame-pointer -no-pie` или `-fsanitize=undefined -fno-sanitize-recover=all` по отдельности. В прогоне ASan использовался `ASAN_OPTIONS=detect_leaks=0`.
+
+```sh
+cd prototypes/iteration
+gcc -std=c17 -pedantic-errors -Wall -Wextra -Werror -O2 generator.c test_generator.c -o /tmp/zy-generator
+/tmp/zy-generator
+```
 
 ## Behruz
 

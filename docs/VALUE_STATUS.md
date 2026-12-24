@@ -55,11 +55,12 @@ bash tests/value/run.sh sanitize
 
 ## Нужно от команды
 
-- [ ] Zaynab: ревью и подтверждение пунктов «новое» в [VALUE_API.md](VALUE_API.md). Они уже реализованы так, как там описаны.
+- [x] Zaynab: правила значений, операций, преобразований и ошибок.
+- [ ] Zaynab: ревью и оставшиеся пункты «новое» в [VALUE_API.md](VALUE_API.md). Они уже реализованы так, как там описаны.
 - [ ] Ibrohim: слияние PR 1, `ZyObject` вместо `ZyCollectionKind` в `ZyManagedCollection`.
 - [x] Behruz: `ZyObject` в `ZyCell` и `ZyClosure`.
 - [ ] Behruz: переход на `ZySourceSpan`, обновление копии `value.h`.
-- [ ] Umed: тип в присваивании и параметрах, переход на `ZySourceSpan`.
+- [ ] Umed: тип в присваивании и параметрах, `ZyObject` и `ZyValue` в классах и экземплярах.
 - [x] Firuz: правила равенства и хеша, ошибки в `equal` и `hash`.
 - [ ] Yusuf: инструкция проверки типа в VM.
 - [ ] Ziyodullo: перевод `ZyValueStatus` в `fault`, `ZY_VAL_BAD_VALUE` — в `ValueError`.

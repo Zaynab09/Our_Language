@@ -50,13 +50,14 @@
 
 **Статус** — шаг 1 и операции шага 2 реализованы, включая содержимое коллекций. Шаг 3: функции проверки готовы, к анализатору и VM не подключены. Контракт: [VALUE_API.md](docs/VALUE_API.md).
 
-**Ожидается** — Ibrohim: слияние PR 1 и `ZyObject` в `ZyManagedCollection`; Umed: заголовок `ZyObject` первым полем экземпляров; Umed и Zaynab: тип в узлах AST и разбор аннотаций; Yusuf: инструкция проверки типа; Ziyodullo: перевод `ZyValueStatus` в fault.
+**Ожидается** — Ibrohim: слияние PR 1 и `ZyObject` в `ZyManagedCollection`; Umed: публикация `prototypes/classes`, `ZyObject` и `ZyValue` в классах и экземплярах; Umed и Zaynab: тип в узлах AST и разбор аннотаций; Yusuf: инструкция проверки типа; Ziyodullo: перевод `ZyValueStatus` в fault.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24. Шаги 1–3: `ZyValue`, заголовок объекта, равенство, хеш, истинность, операции, `text`, проверка типов | В работе, для сборки нужен модуль памяти из PR 1 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 4 из 4 групп. Разовая сверка 400 000 случайных операций с Python: 3 991 не сравнивалась (переполнение `real`), в 8 отличается только запись того же числа. С новым `value.h` проходят тесты Behruz (closure, functions, suspend), Shohrux (async_frame) и Ibrohim (runtime_roots, collection_roots). `sanitize` не запускался: в системе нет библиотеки ASan | [1cc67e3](https://github.com/Zaynab09/Our_Language/commit/1cc67e3) | — | Ожидает сдачи |
 | 2026-12-24. Шаг 2: преобразования `whole(value)` и `real(value)` по правилам Zaynab, проверка диапазона | В работе, для сборки нужен модуль памяти из PR 1 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 5 из 5 групп. Разовая сверка 150 000 строк с Python: расхождений нет. `sanitize` не запускался | [0b2c7e7](https://github.com/Zaynab09/Our_Language/commit/0b2c7e7) | — | Правила `whole` одобрены, ревью ожидается |
 | 2026-12-24. Шаги 1–2: сравнение, хеш, истинность и вывод коллекций, новые сигнатуры `equal` и `hash` из `95e57bf` Firuz | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 6 из 6 групп. Подсчёт выделений: 0 живых блоков при выходе. Проходят тесты Behruz (7266e88) и Shohrux (async_frame). `sanitize` не запускался | [f23717d](https://github.com/Zaynab09/Our_Language/commit/f23717d) | — | Ожидает сдачи |
+| 2026-12-24. Шаг 2: уточнения Zaynab — `ValueError` для дробной степени отрицательного числа, таблица ошибок, тесты сдвигов, `octet` и хеша больших чисел | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 6 из 6 групп. `sanitize` не запускался | [27f23f4](https://github.com/Zaynab09/Our_Language/commit/27f23f4) | — | Zaynab утвердила 18 предложений с уточнениями, они внесены. Ревью кода ожидается |
 
 ## Ibrohim
 

@@ -63,7 +63,7 @@ static void zy_test_stream(bool fail, bool abandon) {
     ZyTestVm vm = {.heap = zy_heap_create(zy_test_allocator(&tracker)),
                    .stack = {slots, 2}, .fail = fail};
     ZY_CHECK(vm.heap && zy_gc_add_source(vm.heap, &vm.stack, zy_gc_trace_stack));
-    const ZyFunction function = {"numbers", 1, 1};
+    const ZyFunction function = {.name = "numbers", .arity = 1, .local_count = 1};
     ZY_CHECK(zy_text_new(vm.heap, "local", 5, &slots[1]) == ZY_VAL_OK);
     ZY_CHECK(zy_call_enter(&vm.calls, &function, 1, &vm.stack.top) == ZY_CALL_OK);
     ZyGcObject *frame = zy_heap_alloc(vm.heap, sizeof(ZyContinuation),

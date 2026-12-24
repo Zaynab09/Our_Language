@@ -3,6 +3,7 @@
 #include "runtime_roots.h"
 #include "iterator.h"
 #include "zyron/closure.h"
+#include "zyron/collection.h"
 #include "zyron/text.h"
 #include "zyron/type.h"
 #include "support/check.h"
@@ -18,8 +19,6 @@ static ZyCollStatus zy_colliding_hash(const void *item, void *context, uint64_t 
     return ZY_COLL_OK;
 }
 
-static const ZyItemType zy_values = {.size = sizeof(ZyValue)};
-
 static ZyValue zy_object(ZyGcObject *object) {
     ZY_CHECK(object);
     return zy_from_object(object);
@@ -27,6 +26,8 @@ static ZyValue zy_object(ZyGcObject *object) {
 
 static void zy_check_kind(ZyGcObject *owner, ZyObjectKind kind, ZyType type) {
     ZyValue value = zy_object(owner);
+    const ZyCollection *view = zy_gc_data(owner);
+    ZY_CHECK(view->container == zy_gc_collection_data(owner));
     ZY_CHECK(zy_object_kind(value) == kind);
     ZY_CHECK(zy_value_type(value) == type);
     ZY_CHECK(!zy_is_text(value));
@@ -59,7 +60,7 @@ static void zy_sweep(ZyHeap *heap, size_t dead, size_t live) {
 
 static void zy_list_cycle(ZyHeap *heap) {
     ZyList *list;
-    ZY_CHECK(zy_list_new(zy_values, &list) == ZY_COLL_OK);
+    ZY_CHECK(zy_list_new(zy_value_item_type(), &list) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_list(heap, list, zy_gc_trace_value);
     ZY_CHECK(owner && zy_gc_add_root(heap, &owner));
     ZyValue self = zy_object(owner);
@@ -87,9 +88,9 @@ static void zy_nested_sequences(ZyHeap *heap) {
     ZyVector *vector;
     ZyTuple *tuple;
     ZyValue child = zy_box(heap, 7);
-    ZY_CHECK(zy_vector_new(zy_values, &child, 1, &vector) == ZY_COLL_OK);
+    ZY_CHECK(zy_vector_new(zy_value_item_type(), &child, 1, &vector) == ZY_COLL_OK);
     ZyValue inner = zy_object(zy_gc_adopt_vector(heap, vector, zy_gc_trace_value));
-    ZY_CHECK(zy_tuple_new(zy_values, &inner, 1, &tuple) == ZY_COLL_OK);
+    ZY_CHECK(zy_tuple_new(zy_value_item_type(), &inner, 1, &tuple) == ZY_COLL_OK);
     ZyGcObject *outer = zy_gc_adopt_tuple(heap, tuple, zy_gc_trace_value);
     ZY_CHECK(outer && zy_gc_retain(heap, outer));
     zy_sweep(heap, 0, 3);
@@ -107,7 +108,7 @@ static void zy_nested_sequences(ZyHeap *heap) {
 
 static void zy_map_edges(ZyHeap *heap) {
     ZyMap *map;
-    ZY_CHECK(zy_map_new(zy_gc_value_items(), sizeof(ZyValue), &map) == ZY_COLL_OK);
+    ZY_CHECK(zy_map_new(zy_value_item_type(), sizeof(ZyValue), &map) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_map(heap, map, zy_gc_trace_value, zy_gc_trace_value);
     ZY_CHECK(owner && zy_gc_add_root(heap, &owner));
     ZyValue key = zy_box(heap, 1);
@@ -129,7 +130,7 @@ static void zy_map_edges(ZyHeap *heap) {
 
 static void zy_set_rebuild(ZyHeap *heap) {
     ZySet *set;
-    ZyItemType collisions = zy_gc_value_items();
+    ZyItemType collisions = zy_value_item_type();
     collisions.hash = zy_colliding_hash;
     ZY_CHECK(zy_set_new(collisions, &set) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_set(heap, set, zy_gc_trace_value);
@@ -156,8 +157,8 @@ static void zy_set_rebuild(ZyHeap *heap) {
 static void zy_value_keys(ZyHeap *heap) {
     ZyMap *map;
     ZySet *set;
-    ZY_CHECK(zy_map_new(zy_gc_value_items(), sizeof(ZyValue), &map) == ZY_COLL_OK);
-    ZY_CHECK(zy_set_new(zy_gc_value_items(), &set) == ZY_COLL_OK);
+    ZY_CHECK(zy_map_new(zy_value_item_type(), sizeof(ZyValue), &map) == ZY_COLL_OK);
+    ZY_CHECK(zy_set_new(zy_value_item_type(), &set) == ZY_COLL_OK);
     ZyValue table = zy_object(zy_gc_adopt_map(heap, map, zy_gc_trace_value, zy_gc_trace_value));
     ZyValue members = zy_object(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
     ZY_CHECK(zy_gc_add_source(heap, &table, zy_gc_trace_value));
@@ -189,8 +190,8 @@ static void zy_value_keys(ZyHeap *heap) {
     zy_sweep(heap, 3, 0);
 }
 
-static void zy_unsupported_value_keys(ZyHeap *heap) {
-    ZyItemType items = zy_gc_value_items();
+static void zy_nested_value_callbacks(ZyHeap *heap) {
+    ZyItemType items = zy_value_item_type();
     ZyList *left, *right;
     ZySet *set;
     ZY_CHECK(zy_list_new(items, &left) == ZY_COLL_OK);
@@ -201,12 +202,41 @@ static void zy_unsupported_value_keys(ZyHeap *heap) {
     ZY_CHECK(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
     ZY_CHECK(zy_list_append(left, &a) == ZY_COLL_OK);
     ZY_CHECK(zy_list_append(right, &b) == ZY_COLL_OK);
-    /* Value cannot compare nested lists yet. Do not turn this into false. */
+    /* Each list contains itself. A fresh context per callback would recurse
+     * forever instead of reporting the original Value error to the caller. */
     bool equal = true;
+    ZY_CHECK(zy_value_equal(a, b, &equal) == ZY_VAL_TOO_DEEP && equal);
     ZY_CHECK(zy_list_equal(left, right, NULL, &equal) == ZY_COLL_ERROR);
     ZY_CHECK(equal);
     ZY_CHECK(zy_set_add(set, &a, NULL) == ZY_COLL_UNHASHABLE);
     ZY_CHECK(zy_set_length(set) == 0);
+    zy_sweep(heap, 3, 0);
+}
+
+static void zy_nested_tuple_keys(ZyHeap *heap) {
+    ZyItemType items = zy_value_item_type();
+    ZySet *set;
+    ZY_CHECK(zy_set_new(items, &set) == ZY_COLL_OK);
+    ZyValue root = zy_object(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
+    ZY_CHECK(zy_gc_add_source(heap, &root, zy_gc_trace_value));
+    ZyValue keys[] = {zy_whole(1), zy_real(1.0)};
+    for (size_t i = 0; i < 2; ++i) {
+        for (size_t level = 0; level < 2; ++level) {
+            ZyTuple *tuple;
+            ZY_CHECK(zy_tuple_new(items, &keys[i], 1, &tuple) == ZY_COLL_OK);
+            keys[i] = zy_object(zy_gc_adopt_tuple(heap, tuple, zy_gc_trace_value));
+        }
+    }
+    uint64_t a, b;
+    ZY_CHECK(zy_value_hash(keys[0], &a) == ZY_VAL_OK);
+    ZY_CHECK(zy_value_hash(keys[1], &b) == ZY_VAL_OK && a == b);
+    bool added;
+    ZY_CHECK(zy_set_add(set, &keys[0], &added) == ZY_COLL_OK && added);
+    ZY_CHECK(zy_set_add(set, &keys[1], &added) == ZY_COLL_OK && !added);
+    zy_sweep(heap, 2, 3); /* only the first key and its nested tuple survive */
+    bool found;
+    ZY_CHECK(zy_set_contains(set, &keys[0], &found) == ZY_COLL_OK && found);
+    ZY_CHECK(zy_gc_remove_root(heap, &root));
     zy_sweep(heap, 3, 0);
 }
 
@@ -239,7 +269,7 @@ static void zy_trace_or_stop(const void *data, ZyVisit visit, void *context) {
 
 static void zy_incomplete_trace(ZyHeap *heap) {
     ZyList *list;
-    ZY_CHECK(zy_list_new(zy_values, &list) == ZY_COLL_OK);
+    ZY_CHECK(zy_list_new(zy_value_item_type(), &list) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_list(heap, list, zy_trace_or_stop);
     ZY_CHECK(owner && zy_gc_retain(heap, owner));
     ZyValue child = zy_box(heap, 5);
@@ -282,7 +312,7 @@ static ZyIterResult zy_list_read(const void *source, size_t index) {
 
 static void zy_async_list_iterator(ZyHeap *heap) {
     ZyList *list;
-    ZY_CHECK(zy_list_new(zy_values, &list) == ZY_COLL_OK);
+    ZY_CHECK(zy_list_new(zy_value_item_type(), &list) == ZY_COLL_OK);
     ZyValue cell = zy_object(zy_cell_new(heap, (ZyValue){
         .tag = ZY_VALUE_WHOLE, .as.whole = 73
     }));
@@ -319,7 +349,7 @@ int main(void) {
     zy_test_start();
     void (*const scenarios[])(ZyHeap *) = {
         zy_list_cycle, zy_nested_sequences, zy_map_edges, zy_set_rebuild,
-        zy_value_keys, zy_unsupported_value_keys, zy_transfer_failure,
+        zy_value_keys, zy_nested_value_callbacks, zy_nested_tuple_keys, zy_transfer_failure,
         zy_incomplete_trace, zy_value_span, zy_async_list_iterator
     };
     size_t count = sizeof(scenarios) / sizeof(scenarios[0]);

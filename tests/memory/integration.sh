@@ -30,16 +30,14 @@ extract_revision() {
     git archive "$commit" -- "$@" | tar -xf - -C "$out"
 }
 
-extract_revision 0f6d8d20e867a73d6c19c710c1390b9c1d768805 prototypes/ast
-frames=7266e88b5145e3db9e50b7da92baeecd0742f0e5
-if [[ $scope == pr2 ]]; then
-    # Reproduce PR #2 on its own, including its own snapshot of value.h.
-    extract_revision "$frames" include/zyron src tests
-else
-    # Use one canonical ZyValue for frames, the scheduler and collections.
-    extract_revision "$frames" include/zyron src tests ':!include/zyron/value.h'
-    extract_revision 6367f173a516ce7a61bc91e13d6786efc5e1b7d3 include/zyron src/runtime tests/value
-fi
+ast_ref=c54b8c01f87bb8334eab1f58971d206586b15966
+frame_ref=9b8365940a319119acfa15f01a7011dd25799b79
+value_ref=93a8bc389a5cad37c3bba55c852de9fc183de2b7
+collection_ref=72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d
+extract_revision "$ast_ref" prototypes/ast
+extract_revision "$frame_ref" include/zyron src tests
+extract_revision "$value_ref" include/zyron/value.h
+extract_revision "$collection_ref" include/zyron/source_span.h
 ast="$out/prototypes/ast"
 flags+=(-DZY_AST_WITH_MEMORY -I"$out/include" -Iinclude -Iprototypes/memory -I"$ast")
 runtime=("$out/src/vm/frame.c" "$out/src/vm/suspend.c" "$out/src/runtime/closure.c")
@@ -55,27 +53,31 @@ run_suite() {
 
 run_suite ast "$ast/ast.c" "$ast/test_ast.c"
 # Link the full PR #2 implementation against Memory and AST for each test.
-for name in symtable semantic frame closure functions suspend; do
+for name in symtable semantic frame closure functions suspend unwind; do
     run_suite "$name" "${compiler[@]}" "${runtime[@]}" "$out/tests/test_$name.c"
 done
 if [[ $scope == pr2 ]]; then
     exit 0
 fi
 
-extract_revision ef43736cc157fc3cfb938fbded436dd648baa030 prototypes/async
+extract_revision "$ast_ref" prototypes/classes
+extract_revision "$value_ref" include/zyron src/runtime tests/value
+extract_revision 5763e1f5d449b88879f736706030456d1100ae48 prototypes/async
 extract_revision 98278d4f2680645c6307f67c8f10d767061081b2 prototypes/iteration prototypes/parser
-extract_revision 62c858dbde9a7dd7dda5b16bb3a06ff76c8fe333 \
-    include/collections src/collections tests/collections tests/support include/lexer src/lexer \
-    include/zyron/source_span.h
+extract_revision "$collection_ref" \
+    include/collections src/collections tests/collections tests/support include/lexer src/lexer
 async="$out/prototypes/async"
 iteration="$out/prototypes/iteration"
 parser="$out/prototypes/parser"
 flags+=(-I"$async" -I"$iteration" -I"$parser")
-values=("$out/src/runtime/"{conversion,number,operations,text,type,value}.c)
-run_suite value "${values[@]}" "$out/tests/value/"*.c -lm
+run_suite ast-lexer -DZY_AST_WITH_LEXER "$ast/ast.c" "$ast/test_ast.c" "$out/src/lexer/lexer.c"
+run_suite classes "$out/prototypes/classes/classes.c" "$out/prototypes/classes/test_classes.c"
+values=("$out/src/runtime/"{collection,conversion,number,operations,show,text,type,value}.c)
+containers=("$out/src/collections/"*.c)
+run_suite value "${values[@]}" "${containers[@]}" "$out/tests/value/"*.c -lm
 run_suite async "$async/async.c" "$async/test_async.c"
 run_suite async-frame "${runtime[@]}" "$async/async.c" "$async/async_frame.c" \
-    prototypes/memory/runtime_roots.c "${values[@]}" "$async/test_async_frame.c" -lm
+    prototypes/memory/runtime_roots.c "${values[@]}" "${containers[@]}" "$async/test_async_frame.c" -lm
 run_suite iteration "$iteration/iterator.c" "$iteration/test_iterator.c"
 run_suite generator "$iteration/generator.c" "$iteration/test_generator.c"
 run_suite roots "${runtime[@]}" "$async/async.c" "$iteration/iterator.c" \
@@ -84,7 +86,7 @@ run_suite roots "${runtime[@]}" "$async/async.c" "$iteration/iterator.c" \
 
 run_suite generator-roots "${runtime[@]}" "$async/async.c" "$iteration/generator.c" \
     prototypes/memory/runtime_roots.c prototypes/memory/generator_roots.c \
-    tests/memory/tracker.c tests/memory/integration/test_generator_roots.c "${values[@]}" -lm
+    tests/memory/tracker.c tests/memory/integration/test_generator_roots.c "${values[@]}" "${containers[@]}" -lm
 
 # Count live allocations across the front end, native buffers and GC handles.
 flags+=(-I"$out/tests" -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc
@@ -92,9 +94,9 @@ flags+=(-I"$out/tests" -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-real
 run_suite semantic-memory "${compiler[@]}" "$out/src/lexer/lexer.c" \
     "$parser/pratt.c" "$parser/descent.c" "$out/tests/support/alloc.c" \
     tests/memory/integration/test_semantic_memory.c
-collections=("$out/src/collections/"*.c "$out/tests/support/alloc.c")
+collections=("${containers[@]}" "$out/tests/support/alloc.c")
 run_suite collections "${collections[@]}" "$out/tests/collections/"*.c
 run_suite collection-roots "${collections[@]}" "$async/async.c" "$iteration/iterator.c" \
     "$out/src/runtime/closure.c" \
     prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c \
-    prototypes/memory/value_items.c "${values[@]}" tests/memory/integration/test_collection_roots.c -lm
+    "${values[@]}" tests/memory/integration/test_collection_roots.c -lm

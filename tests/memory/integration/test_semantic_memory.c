@@ -2,6 +2,7 @@
 #include "lexer/lexer.h"
 #include "support/check.h"
 #include "zyron/semantic.h"
+#include "zyron/source_span.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -10,7 +11,7 @@
  * distinct address so repeated names retain their own diagnostic spans. */
 typedef struct {
     ZyExprToken tokens[32];
-    ZySpan spans[32];
+    ZySourceSpan spans[32];
     size_t count;
 } ZyInput;
 
@@ -49,6 +50,7 @@ static bool zy_read_tokens(ZyAstArena *arena, ZySource source, ZyInput *input) {
     for (;;) {
         ZyToken token = zy_tokens_advance(stream);
         ZySourceSpan span = token.span;
+        ZY_CHECK(span.file_id == source.file_id);
         ZY_CHECK(span.begin <= span.end && span.end <= source.length);
         size_t len = span.end - span.begin;
         char *text = zy_arena_alloc(arena, len + 1);
@@ -61,7 +63,7 @@ static bool zy_read_tokens(ZyAstArena *arena, ZySource source, ZyInput *input) {
         size_t i = input->count++;
         ZY_CHECK(i < sizeof(input->tokens) / sizeof(input->tokens[0]));
         input->tokens[i] = (ZyExprToken){zy_kind(token), text};
-        input->spans[i] = (ZySpan){span.file_id, span.begin, span.end};
+        input->spans[i] = span;
         if (token.kind == ZY_T_EOF) break;
     }
     zy_tokens_close(stream);
@@ -85,7 +87,7 @@ static const ZyAstNode *zy_make(ZyAstArena *arena, ZyAstSpec spec) {
 /* Only the shapes used below: one function with up to two parameters
  * and one or two statements returning or emitting a name or integer. */
 static const ZyAstNode *zy_build_module(ZyAstArena *arena, const ZyInput *input,
-                                        ZySpan module) {
+                                        ZySourceSpan module) {
     ZyProgramStorage *storage = zy_arena_alloc(arena, sizeof(*storage));
     if (!storage) return NULL;
     ZyProgramResult result = zy_parse_program(input->tokens, input->count, storage);
@@ -108,7 +110,7 @@ static const ZyAstNode *zy_build_module(ZyAstArena *arena, const ZyInput *input,
         ZyAstKind kind = input->tokens[i].kind == ZY_NAME ? ZY_AST_NAME : ZY_AST_LITERAL;
         const ZyAstNode *expr = zy_make(arena, (ZyAstSpec){.kind = kind, .span = input->spans[i]});
         if (!expr) return NULL;
-        ZySpan span = input->spans[i - 1];
+        ZySourceSpan span = input->spans[i - 1];
         span.end = input->spans[i].end;
         statements[count] = zy_make(arena, (ZyAstSpec){
             .kind = s->kind == ZY_GIVE ? ZY_AST_GIVE : ZY_AST_EMIT,
@@ -117,7 +119,7 @@ static const ZyAstNode *zy_build_module(ZyAstArena *arena, const ZyInput *input,
         ++count;
     }
     ZY_CHECK(count);
-    ZySpan body = zy_ast_view(statements[0])->span;
+    ZySourceSpan body = zy_ast_view(statements[0])->span;
     body.end = module.end;
     const ZyAstNode *block = zy_make(arena, (ZyAstSpec){
         .kind = ZY_AST_BLOCK, .span = body, .as.children = {statements, count}});
@@ -141,7 +143,7 @@ static bool zy_analyze_example(ZyAstArena *arena, const ZyExample *example) {
     ZySource source = {example->source, strlen(example->source), 17};
     ZyInput input = {0};
     if (!zy_read_tokens(arena, source, &input)) return false;
-    ZySpan full = {source.file_id, 0, source.length};
+    ZySourceSpan full = {source.file_id, 0, source.length};
     const ZyAstNode *module = zy_build_module(arena, &input, full);
     if (!module) return false;
 
@@ -170,8 +172,8 @@ static bool zy_analyze_example(ZyAstArena *arena, const ZyExample *example) {
     return status != ZY_SEMANTIC_NO_MEMORY;
 }
 
-/* The parser and AST have no seal node yet. Exercise the lexer and the
- * symbol table directly, including ownership after the arena is reset. */
+/* The pinned parser does not handle seal yet. Build both assignments from
+ * the lexer's spans, then run the real analyzer after closing the stream. */
 static void zy_test_seal(ZyAstArena *arena) {
     const char text[] = "x = 1\nseal x = 2\n";
     ZyInput input = {0};
@@ -180,6 +182,37 @@ static void zy_test_seal(ZyAstArena *arena) {
     ZY_CHECK(!strcmp(input.tokens[0].text, "x") && input.tokens[1].kind == ZY_ASSIGN);
     ZY_CHECK(input.tokens[4].kind == ZY_KEYWORD && !strcmp(input.tokens[4].text, "seal"));
     ZY_CHECK(input.tokens[5].kind == ZY_NAME && !strcmp(input.tokens[5].text, "x"));
+    const ZyAstNode *assignments[2];
+    for (size_t i = 0; i < 2; ++i) {
+        size_t start = i ? 4 : 0;
+        bool sealed = input.tokens[start].kind == ZY_KEYWORD;
+        size_t name = start + (sealed ? 1 : 0);
+        const ZyAstNode *target = zy_make(arena, (ZyAstSpec){
+            .kind = ZY_AST_NAME, .span = input.spans[name]});
+        const ZyAstNode *value = zy_make(arena, (ZyAstSpec){
+            .kind = ZY_AST_LITERAL, .span = input.spans[name + 2]});
+        ZySourceSpan assignment = input.spans[start];
+        assignment.end = input.spans[name + 2].end;
+        assignments[i] = zy_make(arena, (ZyAstSpec){
+            .kind = ZY_AST_ASSIGN, .span = assignment,
+            .as.assign = {.target = target, .value = value, .is_sealed = sealed}});
+        ZY_CHECK(assignments[i] && zy_ast_view(assignments[i])->as.assign.is_sealed == sealed);
+    }
+    ZySourceSpan span = zy_ast_view(assignments[1])->span;
+    ZY_CHECK(span.file_id == 17 && span.begin == 6 && span.end == sizeof(text) - 2);
+    ZY_CHECK(!memcmp(text + span.begin, "seal x = 2", span.end - span.begin));
+    const ZyAstNode *module = zy_make(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = {17, 0, sizeof(text) - 1},
+        .as.children = {assignments, 2}});
+    ZY_CHECK(module);
+    size_t live = zy_test_live_blocks();
+    ZySemantic semantic;
+    ZY_CHECK(zy_semantic_analyze(&semantic, module, text, sizeof(text) - 1)
+             == ZY_SEMANTIC_SEAL_DECLARED);
+    ZY_CHECK(semantic.error.file_id == 17 && semantic.error.begin == 11 && semantic.error.end == 12);
+    zy_semantic_free(&semantic);
+    ZY_CHECK(zy_test_live_blocks() == live);
+
     ZyScope *outer = zy_scope_new(NULL);
     ZY_CHECK(outer && zy_scope_declare(outer, input.tokens[0].text) == 0);
     size_t before = zy_test_live_blocks();

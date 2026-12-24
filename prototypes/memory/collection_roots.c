@@ -1,27 +1,26 @@
 #include "collection_roots.h"
 
-#include "zyron/value.h"
+#include "zyron/collection.h"
 
 typedef struct {
-    ZyObject header; /* Value API reads this first field through zy_gc_data. */
-    void *container;
+    ZyCollection collection; /* Value API prefix: ZyObject header, then container. */
     ZyTrace item; /* key for maps */
     ZyTrace value;
 } ZyManagedCollection;
 
 static ZyCollStatus zy_next_entry(const ZyManagedCollection *owner, ZyCollCursor *cursor,
                                   const void **item, const void **value) {
-    switch (owner->header.kind) {
+    switch (owner->collection.header.kind) {
     case ZY_OBJ_LIST:
-        return zy_list_next(owner->container, cursor, item);
+        return zy_list_next(owner->collection.container, cursor, item);
     case ZY_OBJ_TUPLE:
-        return zy_tuple_next(owner->container, cursor, item);
+        return zy_tuple_next(owner->collection.container, cursor, item);
     case ZY_OBJ_VECTOR:
-        return zy_vector_next(owner->container, cursor, item);
+        return zy_vector_next(owner->collection.container, cursor, item);
     case ZY_OBJ_SET:
-        return zy_set_next(owner->container, cursor, item);
+        return zy_set_next(owner->collection.container, cursor, item);
     case ZY_OBJ_MAP:
-        return zy_map_next(owner->container, cursor, item, value);
+        return zy_map_next(owner->collection.container, cursor, item, value);
     default:
         return ZY_COLL_BAD_ARGUMENT;
     }
@@ -51,21 +50,21 @@ static void zy_trace_collection(const void *data, ZyVisit visit, void *context) 
 static void zy_drop_collection(void *data, ZyAllocator allocator) {
     (void)allocator;
     ZyManagedCollection *owner = data;
-    switch (owner->header.kind) {
+    switch (owner->collection.header.kind) {
     case ZY_OBJ_LIST:
-        zy_list_free(owner->container);
+        zy_list_free(owner->collection.container);
         break;
     case ZY_OBJ_TUPLE:
-        zy_tuple_free(owner->container);
+        zy_tuple_free(owner->collection.container);
         break;
     case ZY_OBJ_VECTOR:
-        zy_vector_free(owner->container);
+        zy_vector_free(owner->collection.container);
         break;
     case ZY_OBJ_SET:
-        zy_set_free(owner->container);
+        zy_set_free(owner->collection.container);
         break;
     case ZY_OBJ_MAP:
-        zy_map_free(owner->container);
+        zy_map_free(owner->collection.container);
         break;
     default:
         break; /* Only the five adoption functions create owners. */
@@ -83,7 +82,8 @@ static ZyGcObject *zy_adopt(ZyHeap *heap, ZyObjectKind kind, void *container,
     if (handle) {
         ZyManagedCollection *owner = zy_gc_data(handle);
         *owner = (ZyManagedCollection){
-            .header.kind = kind, .container = container, .item = item, .value = value
+            .collection = {.header.kind = kind, .container = container},
+            .item = item, .value = value
         };
     }
     return handle;
@@ -111,5 +111,5 @@ ZyGcObject *zy_gc_adopt_map(ZyHeap *heap, ZyMap *map, ZyTrace key, ZyTrace value
 
 void *zy_gc_collection_data(ZyGcObject *handle) {
     ZyManagedCollection *owner = zy_gc_data(handle);
-    return owner ? owner->container : NULL;
+    return owner ? owner->collection.container : NULL;
 }

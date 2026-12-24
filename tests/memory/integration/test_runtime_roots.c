@@ -19,7 +19,7 @@ typedef struct {
     bool cancel;
 } ZyScenario;
 
-static const ZyFunction zy_reader_function = {"read_result", 0, 0};
+static const ZyFunction zy_reader_function = {.name = "read_result"};
 
 static ZyValue zy_object_value(ZyGcObject *object) {
     ZY_CHECK(object);

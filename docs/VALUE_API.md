@@ -158,7 +158,7 @@ bash tests/value/run.sh sanitize   # нужны библиотеки ASan и UBS
 
 | Кому | Вопрос |
 | --- | --- |
-| Ibrohim | Слияние PR 1. `ZyObject` вместо `ZyCollectionKind` в `ZyManagedCollection` |
+| Ibrohim | `zy_value_item_type()` вместо отдельного адаптера `zy_gc_value_items()` |
 | Behruz | Замена `ZySpan` на `ZySourceSpan` |
 | Umed | Поле типа в `ASSIGN` и параметрах. Представление классов и экземпляров через `ZyObject` и `ZyValue` |
 | Zaynab | Разбор аннотаций. Оставшиеся пункты «новое» |

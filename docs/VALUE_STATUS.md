@@ -25,8 +25,8 @@
 ## Как подключить
 
 1. **Сначала PR 1 (память) и PR 4 (коллекции).** Без них модуль не собирается. Тестовый скрипт временно берёт их из веток авторов.
-2. **Конфликт в `include/zyron/value.h`.** В `feature/functions-closures` лежит более старая копия. При слиянии оставьте файл из `feature/value-object`.
-3. **Свой объект в куче.** Если он попадает в `ZyValue`, первым полем поставьте `ZyObject` и заполните `kind`. Без этого функции модуля прочитают неверный вид объекта. В `ZyCell` и `ZyClosure` он уже есть. В `ZyManagedCollection` (Ibrohim) его нужно поставить вместо `ZyCollectionKind`, сразу за ним должен идти `container`, как в `ZyCollection`.
+2. **`include/zyron/value.h` есть только здесь.** Behruz удалил свою копию (`a7e4239`), конфликта при слиянии не будет.
+3. **Свой объект в куче.** Если он попадает в `ZyValue`, первым полем поставьте `ZyObject` и заполните `kind`. Без этого функции модуля прочитают неверный вид объекта. Заголовок уже есть у ячеек и замыканий (Behruz) и у коллекций (Ibrohim). В `ZyClass` и `ZyInstance` (Umed) его пока нет.
 4. **Коллекции.** Для `ZyValue` создавайте их с `zy_value_item_type()` из `collection.h`. Для `span` используйте `ZySpanObject`.
 5. **Ошибки.** Проверяйте `ZyValueStatus` после каждого вызова. При ошибке результат не записывается.
 6. **Имена.** `ZySourceSpan` заменяет `ZySpan` (место в исходном тексте). `ZyValue` не переименовывался.
@@ -51,15 +51,17 @@ bash tests/value/run.sh sanitize
 - `release`, `undefined` и `sanitize` проходят на GCC 16.2.1, Linux.
 - Для `sanitize` нужны библиотеки ASan и UBSan. В Fedora их ставит `sudo dnf install libasan libubsan`.
 - Тесты Behruz (closure, functions, suspend) и Shohrux (async_frame) проходят с этой версией.
-- Во временной копии прототипа Ibrohim с `ZyObject` вместо `ZyCollectionKind` коллекции переживают сборку мусора, сравниваются и выводятся. Утечек нет.
+- С коллекциями Ibrohim (`5ffa8d0`) проверены сборка мусора, сравнение и вывод, ASan и UBSan ошибок не нашли.
 
 ## Нужно от команды
 
 - [x] Zaynab: правила значений, операций, преобразований и ошибок.
 - [ ] Zaynab: ревью и оставшиеся пункты «новое» в [VALUE_API.md](VALUE_API.md). Они уже реализованы так, как там описаны.
-- [ ] Ibrohim: слияние PR 1, `ZyObject` вместо `ZyCollectionKind` в `ZyManagedCollection`.
+- [x] Ibrohim: `ZyObject` в `ZyManagedCollection`.
+- [ ] Ibrohim: замена `zy_gc_value_items()` на `zy_value_item_type()`, чтобы адаптер был один.
 - [x] Behruz: `ZyObject` в `ZyCell` и `ZyClosure`.
-- [ ] Behruz: переход на `ZySourceSpan`, обновление копии `value.h`.
+- [ ] Behruz: переход на `ZySourceSpan`.
+- [x] Umed: `ZySourceSpan` в AST.
 - [ ] Umed: тип в присваивании и параметрах, `ZyObject` и `ZyValue` в классах и экземплярах.
 - [x] Firuz: правила равенства и хеша, ошибки в `equal` и `hash`.
 - [ ] Yusuf: инструкция проверки типа в VM.

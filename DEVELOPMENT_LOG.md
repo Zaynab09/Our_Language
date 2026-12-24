@@ -50,7 +50,7 @@
 
 **Статус** — шаг 1 и операции шага 2 реализованы, включая содержимое коллекций. Шаг 3: функции проверки готовы, к анализатору и VM не подключены. Контракт: [VALUE_API.md](docs/VALUE_API.md).
 
-**Ожидается** — Ibrohim: слияние PR 1 и `ZyObject` в `ZyManagedCollection`; Umed: публикация `prototypes/classes`, `ZyObject` и `ZyValue` в классах и экземплярах; Umed и Zaynab: тип в узлах AST и разбор аннотаций; Yusuf: инструкция проверки типа; Ziyodullo: перевод `ZyValueStatus` в fault.
+**Ожидается** — Ibrohim: единый `zy_value_item_type()`; Umed: `ZyObject` и `ZyValue` в классах и экземплярах; Umed и Zaynab: тип в узлах AST и разбор аннотаций; Yusuf: инструкция проверки типа; Ziyodullo: перевод `ZyValueStatus` в fault.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
@@ -59,6 +59,7 @@
 | 2026-12-24. Шаги 1–2: сравнение, хеш, истинность и вывод коллекций, новые сигнатуры `equal` и `hash` из `95e57bf` Firuz | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 6 из 6 групп. Подсчёт выделений: 0 живых блоков при выходе. Проходят тесты Behruz (7266e88) и Shohrux (async_frame). `sanitize` не запускался | [f23717d](https://github.com/Zaynab09/Our_Language/commit/f23717d) | — | Ожидает сдачи |
 | 2026-12-24. Шаг 2: уточнения Zaynab — `ValueError` для дробной степени отрицательного числа, таблица ошибок, тесты сдвигов, `octet` и хеша больших чисел | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 6 из 6 групп. `sanitize` не запускался | [27f23f4](https://github.com/Zaynab09/Our_Language/commit/27f23f4) | — | Zaynab утвердила 18 предложений с уточнениями, они внесены. Ревью кода ожидается |
 | 2026-12-24. Проверка памяти для всего модуля | Пройдена | `bash tests/value/run.sh sanitize` (ASan, UBSan, LeakSanitizer), GCC 16.2.1, Linux: 6 из 6 групп, ошибок и утечек нет | [27f23f4](https://github.com/Zaynab09/Our_Language/commit/27f23f4) | — | Ожидает ревью |
+| 2026-12-24. Проверка совместимости с обновлёнными ветками команды | Пройдена | `bash tests/value/run.sh` в трёх режимах с памятью `5ffa8d0` и коллекциями `72bc3e9`: 6 из 6 групп. Коллекции Ibrohim вместе с Value под ASan и UBSan: без ошибок. Заголовки AST и классов Umed (`c54b8c0`) подключаются вместе с Value без конфликтов имён | — | — | Ожидает ревью |
 
 ## Ibrohim
 

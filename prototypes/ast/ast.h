@@ -5,12 +5,26 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Same half-open byte range [begin, end) as in the Token API proposal.
- * Share this definition with the lexer when its header is available. */
+/* Use the lexer's byte ranges [begin, end) directly. On C17 compilers
+ * without __has_include, define ZY_AST_WITH_LEXER for the combined build. */
+#if defined(ZY_AST_WITH_LEXER)
+#include "lexer/lexer.h"
+#elif defined(__has_include)
+#if __has_include("lexer/lexer.h")
+#include "lexer/lexer.h"
+#endif
+#endif
+
+#ifndef ZY_LEXER_H
+/* Standalone prototype until the lexer is available on the include path. */
 typedef struct {
     uint32_t file_id;
     size_t begin, end;
-} ZySpan;
+} ZySourceSpan;
+#endif
+
+/* Transitional spelling used by the semantic analyzer. */
+typedef ZySourceSpan ZySpan;
 
 /* The memory module owns the arena. The standalone tests supply the same
  * allocation interface until memory/arena.h lands in the common branch. */
@@ -52,17 +66,17 @@ typedef enum {
  * checks the entire tree against the source without traversing it again. */
 typedef struct {
     ZyAstKind kind;
-    ZySpan span;
+    ZySourceSpan span;
     union {
-        struct { ZySpan op; const ZyAstNode *operand; } unary;
+        struct { ZySourceSpan op; const ZyAstNode *operand; } unary;
         struct {
-            ZySpan op;
+            ZySourceSpan op;
             const ZyAstNode *left, *right;
             ZyAstBinaryOp code;
         } binary;
         struct { const ZyAstNode *callee; ZyAstList args; } call;
         struct { const ZyAstNode *object, *index; } index;
-        struct { const ZyAstNode *object; ZySpan name; } member;  /* name excludes '.' */
+        struct { const ZyAstNode *object; ZySourceSpan name; } member;  /* name excludes '.' */
         struct {
             const ZyAstNode *target, *value;       /* NAME, INDEX or MEMBER = expr */
             bool is_sealed;                       /* seal binds a NAME only */
@@ -78,9 +92,9 @@ typedef struct {
         } when;
         /* Test the original condition before each iteration, looping while false. */
         struct { const ZyAstNode *condition, *body; } until;
-        struct { ZySpan name; const ZyAstNode *source, *body; } cycle;
-        struct { ZySpan name; ZyAstList params; const ZyAstNode *body; } func;
-        ZySpan module_name;                       /* USE */
+        struct { ZySourceSpan name; const ZyAstNode *source, *body; } cycle;
+        struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; } func;
+        ZySourceSpan module_name;                       /* USE */
     } as;
 } ZyAstSpec;
 

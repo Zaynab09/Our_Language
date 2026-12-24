@@ -13,18 +13,18 @@ typedef enum {
     ZY_CHILD_TARGET, ZY_CHILD_MAYBE
 } ZyChildRole;
 
-static bool zy_contains(ZySpan parent, ZySpan part)
+static bool zy_contains(ZySourceSpan parent, ZySourceSpan part)
 {
     return part.file_id == parent.file_id && parent.begin <= part.begin &&
            part.begin <= part.end && part.end <= parent.end;
 }
 
-static bool zy_token_span(ZySpan parent, ZySpan token)
+static bool zy_token_span(ZySourceSpan parent, ZySourceSpan token)
 {
     return token.begin < token.end && zy_contains(parent, token);
 }
 
-static bool zy_child(const ZyAstArena *arena, ZySpan parent,
+static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
                      const ZyAstNode *child, ZyChildRole role)
 {
     if (!child || child->owner != arena || !zy_contains(parent, child->spec.span)) {
@@ -58,7 +58,7 @@ static bool zy_child(const ZyAstArena *arena, ZySpan parent,
 /* Identify the one list, if any, in the local copy of the active variant. */
 static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **list)
 {
-    ZySpan span = spec->span;
+    ZySourceSpan span = spec->span;
     if (span.begin > span.end || (spec->kind == ZY_AST_MODULE && span.begin != 0) ||
         (span.begin == span.end && spec->kind != ZY_AST_MODULE && spec->kind != ZY_AST_BLOCK)) {
         return false;

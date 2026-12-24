@@ -77,12 +77,12 @@ static void zy_arena_destroy(ZyAstArena *arena)
 }
 #endif
 
-static ZySpan zy_span(size_t begin, size_t end)
+static ZySourceSpan zy_span(size_t begin, size_t end)
 {
-    return (ZySpan){7, begin, end};
+    return (ZySourceSpan){7, begin, end};
 }
 
-static void zy_text(const char *source, ZySpan span, const char *expected)
+static void zy_text(const char *source, ZySourceSpan span, const char *expected)
 {
     assert(span.file_id == 7 && span.begin <= span.end && span.end <= strlen(source));
     assert(span.end - span.begin == strlen(expected));
@@ -101,6 +101,44 @@ static const ZyAstNode *zy_leaf(ZyAstArena *arena, ZyAstKind kind, size_t begin,
 {
     return zy_build(arena, (ZyAstSpec){.kind = kind, .span = zy_span(begin, end)});
 }
+
+#ifdef ZY_AST_WITH_LEXER
+static void zy_test_lexer_spans(void)
+{
+    const char text[] = "seal rate = 1.25";
+    ZySource source = {text, sizeof(text) - 1, 7};
+    ZyTokenStream *tokens = NULL;
+    assert(zy_tokens_open(source, &tokens) == ZY_LEX_READY);
+    ZyToken seal = zy_tokens_advance(tokens);
+    ZyToken name = zy_tokens_advance(tokens);
+    ZyToken equal = zy_tokens_advance(tokens);
+    ZyToken real = zy_tokens_advance(tokens);
+    assert(seal.code == ZY_KW_SEAL && name.kind == ZY_T_NAME);
+    assert(equal.code == ZY_OP_ASSIGN && real.kind == ZY_T_REAL);
+    assert(zy_tokens_advance(tokens).kind == ZY_T_NEWLINE);
+    ZyToken eof = zy_tokens_advance(tokens);
+    assert(eof.kind == ZY_T_EOF && eof.span.begin == source.length);
+    zy_tokens_close(tokens);
+
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *target = zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = name.span});
+    const ZyAstNode *value = zy_build(arena, (ZyAstSpec){.kind = ZY_AST_LITERAL, .span = real.span});
+    const ZyAstNode *binding = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_ASSIGN, .span = {seal.span.file_id, seal.span.begin, real.span.end},
+        .as.assign = {.target = target, .value = value, .is_sealed = true}
+    });
+    zy_text(text, zy_ast_view(binding)->span, text);
+    zy_text(text, zy_ast_view(target)->span, "rate");
+    zy_text(text, zy_ast_view(value)->span, "1.25");
+    /* A synthetic EOF span is empty and cannot be used for an identifier. */
+    ZyAstSpec invalid = {.kind = ZY_AST_NAME, .span = eof.span};
+    const ZyAstNode *out = target;
+    assert(zy_ast_make(arena, &invalid, &out) == ZY_AST_BAD_INPUT && !out);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+#endif
 
 static void zy_test_module(void)
 {
@@ -379,8 +417,8 @@ static void zy_test_nested_when(void)
     const ZyAstSpec *test = zy_ast_view(outer);
     assert(!test->as.when.maybe.items && test->as.when.maybe.count == 0);
     assert(zy_ast_view(test->as.when.body)->as.children.items[0] == inner);
-    ZySpan first = zy_ast_view(zy_ast_view(inner)->as.when.else_body)->span;
-    ZySpan second = zy_ast_view(test->as.when.else_body)->span;
+    ZySourceSpan first = zy_ast_view(zy_ast_view(inner)->as.when.else_body)->span;
+    ZySourceSpan second = zy_ast_view(test->as.when.else_body)->span;
     assert(first.begin == 51 && second.begin == 66);
     zy_text(source, first, "null");
     zy_text(source, second, "null");
@@ -488,7 +526,7 @@ static void zy_test_bad_input(void)
     });
     const ZyAstNode *stop = zy_leaf(arena, ZY_AST_STOP, 8, 11);
     const ZyAstNode *args[] = {name, NULL};
-    ZySpan all = zy_span(0, 10), op = zy_span(2, 3);
+    ZySourceSpan all = zy_span(0, 10), op = zy_span(2, 3);
     const ZyAstNode *give = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_GIVE, .span = all, .as.single.expr = literal
     });
@@ -606,6 +644,9 @@ static void zy_test_oom(void)
 
 int main(void)
 {
+#ifdef ZY_AST_WITH_LEXER
+    zy_test_lexer_spans();
+#endif
     zy_test_module();
     zy_test_lists();
     zy_test_nested_blocks();

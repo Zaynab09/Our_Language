@@ -31,7 +31,7 @@ typedef enum {
     ZY_AST_NAME, ZY_AST_LITERAL, ZY_AST_UNARY, ZY_AST_BINARY,
     ZY_AST_CALL, ZY_AST_ASSIGN, ZY_AST_EXPR_STMT, ZY_AST_BLOCK,
     ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
-    ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE
+    ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE
 } ZyAstKind;
 
 /* A single token is identified by its exact span. The parser marks the
@@ -59,7 +59,7 @@ typedef struct {
         } binary;
         struct { const ZyAstNode *callee; ZyAstList args; } call;
         struct { const ZyAstNode *target, *value; } assign;
-        struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT */
+        struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT, GIVE */
         ZyAstList children;                       /* BLOCK, MODULE */
         struct { ZySpan name; const ZyAstNode *source, *body; } cycle;
         struct { ZySpan name; ZyAstList params; const ZyAstNode *body; } func;

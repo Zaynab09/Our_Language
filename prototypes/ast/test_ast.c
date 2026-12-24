@@ -1,14 +1,12 @@
 #include "ast.h"
 
+/* Run the same checks when the project is built with -DNDEBUG. */
+#undef NDEBUG
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef NDEBUG
-#error "AST tests require active assertions"
-#endif
 
 typedef struct {
     size_t live;
@@ -253,6 +251,46 @@ static void zy_test_nested_blocks(void)
     assert(!storage.live);
 }
 
+static void zy_test_give(void)
+{
+    const char source[] = "func add(a, b):\n    give a + b\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *params[] = {
+        zy_leaf(arena, ZY_AST_NAME, 9, 10), zy_leaf(arena, ZY_AST_NAME, 12, 13)
+    };
+    const ZyAstNode *a = zy_leaf(arena, ZY_AST_NAME, 25, 26);
+    const ZyAstNode *b = zy_leaf(arena, ZY_AST_NAME, 29, 30);
+    const ZyAstNode *sum = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BINARY, .span = zy_span(25, 30),
+        .as.binary = {.op = zy_span(27, 28), .left = a, .right = b}
+    });
+    const ZyAstNode *give = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_GIVE, .span = zy_span(20, 30), .as.single.expr = sum
+    });
+    const ZyAstNode *body = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BLOCK, .span = zy_span(20, 30), .as.children = {&give, 1}
+    });
+    const ZyAstNode *func = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_FUNC, .span = zy_span(0, 30),
+        .as.func = {zy_span(5, 8), {params, 2}, body}
+    });
+
+    ZyAstList statements = zy_ast_view(zy_ast_view(func)->as.func.body)->as.children;
+    assert(statements.count == 1 && statements.items[0] == give);
+    const ZyAstSpec *result = zy_ast_view(statements.items[0]);
+    assert(result->kind == ZY_AST_GIVE && result->as.single.expr == sum);
+    zy_text(source, result->span, "give a + b");
+    zy_text(source, zy_ast_view(result->as.single.expr)->span, "a + b");
+
+    storage.fail = true;
+    const ZyAstNode *out = give;
+    assert(zy_ast_make(arena, result, &out) == ZY_AST_OOM && !out);
+    assert(zy_ast_view(give)->as.single.expr == sum);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
 static void zy_test_membership(void)
 {
     const char source[] = "x not   within items";
@@ -285,6 +323,14 @@ static void zy_test_bad_input(void)
     const ZyAstNode *stop = zy_leaf(arena, ZY_AST_STOP, 8, 11);
     const ZyAstNode *args[] = {name, NULL};
     ZySpan all = zy_span(0, 10), op = zy_span(2, 3);
+    const ZyAstNode *give = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_GIVE, .span = all, .as.single.expr = literal
+    });
+    /* A top-level give is a context error for the semantic analyzer. */
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = all, .as.children = {&give, 1}
+    });
+    assert(zy_ast_view(module)->as.children.items[0] == give);
     ZyAstSpec invalid[] = {
         {.kind = (ZyAstKind)99, .span = all},
         {.kind = ZY_AST_NAME, .span = zy_span(1, 1)},
@@ -302,6 +348,11 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_ASSIGN, .span = all, .as.assign = {name, block}},
         {.kind = ZY_AST_EXPR_STMT, .span = zy_span(1, 5), .as.single.expr = name},
         {.kind = ZY_AST_EMIT, .span = all, .as.single.expr = NULL},
+        {.kind = ZY_AST_GIVE, .span = all, .as.single.expr = NULL},
+        {.kind = ZY_AST_GIVE, .span = all, .as.single.expr = block},
+        {.kind = ZY_AST_GIVE, .span = all, .as.single.expr = foreign},
+        {.kind = ZY_AST_GIVE, .span = zy_span(0, 4), .as.single.expr = literal},
+        {.kind = ZY_AST_EMIT, .span = all, .as.single.expr = give},
         {.kind = ZY_AST_CALL, .span = all, .as.call = {NULL, {NULL, 0}}},
         {.kind = ZY_AST_CALL, .span = all, .as.call = {name, {NULL, 1}}},
         {.kind = ZY_AST_CALL, .span = all, .as.call = {name, {args, 2}}},
@@ -359,9 +410,10 @@ int main(void)
     zy_test_module();
     zy_test_lists();
     zy_test_nested_blocks();
+    zy_test_give();
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
-    puts("OK: AST structure, spans, copied lists, nested blocks, not within, bad input, OOM");
+    puts("OK: AST structure, spans, copied lists, nested blocks, give, not within, bad input, OOM");
     return 0;
 }

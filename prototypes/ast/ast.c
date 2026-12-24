@@ -38,7 +38,8 @@ static bool zy_child(const ZyAstArena *arena, ZySpan parent,
     case ZY_CHILD_STMT:
         return kind == ZY_AST_ASSIGN || kind == ZY_AST_EXPR_STMT ||
                kind == ZY_AST_CYCLE || kind == ZY_AST_FUNC || kind == ZY_AST_EMIT ||
-               kind == ZY_AST_STOP || kind == ZY_AST_SKIP || kind == ZY_AST_USE;
+               kind == ZY_AST_STOP || kind == ZY_AST_SKIP || kind == ZY_AST_USE ||
+               kind == ZY_AST_GIVE;
     case ZY_CHILD_NAME:
         return kind == ZY_AST_NAME;
     case ZY_CHILD_BLOCK:
@@ -77,6 +78,7 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
                zy_child(arena, span, spec->as.assign.value, ZY_CHILD_EXPR);
     case ZY_AST_EXPR_STMT:
     case ZY_AST_EMIT:
+    case ZY_AST_GIVE:
         return zy_child(arena, span, spec->as.single.expr, ZY_CHILD_EXPR);
     case ZY_AST_CYCLE:
         return zy_token_span(span, spec->as.cycle.name) &&

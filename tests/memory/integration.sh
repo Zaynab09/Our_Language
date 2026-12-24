@@ -5,11 +5,17 @@ cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 flags=(-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow)
+usage() {
+    echo "Usage: bash tests/memory/integration.sh [release|sanitize] [all|pr2]" >&2
+    exit 2
+}
+scope=${2:-all}
+[[ $# -le 2 && ( $scope == all || $scope == pr2 ) ]] || usage
 case "${1:-release}" in
     release) flags+=(-O2) ;;
     sanitize) flags+=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
                        -fno-sanitize-recover=all) ;;
-    *) echo "Usage: bash tests/memory/integration.sh [release|sanitize]" >&2; exit 2 ;;
+    *) usage ;;
 esac
 
 # Extract only reviewed files at fixed revisions. Never switch branches,
@@ -26,17 +32,10 @@ extract_revision() {
 
 extract_revision 0f6d8d20e867a73d6c19c710c1390b9c1d768805 prototypes/ast
 extract_revision b91a0952993f917bf01fa0b0a4f57bd2076085de include/zyron src tests
-extract_revision c79b466713b17f769883aec96280f54346503ea4 prototypes/async
-extract_revision 425d074aef10ec0d55be91223ee693e93566773e prototypes/iteration
-extract_revision a9746b7d20b54a2193853ca5f0fb0fe976c04fb8 \
-    include/collections src/collections tests/collections tests/support
-
 ast="$out/prototypes/ast"
-async="$out/prototypes/async"
-iteration="$out/prototypes/iteration"
-flags+=(-DZY_AST_WITH_MEMORY -Iinclude -Iprototypes/memory -I"$out/include"
-        -I"$ast" -I"$async" -I"$iteration")
+flags+=(-DZY_AST_WITH_MEMORY -Iinclude -Iprototypes/memory -I"$out/include" -I"$ast")
 runtime=("$out/src/vm/frame.c" "$out/src/vm/suspend.c" "$out/src/runtime/closure.c")
+compiler=("$ast/ast.c" "$out/src/compiler/symtable.c" "$out/src/compiler/semantic.c")
 
 run_suite() {
     local name=$1
@@ -47,20 +46,37 @@ run_suite() {
 }
 
 run_suite ast "$ast/ast.c" "$ast/test_ast.c"
-run_suite semantic "$ast/ast.c" "$out/src/compiler/symtable.c" \
-    "$out/src/compiler/semantic.c" "$out/tests/test_semantic.c"
-for name in closure functions suspend; do
-    run_suite "$name" "${runtime[@]}" "$out/src/compiler/symtable.c" "$out/tests/test_$name.c"
+# Link the full PR #2 implementation against Memory and AST for each test.
+for name in symtable semantic frame closure functions suspend; do
+    run_suite "$name" "${compiler[@]}" "${runtime[@]}" "$out/tests/test_$name.c"
 done
+if [[ $scope == pr2 ]]; then
+    exit 0
+fi
+
+extract_revision 15aee05a021669c438b8081103d7658ad29c9f09 prototypes/async
+extract_revision 98278d4f2680645c6307f67c8f10d767061081b2 prototypes/iteration prototypes/parser
+extract_revision a9746b7d20b54a2193853ca5f0fb0fe976c04fb8 \
+    include/collections src/collections tests/collections tests/support include/lexer src/lexer
+async="$out/prototypes/async"
+iteration="$out/prototypes/iteration"
+parser="$out/prototypes/parser"
+flags+=(-I"$async" -I"$iteration" -I"$parser")
 run_suite async "$async/async.c" "$async/test_async.c"
+run_suite async-frame "${runtime[@]}" "$async/async.c" "$async/async_frame.c" \
+    "$async/test_async_frame.c"
 run_suite iteration "$iteration/iterator.c" "$iteration/test_iterator.c"
+run_suite generator "$iteration/generator.c" "$iteration/test_generator.c"
 run_suite roots "${runtime[@]}" "$async/async.c" "$iteration/iterator.c" \
     prototypes/memory/runtime_roots.c tests/memory/tracker.c \
     tests/memory/integration/test_runtime_roots.c
 
-# Firuz's allocation tracker covers both the native buffers and GC handles.
+# Count live allocations across the front end, native buffers and GC handles.
 flags+=(-I"$out/tests" -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc
         -fno-builtin-free -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free)
+run_suite semantic-memory "${compiler[@]}" "$out/src/lexer/lexer.c" \
+    "$parser/pratt.c" "$parser/descent.c" "$out/tests/support/alloc.c" \
+    tests/memory/integration/test_semantic_memory.c
 collections=("$out/src/collections/"*.c "$out/tests/support/alloc.c")
 run_suite collections "${collections[@]}" "$out/tests/collections/"*.c
 run_suite collection-roots "${collections[@]}" "$async/async.c" "$iteration/iterator.c" \

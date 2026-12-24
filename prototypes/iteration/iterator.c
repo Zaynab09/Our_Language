@@ -19,6 +19,11 @@ ZyIterResult zy_next(ZyIterator *cursor)
         return (ZyIterResult){ZY_ITER_DONE, NULL};
     }
 
+    if (cursor->state != ZY_ITER_ACTIVE || !cursor->iterable.read) {
+        cursor->state = ZY_ITER_FAILED;
+        return (ZyIterResult){ZY_ITER_ERROR, NULL};
+    }
+
     ZyIterResult result = cursor->iterable.read(cursor->iterable.source, cursor->index);
     if (result.status == ZY_ITER_DONE) {
         cursor->state = ZY_ITER_EXHAUSTED;

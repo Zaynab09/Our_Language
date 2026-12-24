@@ -15,7 +15,9 @@ typedef struct {
     const void *item;
 } ZyIterResult;
 
-/* Sequential, read-only sources only. The cursor owns the index. */
+/* Read-only indexed source. Each call must depend on the supplied index,
+ * not on a shared traversal position. The adapter validates its own context.
+ * Return DONE at the end, including index SIZE_MAX for a maximal source. */
 typedef ZyIterResult (*ZyReadItem)(const void *source, size_t index);
 
 typedef struct {
@@ -35,7 +37,9 @@ typedef struct {
     ZyIteratorState state;
 } ZyIterator;
 
-/* Source and returned items must remain valid for the duration of traversal. */
+/* Initialize via zy_iter; the cursor fields are read-only to callers.
+ * Keep the source and borrowed items alive and stable throughout traversal.
+ * Synchronization of shared data belongs to the caller. */
 ZyIterator zy_iter(ZyIterable iterable);
 ZyIterResult zy_next(ZyIterator *cursor);
 

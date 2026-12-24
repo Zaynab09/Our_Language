@@ -2,6 +2,11 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdint.h>
+
+#ifdef NDEBUG
+#error "Iterator tests require active assertions"
+#endif
 
 /* A borrowed C array, including an empty slot. No ZYRON collection required. */
 typedef struct {
@@ -80,6 +85,19 @@ int main(void)
     ZyIterator invalid = zy_iter((ZyIterable){0});
     assert(zy_next(&invalid).status == ZY_ITER_ERROR);
     assert(zy_next(NULL).status == ZY_ITER_ERROR);
+    ZyIterator no_reader = {.state = ZY_ITER_ACTIVE};
+    assert(zy_next(&no_reader).status == ZY_ITER_ERROR);
+    assert(no_reader.state == ZY_ITER_FAILED);
+    ZyIterator bad_state = {.state = (ZyIteratorState)77};
+    assert(zy_next(&bad_state).status == ZY_ITER_ERROR);
+    assert(bad_state.state == ZY_ITER_FAILED);
+
+    size_t reads = 0;
+    ArrayView max_view = {NULL, SIZE_MAX, &reads};
+    ZyIterator at_end = zy_iter((ZyIterable){&max_view, zy_read_slot});
+    at_end.index = SIZE_MAX;
+    assert(zy_next(&at_end).status == ZY_ITER_DONE);
+    assert(at_end.index == SIZE_MAX);
     puts("OK: traversal, independent cursors, empty item, exhaustion, source error, invalid cursor");
     return 0;
 }

@@ -122,6 +122,53 @@ static void test_captured(void)
     zy_scope_free(global);
 }
 
+/* Scope rules approved for v0.1, see LANGUAGE_SPEC.md 4.3 and 8.2. */
+static void test_nested_assignment_is_local(void)
+{
+    ZyScope *global = zy_scope_new(NULL);
+    ZyScope *outer = zy_scope_new(global);
+    ZyScope *inner = zy_scope_new(outer);
+    assert(global != NULL && outer != NULL && inner != NULL);
+
+    assert(zy_scope_declare(outer, "a") == 0);
+    assert(zy_scope_declare(outer, "x") == 1);
+    assert(zy_scope_declare(inner, "x") == 0);
+
+    ZyScope *owner = NULL;
+    assert(zy_scope_resolve(inner, "x", &owner) == 0 && owner == inner);
+    assert(zy_scope_resolve(outer, "x", &owner) == 1 && owner == outer);
+    assert(outer->count == 2 && !outer->symbols[1].captured);
+
+    zy_scope_free(inner);
+    zy_scope_free(outer);
+    zy_scope_free(global);
+}
+
+static void test_seal_is_per_scope(void)
+{
+    ZyScope *global = zy_scope_new(NULL);
+    ZyScope *first = zy_scope_new(global);
+    ZyScope *second = zy_scope_new(global);
+    assert(global != NULL && first != NULL && second != NULL);
+
+    assert(zy_scope_declare_sealed(global, "x") == 0);
+    assert(zy_scope_declare_sealed(global, "x") == ZY_SCOPE_SEALED);
+
+    /* Other scopes may use the name, sealed or not. */
+    assert(zy_scope_declare_sealed(first, "x") == 0);
+    assert(zy_scope_declare_sealed(first, "x") == ZY_SCOPE_SEALED);
+    assert(zy_scope_declare(first, "x") == ZY_SCOPE_SEALED);
+    assert(zy_scope_declare(second, "x") == 0);
+    assert(zy_scope_declare(second, "x") == 0);
+
+    assert(global->symbols[0].sealed && first->symbols[0].sealed);
+    assert(!second->symbols[0].sealed);
+
+    zy_scope_free(second);
+    zy_scope_free(first);
+    zy_scope_free(global);
+}
+
 int main(void)
 {
     test_declare_and_find();
@@ -129,7 +176,9 @@ int main(void)
     test_nested_scopes();
     test_sealed();
     test_captured();
+    test_nested_assignment_is_local();
+    test_seal_is_per_scope();
     zy_scope_free(NULL);
-    puts("symtable: 5 tests passed");
+    puts("symtable: 7 tests passed");
     return 0;
 }

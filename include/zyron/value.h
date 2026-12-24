@@ -47,7 +47,7 @@ typedef enum {
     ZY_VAL_UNHASHABLE,
     ZY_VAL_BAD_TEXT,    /* bytes are not valid UTF-8 */
     ZY_VAL_UNSUPPORTED, /* collection whose items are not ZyValue */
-    ZY_VAL_BAD_VALUE,   /* right type, but the content cannot be converted */
+    ZY_VAL_BAD_VALUE,   /* right type, but no result exists for this content */
     ZY_VAL_TOO_DEEP     /* nested deeper than ZY_VALUE_MAX_DEPTH, or contains itself */
 } ZyValueStatus;
 

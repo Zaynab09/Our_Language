@@ -69,6 +69,22 @@ void test_operations(void)
     FAILS(ZY_BINARY_POW, 0, -1, ZY_VAL_ZERO_DIVIDE);
     CHECK(zy_value_identical(run(ZY_BINARY_POW, zy_whole(2), zy_whole(-2)), zy_real(0.25)));
 
+    /* A negative base needs an integral exponent: there are no complex numbers. */
+    CHECK(fails(ZY_BINARY_POW, zy_real(-8.0), zy_real(0.5)) == ZY_VAL_BAD_VALUE);
+    CHECK(fails(ZY_BINARY_POW, zy_whole(-8), zy_real(-0.5)) == ZY_VAL_BAD_VALUE);
+    CHECK(fails(ZY_BINARY_POW, zy_real(-INFINITY), zy_real(0.5)) == ZY_VAL_BAD_VALUE);
+    CHECK(fails(ZY_BINARY_POW, zy_real(-0.0), zy_real(-0.5)) == ZY_VAL_ZERO_DIVIDE);
+    REAL(ZY_BINARY_POW, -8.0, 3.0, -512.0);
+    REAL(ZY_BINARY_POW, -2.0, -1.0, -0.5);
+    REAL(ZY_BINARY_POW, -2.0, INFINITY, INFINITY);
+    REAL(ZY_BINARY_POW, -0.0, 0.5, 0.0);
+    CHECK(isnan(run(ZY_BINARY_POW, zy_real(NAN), zy_real(0.5)).as.real));
+
+    /* octet widens to whole in arithmetic and in bitwise operations. */
+    CHECK(zy_value_identical(run(ZY_BINARY_SHL, zy_octet(255), zy_octet(8)), zy_whole(65280)));
+    CHECK(zy_value_identical(run(ZY_BINARY_AND, zy_octet(255), zy_whole(-1)), zy_whole(255)));
+    CHECK(zy_value_identical(run(ZY_BINARY_SUB, zy_octet(0), zy_octet(1)), zy_whole(-1)));
+
     WHOLE(ZY_BINARY_AND, 5, 3, 1);
     WHOLE(ZY_BINARY_OR, 5, 3, 7);
     WHOLE(ZY_BINARY_XOR, 5, 3, 6);
@@ -78,6 +94,9 @@ void test_operations(void)
     WHOLE(ZY_BINARY_SHR, 5, 1, 2);
     WHOLE(ZY_BINARY_SHR, -5, 1, -3);
     WHOLE(ZY_BINARY_SHR, INT64_MIN, 63, -1);
+    WHOLE(ZY_BINARY_SHR, -5, 0, -5);
+    FAILS(ZY_BINARY_SHL, INT64_MIN, 1, ZY_VAL_OVERFLOW);
+    FAILS(ZY_BINARY_SHR, 1, 64, ZY_VAL_BAD_SHIFT);
     FAILS(ZY_BINARY_SHL, 1, 63, ZY_VAL_OVERFLOW);
     FAILS(ZY_BINARY_SHL, 1, 64, ZY_VAL_BAD_SHIFT);
     FAILS(ZY_BINARY_SHR, 1, -1, ZY_VAL_BAD_SHIFT);

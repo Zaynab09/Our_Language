@@ -36,6 +36,7 @@ void test_value(void)
     CHECK(!equal(zy_whole(1), zy_real(1.5)) && !equal(zy_whole(-1), zy_real(-1.5)));
     /* A double cannot hold these wholes, so rounding would make them equal. */
     CHECK(!equal(zy_whole(INT64_C(9007199254740993)), zy_real(9007199254740992.0)));
+    CHECK(equal(zy_whole(INT64_C(9007199254740992)), zy_real(9007199254740992.0)));
     CHECK(!equal(zy_whole(INT64_MAX), zy_real(9223372036854775808.0)));
     CHECK(equal(zy_whole(INT64_MIN), zy_real(-9223372036854775808.0)));
 

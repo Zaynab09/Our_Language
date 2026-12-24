@@ -188,6 +188,9 @@ static ZyValueStatus binary_real(ZyBinary op, double a, double b, ZyValue *out)
         if (a == 0.0 && b < 0.0) {
             return ZY_VAL_ZERO_DIVIDE;
         }
+        if (a < 0.0 && isfinite(b) && trunc(b) != b) {
+            return ZY_VAL_BAD_VALUE; /* the result would be complex */
+        }
         result = pow(a, b);
         break;
     default: return ZY_VAL_BAD_TYPE; /* bitwise */

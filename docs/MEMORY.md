@@ -151,10 +151,10 @@ ASAN_OPTIONS=detect_leaks=0 bash tests/memory/integration.sh sanitize
 | Ветка и версия | Что воспроизводит проверка |
 | --- | --- |
 | [classes · c54b8c0](https://github.com/Zaynab09/Our_Language/tree/c54b8c01f87bb8334eab1f58971d206586b15966) | Umed. Фабрика AST использует реальную арену через `ZY_AST_WITH_MEMORY`. Проверяются копирование списков, позиции от лексера, обработка отказов выделения и сборка классов и экземпляров. |
-| [functions-closures · 9b83659](https://github.com/Zaynab09/Our_Language/tree/9b8365940a319119acfa15f01a7011dd25799b79) | Behruz. Таблица символов, анализ AST, кадры, вызовы, приостановка и поиск обработчиков исключений. Ячейки и замыкания содержат заголовок `ZyObject`. |
+| [functions-closures · 93ada06](https://github.com/Zaynab09/Our_Language/tree/93ada065b89571b7548c47477d1bf0dbbceebc94) | Behruz. Таблица символов, анализ AST, кадры, вызовы, приостановка и поиск обработчиков исключений. Ячейки и замыкания содержат заголовок `ZyObject`. |
 | [value-object · 93a8bc3](https://github.com/Zaynab09/Our_Language/tree/93a8bc389a5cad37c3bba55c852de9fc183de2b7) | Yahyo. Типы, операции, преобразования, вывод и сравнение вложенных коллекций. В полном режиме все участники сборки используют один `zyron/value.h` из этой версии. |
 | [async · 5763e1f](https://github.com/Zaynab09/Our_Language/tree/5763e1f5d449b88879f736706030456d1100ae48) | Shohrux. Проверяются активные и сохранённые кадры, доставка значений и ошибок, отмена и снятие корней задач. |
-| [iteration · 98278d4](https://github.com/Zaynab09/Our_Language/tree/98278d4f2680645c6307f67c8f10d767061081b2) | Zaynab. Парсер, итератор и генератор. Проверяется время жизни кадра между вызовами `zy_generator_next`. |
+| [iteration · ee579d6](https://github.com/Zaynab09/Our_Language/tree/ee579d6aab969e2adff4482c947ffe51fbebcb8b) | Zaynab. Публичные `zy_iter` и `zy_next` и кадр stream между итерациями. Для прежних тестов парсера и заимствованного курсора закреплён прототип `98278d4`. |
 | [collections · 72bc3e9](https://github.com/Zaynab09/Our_Language/tree/72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d) | Firuz. Лексер и общие позиции исходника. Курсоры коллекций, передача владения, обработка циклов, замены и отказа выделения. Проверяются коды ошибок сравнения и хеширования. |
 | [concurrency · 2d0cd72](https://github.com/Zaynab09/Our_Language/tree/2d0cd725944d6bc7d5d24f99e74a4a0d81a9d1a0) | Nozim. Общая сборка [PR #5](https://github.com/Zaynab09/Our_Language/pull/5) в Debug и Release с проверкой обязательных модулей. |
 
@@ -167,7 +167,7 @@ bash tests/memory/integration.sh cmake
 ASAN_OPTIONS=detect_leaks=0 bash tests/memory/integration.sh cmake sanitize
 ```
 
-Скрипт собирает во временном каталоге текущие файлы Memory и закреплённые версии из таблицы. Он запускает исходный `cmake/check.cmake` Nozim с `STRICT=ON` и включённым `ZYRON_WERROR`. Для `integration.collection_roots` в список исходников входит `prototypes/memory/value_items.c`. Результат для 11 обязательных модулей — 27 тестов CTest. Модули `execution` и `metaclasses` пока отсутствуют и в число проверенных не входят.
+Скрипт собирает во временном каталоге текущие файлы Memory и закреплённые версии из таблицы. Он запускает исходный `cmake/check.cmake` Nozim с `STRICT=ON` и включённым `ZYRON_WERROR`. В `integration.generator_roots` подключаются исходники Generator и Iterator Runtime. Для `integration.collection_roots` в список исходников входит `prototypes/memory/value_items.c`. Результат для 11 обязательных модулей — 27 тестов CTest. Модули `execution` и `metaclasses` пока отсутствуют и в число проверенных не входят.
 
 ### Зависимости PR #2
 
@@ -199,9 +199,9 @@ ASAN_OPTIONS=detect_leaks=0 bash tests/memory/integration.sh cmake sanitize
 
 ### Генератор и приостановленный кадр
 
-[Адаптер генератора](../prototypes/memory/generator_roots.h) создаёт объект `ZY_OBJ_STREAM` с помощью `zy_gc_generator_new`. Передайте ему шаг генератора и объект состояния из той же кучи. Обработчик обхода состояния должен показать GC сохранённый вызов и выданное значение. Активный стек регистрируется отдельно. После отказа выделения состояние остаётся у вызывающего кода.
+Generator Runtime создаёт `ZY_OBJ_STREAM` через `zy_stream_create`. Объект трассирует сохранённый кадр и его значения. Зарегистрируйте стабильный дескриптор активного стека через [zy_gc_trace_generator_stack](../prototypes/memory/generator_roots.h).
 
-Пока выполняется `zy_gc_generator_next` и используется заимствованный результат, генератор должен оставаться достижимым. Для хранения результата после следующего шага скопируйте значение и зарегистрируйте его у владельца. Закрытый генератор перестаёт удерживать кадр. Потеря последней ссылки на приостановленный генератор позволяет освободить всю недостижимую цепочку за одну сборку.
+Получите курсор через `zy_iter` и удерживайте его в корне при вызовах `zy_next`. Выданное объектное значение требует собственного корня, если используется после безопасной точки. Закрытый генератор освобождает ссылку на кадр. Потеря последней ссылки на приостановленный генератор позволяет собрать всю цепочку.
 
 [Три сценария](../tests/memory/integration/test_generator_roots.c) проверяют завершение, ошибку и потерю последней ссылки после `emit`. Используются реальные функции приостановки и возобновления Behruz, шаг исполнения моделируется в тесте.
 

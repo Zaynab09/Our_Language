@@ -27,18 +27,25 @@ extract_revision() {
 }
 
 ast_ref=c54b8c01f87bb8334eab1f58971d206586b15966
-frame_ref=9b8365940a319119acfa15f01a7011dd25799b79
+frame_ref=93ada065b89571b7548c47477d1bf0dbbceebc94
 value_ref=93a8bc389a5cad37c3bba55c852de9fc183de2b7
 collection_ref=72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d
 async_ref=5763e1f5d449b88879f736706030456d1100ae48
-iteration_ref=98278d4f2680645c6307f67c8f10d767061081b2
+iteration_ref=ee579d6aab969e2adff4482c947ffe51fbebcb8b
+# Older parser and borrowed-cursor fixtures still use the prototype API.
+prototype_ref=98278d4f2680645c6307f67c8f10d767061081b2
 cmake_ref=2d0cd725944d6bc7d5d24f99e74a4a0d81a9d1a0
+
+extract_stream() {
+    extract_revision "$iteration_ref" include/zyron/{generator,iterator,iter_status}.h \
+        src/runtime/{generator.c,iterator.c,iterator_value.c,iterator_internal.h}
+}
 
 if [[ $mode == cmake ]]; then
     [[ $# == 1 || $2 == sanitize ]] || usage
     sanitize=OFF
     if [[ $scope == sanitize ]]; then sanitize=ON; fi
-    # Run the team's own build unmodified, using the current Memory sources
+    # Run the team's pinned build with the current Memory and stream sources
     # so local changes are tested too. No branch checkout or merge is needed.
     extract_revision "$cmake_ref" CMakeLists.txt cmake tests/build
     extract_revision "$ast_ref" prototypes/ast prototypes/classes
@@ -46,10 +53,16 @@ if [[ $mode == cmake ]]; then
     extract_revision "$value_ref" include/zyron src/runtime tests/value
     extract_revision "$collection_ref" include src tests
     extract_revision "$async_ref" prototypes/async
-    extract_revision "$iteration_ref" prototypes/iteration prototypes/parser
+    extract_revision "$prototype_ref" prototypes/iteration prototypes/parser
     for dir in include src prototypes tests; do
         cp -R "$dir/memory" "$out/$dir/"
     done
+    extract_stream
+    # The pinned CMake target lists the GC adapter but predates the stream runtime.
+    cat >> "$out/CMakeLists.txt" <<'CMAKE'
+target_sources(test_integration_generator_roots PRIVATE
+    src/runtime/generator.c src/runtime/iterator.c src/runtime/iterator_value.c)
+CMAKE
     cmake -DSTRICT=ON -DSANITIZE="$sanitize" -P "$out/cmake/check.cmake"
     exit 0
 fi
@@ -91,7 +104,7 @@ fi
 extract_revision "$ast_ref" prototypes/classes
 extract_revision "$value_ref" include/zyron src/runtime tests/value
 extract_revision "$async_ref" prototypes/async
-extract_revision "$iteration_ref" prototypes/iteration prototypes/parser
+extract_revision "$prototype_ref" prototypes/iteration prototypes/parser
 extract_revision "$collection_ref" \
     include/collections src/collections tests/collections tests/support include/lexer src/lexer
 async="$out/prototypes/async"
@@ -112,7 +125,8 @@ run_suite roots "${runtime[@]}" "$async/async.c" "$iteration/iterator.c" \
     prototypes/memory/runtime_roots.c tests/memory/tracker.c \
     tests/memory/integration/test_runtime_roots.c
 
-run_suite generator-roots "${runtime[@]}" "$async/async.c" "$iteration/generator.c" \
+extract_stream
+run_suite generator-roots "${runtime[@]}" "$async/async.c" "$out"/src/runtime/{generator,iterator,iterator_value}.c \
     prototypes/memory/runtime_roots.c prototypes/memory/generator_roots.c \
     tests/memory/tracker.c tests/memory/integration/test_generator_roots.c "${values[@]}" "${containers[@]}" -lm
 

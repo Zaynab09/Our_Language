@@ -72,7 +72,7 @@ static const ZyExprNode *zy_prefix(Parser *p, int min_bp, unsigned depth)
     }
     size_t index = p->pos++;
     const ZyExprToken *token = &p->tokens[index];
-    if (token->kind == ZY_ATOM) {
+    if (token->kind == ZY_ATOM || token->kind == ZY_NAME) {
         return zy_node(p, index, NULL, NULL);
     }
     if (token->kind == ZY_OPEN) {
@@ -100,6 +100,34 @@ static const ZyExprNode *zy_prefix(Parser *p, int min_bp, unsigned depth)
     return zy_error(p, ZY_EXPECT_OPERAND, index);
 }
 
+/* A call has callee on the left and a source-ordered list of arguments on
+ * the right. Each list link stores its expression on the left. */
+static const ZyExprNode *zy_call(Parser *p, const ZyExprNode *callee, unsigned depth)
+{
+    size_t open = p->pos++;
+    ZyExprNode *first = NULL;
+    ZyExprNode *last = NULL;
+    if (p->pos < p->count && p->tokens[p->pos].kind != ZY_CLOSE) {
+        for (;;) {
+            size_t start = p->pos;
+            const ZyExprNode *arg = zy_expression(p, 0, depth + 1);
+            if (!arg) return NULL;
+            if (p->used == p->capacity) return zy_error(p, ZY_TREE_FULL, start);
+            ZyExprNode *link = &p->nodes[p->used++];
+            *link = (ZyExprNode){"argument", arg, NULL};
+            if (last) last->right = link;
+            else first = link;
+            last = link;
+            if (p->pos == p->count || p->tokens[p->pos].kind != ZY_COMMA) break;
+            p->pos++;
+        }
+    }
+    if (p->pos == p->count || p->tokens[p->pos].kind != ZY_CLOSE)
+        return zy_error(p, ZY_EXPECT_CLOSE, p->pos);
+    p->pos++;
+    return zy_node(p, open, callee, first);
+}
+
 static const ZyExprNode *zy_expression(Parser *p, int min_bp, unsigned depth)
 {
     if (depth >= MAX_DEPTH) {
@@ -108,6 +136,10 @@ static const ZyExprNode *zy_expression(Parser *p, int min_bp, unsigned depth)
     const ZyExprNode *left = zy_prefix(p, min_bp, depth);
     int had_comparison = 0;
     while (left && p->pos < p->count) {
+        if (p->tokens[p->pos].kind == ZY_OPEN) {
+            left = zy_call(p, left, depth);
+            continue;
+        }
         const InfixRule *rule = zy_infix_rule(&p->tokens[p->pos]);
         if (!rule || rule->left_bp < min_bp) {
             break;
@@ -132,6 +164,7 @@ ZyExprResult zy_parse_expression(const ZyExprToken *tokens, size_t count,
         zy_error(&p, ZY_UNEXPECTED_TOKEN, p.pos);
     } else {
         p.result.root = root;
+        p.result.nodes_used = root ? p.used : 0;
     }
     return p.result;
 }

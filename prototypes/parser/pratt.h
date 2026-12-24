@@ -4,7 +4,8 @@
 #include <stddef.h>
 
 /* Fixtures for this expression prototype only. Text is a borrowed C string. */
-typedef enum { ZY_ATOM, ZY_OPERATOR, ZY_OPEN, ZY_CLOSE } ZyExprTokenKind;
+typedef enum { ZY_ATOM, ZY_OPERATOR, ZY_OPEN, ZY_CLOSE, ZY_NAME, ZY_COMMA,
+    ZY_KEYWORD, ZY_ASSIGN, ZY_COLON, ZY_NEWLINE, ZY_INDENT, ZY_DEDENT, ZY_EOF } ZyExprTokenKind;
 typedef struct {
     ZyExprTokenKind kind;
     const char *text;
@@ -25,6 +26,7 @@ typedef struct {
     ZyExprStatus status;
     size_t index; /* Offending token; count denotes end of input. */
     const ZyExprNode *root;
+    size_t nodes_used;
 } ZyExprResult;
 
 /* Parse one complete expression. Caller owns nodes and token strings.

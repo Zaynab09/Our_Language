@@ -123,6 +123,7 @@
 | 2026-12-24 · Review Iterator Protocol и предложения API | Исправлена проверка состояния курсора и callback. Для Firuz и Umed подготовлены отдельные [Token API](docs/TOKEN_API_PROPOSAL.md) и [AST API](docs/AST_API_PROPOSAL.md). Ожидается согласование. | Полный C17-тест из предыдущей записи прошёл с `-fanalyzer` и отдельно с `-fsanitize=address,undefined -fno-sanitize-recover=all` и `ASAN_OPTIONS=detect_leaks=0`. Проверены конечные состояния и граница SIZE_MAX. Сборка тестов с `-DNDEBUG` отклонена как ожидалось. | [2e3e229](https://github.com/Zaynab09/Our_Language/commit/2e3e229dee15a192e76bd2c4b82a5246c2491d76) | — | Ожидает ревью |
 | 2026-12-24 · Generator Prototype | Реализованы CREATED, RUNNING, SUSPENDED, CLOSED и выдача через `return zy_generator_emit(item)`. Переиспользуется результат Iterator Protocol. | Тесты генератора и итератора прошли в четырёх сборках GCC. Проверены ленивый старт, повторный вход, две точки выдачи, независимые кадры, пустое значение, DONE и ERROR до и после выдачи. | См. историю этого раздела | — | Ожидает ревью |
 | 2026-12-24 · Pratt Parser Prototype | Prefix и infix, Binding Power по §6.9, скобки, ассоциативность и ошибки с индексом токена. Цепочки сравнений без скобок отложены до решения команды. | 12 положительных проверок полных деревьев и 11 проверок ошибок и ограничений. Pratt Parser, Iterator и Generator прошли строгий C17, GCC -fanalyzer, ASan и UBSan. Все 12 прогонов вернули 0. | См. историю этого раздела | — | Ожидает ревью |
+| 2026-12-24 · Recursive Descent Parser | [Изолированный прототип](prototypes/parser/descent.c) строит программу, блоки и инструкции. Выражения делегируются Pratt Parser. Token API и AST API ожидают согласования. | Проверены дерево вложенной программы, пустая программа, 15 ошибочных входов и регрессии Pratt, Iterator, Generator. Все 16 прогонов в строгом C17, с GCC -fanalyzer, ASan и UBSan завершились с кодом 0. | См. историю раздела | — | Ожидает ревью |
 
 Из корня репозитория выполнить команды ниже в Bash. Для повторения проверок заменить `generator` на `iterator`. Для анализа и инструментальных проверок пересобрать с `-fanalyzer`, `-fsanitize=address -fno-omit-frame-pointer -no-pie` или `-fsanitize=undefined -fno-sanitize-recover=all` по отдельности. В прогоне ASan использовался `ASAN_OPTIONS=detect_leaks=0`.
 
@@ -137,6 +138,13 @@ gcc -std=c17 -pedantic-errors -Wall -Wextra -Werror -O2 generator.c test_generat
 ```sh
 gcc -std=c17 -pedantic-errors -Wall -Wextra -Werror -O2 prototypes/parser/pratt.c prototypes/parser/test_pratt.c -o /tmp/zy-pratt
 /tmp/zy-pratt
+```
+
+Проверка структуры программы и диагностики из корня репозитория:
+
+```sh
+gcc -std=c17 -pedantic-errors -Wall -Wextra -Werror -O2 prototypes/parser/{pratt,descent,test_descent}.c -o /tmp/zy-descent
+/tmp/zy-descent
 ```
 
 ## Behruz

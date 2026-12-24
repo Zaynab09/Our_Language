@@ -48,8 +48,8 @@ bash tests/value/run.sh undefined
 bash tests/value/run.sh sanitize
 ```
 
-- `release` и `undefined` проходят на GCC 16.2.1, Linux.
-- `sanitize` ещё не запускался: в системе автора нет библиотек ASan и UBSan. В Fedora их ставит `sudo dnf install libasan libubsan`.
+- `release`, `undefined` и `sanitize` проходят на GCC 16.2.1, Linux.
+- Для `sanitize` нужны библиотеки ASan и UBSan. В Fedora их ставит `sudo dnf install libasan libubsan`.
 - Тесты Behruz (closure, functions, suspend) и Shohrux (async_frame) проходят с этой версией.
 - Во временной копии прототипа Ibrohim с `ZyObject` вместо `ZyCollectionKind` коллекции переживают сборку мусора, сравниваются и выводятся. Утечек нет.
 

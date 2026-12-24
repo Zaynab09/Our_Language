@@ -1,113 +1,157 @@
-#include "descent.h"
-#include <assert.h>
+#include "test_parser.h"
+#include <stdlib.h>
 #include <stdio.h>
-#include <string.h>
 
-#ifdef NDEBUG
-#error "Tests require assertions"
-#endif
-#define N(x) {ZY_NAME,x}
-#define A(x) {ZY_ATOM,x}
-#define K(x) {ZY_KEYWORD,x}
-#define O(x) {ZY_OPERATOR,x}
-#define NL {ZY_NEWLINE,"NEWLINE"}
-#define IN {ZY_INDENT,"INDENT"}
-#define OUT {ZY_DEDENT,"DEDENT"}
-#define END {ZY_EOF,"EOF"}
-#define COL {ZY_COLON,":"}
-#define EQ {ZY_ASSIGN,"="}
-#define LP {ZY_OPEN,"("}
-#define RP {ZY_CLOSE,")"}
-#define COM {ZY_COMMA,","}
-#define COUNT(a) (sizeof(a)/sizeof((a)[0]))
-#define IS(a,b) (strcmp((a),(b)) == 0)
-
-static void test_program(void)
+void *zy_arena_alloc(ZyAstArena *arena, size_t bytes)
 {
-    const ZyExprToken tokens[] = {
-        N("x"), EQ, A("2"), O("+"), A("3"), O("*"), A("4"), NL,
-        K("func"), N("numbers"), LP, N("items"), COM, N("limit"), RP, COL, NL, IN,
-            K("cycle"), N("i"), K("within"), N("items"), COL, NL, IN,
-                K("when"), N("i"), O(">"), N("limit"), COL, NL, IN,
-                    K("stop"), NL, OUT,
-                K("maybe"), N("i"), O("=="), A("0"), COL, NL, IN,
-                    K("skip"), NL, OUT,
-                K("else"), COL, NL, IN, K("emit"), N("i"), NL, OUT,
-            OUT,
-            K("until"), N("x"), COL, NL, IN, K("null"), NL, OUT,
-            K("give"), N("limit"), NL,
-        OUT,
-        N("show"), LP, N("x"), COM, N("numbers"), LP, RP, RP, NL, END
-    };
-    ZyProgramStorage storage;
-    ZyProgramResult result = zy_parse_program(tokens, COUNT(tokens), &storage);
-    assert(!result.error && result.root && result.root->kind == ZY_PROGRAM);
-    const ZyStmt *x = result.root->first;
-    assert(x->kind == ZY_BIND && IS(x->name,"x") && IS(x->expr->text,"+"));
-    assert(IS(x->expr->left->text,"2") && IS(x->expr->right->text,"*"));
-    assert(IS(x->expr->right->left->text,"3") && IS(x->expr->right->right->text,"4"));
-    const ZyStmt *fn = x->next;
-    assert(fn->kind == ZY_FUNC && IS(fn->name,"numbers") && fn->parameter_count == 2);
-    assert(IS(fn->parameters[0].text,"items") && IS(fn->parameters[2].text,"limit"));
-    assert(fn->body->kind == ZY_BLOCK);
-    const ZyStmt *cycle = fn->body->first;
-    assert(cycle->kind == ZY_CYCLE && IS(cycle->name,"i") && IS(cycle->expr->text,"items"));
-    const ZyStmt *when = cycle->body->first;
-    assert(!when->next && when->kind == ZY_WHEN && IS(when->expr->text,">"));
-    assert(when->body->first->kind == ZY_STOP);
-    const ZyStmt *maybe = when->branch;
-    assert(maybe->kind == ZY_MAYBE && IS(maybe->expr->text,"=="));
-    assert(maybe->body->first->kind == ZY_SKIP);
-    const ZyStmt *otherwise = maybe->branch;
-    assert(otherwise->kind == ZY_ELSE && !otherwise->branch && !otherwise->expr);
-    assert(otherwise->body->first->kind == ZY_EMIT && IS(otherwise->body->first->expr->text,"i"));
-    const ZyStmt *until = cycle->next;
-    assert(until->kind == ZY_UNTIL && IS(until->expr->text,"x") && until->body->first->kind == ZY_NULL);
-    assert(until->next->kind == ZY_GIVE && IS(until->next->expr->text,"limit") && !until->next->next);
-    assert(fn->next->kind == ZY_EXPR_STMT && !fn->next->next);
-    const ZyExprNode *call = fn->next->expr;
-    assert(IS(call->text,"(") && IS(call->left->text,"show"));
-    assert(IS(call->right->left->text,"x") && IS(call->right->right->left->left->text,"numbers"));
-    assert(!call->right->right->left->right && !call->right->right->right);
+    if (arena->used == arena->limit) return NULL;
+    void *ptr = malloc(bytes);
+    assert(ptr);
+    arena->allocations[arena->used++] = ptr;
+    return ptr;
 }
 
-static void test_errors(void)
+void test_reset(ZyAstArena *arena)
 {
-    const struct {
-        const char *error;
-        size_t index, count;
-        ZyExprToken tokens[12];
-    } cases[] = {
-        {"expected EOF", 0, 0, {END}},
-        {"tokens after EOF", 1, 2, {END,END}},
-        {"expected NEWLINE", 1, 2, {K("null"),END}},
-        {"expected INDENT", 4, 5, {K("when"),A("true"),COL,NL,END}},
-        {"expected colon", 2, 3, {K("until"),N("x"),NL}},
-        {"empty block", 5, 7, {K("until"),N("x"),COL,NL,IN,OUT,END}},
-        {"expected DEDENT", 7, 8, {K("until"),N("x"),COL,NL,IN,K("skip"),NL,END}},
-        {"unexpected keyword", 0, 2, {K("else"),COL}},
-        {"expected within", 2, 3, {K("cycle"),N("i"),COL}},
-        {"expected parameter name", 5, 6, {K("func"),N("f"),LP,N("a"),COM,RP}},
-        {"invalid expression", 4, 6, {N("x"),EQ,A("1"),O("+"),NL,END}},
-        {"invalid expression", 1, 3, {K("emit"),NL,END}},
-        {"invalid expression", 0, 2, {OUT,END}},
-        {"invalid expression", 0, 2, {IN,END}},
-        {"invalid expression", 3, 5, {N("f"),LP,A("1"),NL,END}}
-    };
-    ZyProgramStorage storage;
-    for (size_t i = 0; i < COUNT(cases); i++) {
-        ZyProgramResult r = zy_parse_program(cases[i].tokens, cases[i].count, &storage);
-        assert(!r.root && r.error && IS(r.error,cases[i].error) && r.index == cases[i].index);
+    while (arena->used) free(arena->allocations[--arena->used]);
+}
+
+static void example(void)
+{
+    ZyAstArena arena = {.limit = 512};
+    ZySource src = source("x = 10 + 20\nshow(x)");
+    ZyParseResult r = zy_parse_program(src, &arena);
+    const ZyAstSpec *module = view(r.root, ZY_AST_MODULE);
+    check_span(module->span, 0, 19);
+    assert(!r.error && module->as.children.count == 2);
+    const ZyAstSpec *assign = view(module->as.children.items[0], ZY_AST_ASSIGN);
+    check_span(assign->span, 0, 11);
+    assert(!assign->as.assign.is_sealed);
+    check_span(view(assign->as.assign.target, ZY_AST_NAME)->span, 0, 1);
+    const ZyAstSpec *sum = view(assign->as.assign.value, ZY_AST_BINARY);
+    check_span(sum->as.binary.op, 7, 8);
+    check_span(view(sum->as.binary.left, ZY_AST_LITERAL)->span, 4, 6);
+    check_span(view(sum->as.binary.right, ZY_AST_LITERAL)->span, 9, 11);
+    const ZyAstSpec *stmt = view(module->as.children.items[1], ZY_AST_EXPR_STMT);
+    const ZyAstSpec *call = view(stmt->as.single.expr, ZY_AST_CALL);
+    check_span(call->span, 12, 19);
+    check_span(view(call->as.call.callee, ZY_AST_NAME)->span, 12, 16);
+    assert(call->as.call.args.count == 1);
+    check_span(view(call->as.call.args.items[0], ZY_AST_NAME)->span, 17, 18);
+    test_reset(&arena);
+}
+
+static const ZyAstNode *child(const ZyAstNode *block, size_t index)
+{
+    ZyAstList list = view(block, ZY_AST_BLOCK)->as.children;
+    assert(index < list.count);
+    return list.items[index];
+}
+
+static void nested(void)
+{
+    ZySource src = source("func f(items, x):\r\n"
+        "    when x:\n"
+        "        until x:\n"
+        "            null\n"
+        "    maybe items:\n"
+        "        emit items[0].v\n"
+        "    else:\n"
+        "        give nil\n"
+        "seal y = f(a, b)\n"
+        "y[1].v = \"ёж\"\n"
+        "cycle x within y:\n"
+        "    skip\n"
+        "    stop\n");
+    ZyAstArena arena = {.limit = 512};
+    ZyParseResult r = zy_parse_program(src, &arena);
+    ZyAstList list = view(r.root, ZY_AST_MODULE)->as.children;
+    assert(list.count == 4);
+    const ZyAstSpec *fn = view(list.items[0], ZY_AST_FUNC);
+    assert(fn->as.func.params.count == 2);
+    check_span(fn->as.func.name, 5, 6);
+    check_span(view(fn->as.func.params.items[0], ZY_AST_NAME)->span, 7, 12);
+    check_span(view(fn->as.func.params.items[1], ZY_AST_NAME)->span, 14, 15);
+    const ZyAstSpec *when = view(child(fn->as.func.body, 0), ZY_AST_WHEN);
+    const ZyAstSpec *until = view(child(when->as.when.body, 0), ZY_AST_UNTIL);
+    view(child(until->as.until.body, 0), ZY_AST_NULL);
+    assert(when->as.when.maybe.count == 1);
+    const ZyAstSpec *arm = view(when->as.when.maybe.items[0], ZY_AST_WHEN);
+    const ZyAstSpec *emit = view(child(arm->as.when.body, 0), ZY_AST_EMIT);
+    const ZyAstSpec *member = view(emit->as.single.expr, ZY_AST_MEMBER);
+    view(member->as.member.object, ZY_AST_INDEX);
+    const ZyAstSpec *give = view(child(when->as.when.else_body, 0), ZY_AST_GIVE);
+    view(give->as.single.expr, ZY_AST_LITERAL);
+    check_span(fn->span, 0, (size_t)(strstr(src.bytes, "\nseal") - src.bytes));
+    const ZyAstSpec *sealed = view(list.items[1], ZY_AST_ASSIGN);
+    assert(sealed->as.assign.is_sealed && view(sealed->as.assign.value, ZY_AST_CALL)->as.call.args.count == 2);
+    const ZyAstSpec *set = view(list.items[2], ZY_AST_ASSIGN);
+    view(set->as.assign.target, ZY_AST_MEMBER);
+    const ZyAstSpec *literal = view(set->as.assign.value, ZY_AST_LITERAL);
+    assert(literal->span.end - literal->span.begin == strlen("\"ёж\""));
+    const ZyAstSpec *cycle = view(list.items[3], ZY_AST_CYCLE);
+    view(child(cycle->as.cycle.body, 0), ZY_AST_SKIP);
+    view(child(cycle->as.cycle.body, 1), ZY_AST_STOP);
+
+    size_t allocations = arena.used;
+    test_reset(&arena);
+    for (arena.limit = 0; arena.limit < allocations; arena.limit++) {
+        r = zy_parse_program(src, &arena);
+        assert(!r.root && strcmp(r.error, "out of memory") == 0 && arena.used == arena.limit);
+        test_reset(&arena);
     }
-    const ZyExprToken empty[] = {END};
-    ZyProgramResult r = zy_parse_program(empty, COUNT(empty), &storage);
-    assert(r.root && !r.root->first && !r.error);
+}
+
+static void blueprint(void)
+{
+    ZySource src = source("use animals\nblueprint Dog(Animal, Pet):\n"
+                          "    func speak(this):\n        give this.sound\n");
+    ZyAstArena arena = {.limit = 512};
+    ZyAstList list = view(zy_parse_program(src, &arena).root, ZY_AST_MODULE)->as.children;
+    assert(list.count == 2);
+    check_span(view(list.items[0], ZY_AST_USE)->as.module_name, 4, 11);
+    const ZyAstSpec *type = view(list.items[1], ZY_AST_BLUEPRINT);
+    assert(type->as.blueprint.bases.count == 2);
+    check_span(view(type->as.blueprint.bases.items[1], ZY_AST_NAME)->span, 34, 37);
+    const ZyAstSpec *fn = view(child(type->as.blueprint.body, 0), ZY_AST_FUNC);
+    assert(fn->as.func.params.count == 1);
+    view(fn->as.func.params.items[0], ZY_AST_NAME);
+    const ZyAstSpec *give = view(child(fn->as.func.body, 0), ZY_AST_GIVE);
+    view(view(give->as.single.expr, ZY_AST_MEMBER)->as.member.object, ZY_AST_NAME);
+    test_reset(&arena);
+}
+
+static void errors(void)
+{
+    const struct { const char *text, *error; size_t begin, end; } cases[] = {
+        {"when x:\nx", "expected indent", 8, 9}, {"until x\n", "expected colon", 7, 8},
+        {"func f(a,):", "expected parameter name", 9, 10},
+        {"x = (2 + )", "expected operand", 9, 10}, {"f(1", "expected )", 1, 2},
+        {"f(1]", "expected )", 3, 4}, {"a[2)", "expected ]", 3, 4},
+        {"seal x.y = 1", "expected =", 6, 7}, {"1 = x", "invalid assignment target", 0, 1},
+        {"a<b<c", "chained comparison", 3, 4}, {"a + not b", "expected operand", 4, 7},
+        {"emit @", "invalid token", 5, 6}, {"give\r\n", "expected operand", 4, 6},
+        {"x = ", "expected operand", 4, 4}, {"f(1,)", "expected operand", 4, 5}
+    };
+    ZyAstArena arena = {.limit = 512};
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        ZyParseResult r = zy_parse_program(source(cases[i].text), &arena);
+        assert(!r.root && r.error && strcmp(r.error, cases[i].error) == 0);
+        check_span(r.span, cases[i].begin, cases[i].end);
+        if (strchr(cases[i].text, '@')) assert(r.lex_error == ZY_LEX_ERR_BAD_CHAR);
+        test_reset(&arena);
+    }
+    ZyParseResult empty = zy_parse_program((ZySource){NULL, 0, 37}, &arena);
+    check_span(view(empty.root, ZY_AST_MODULE)->span, 0, 0);
+    test_reset(&arena);
 }
 
 int main(void)
 {
-    test_program();
-    test_errors();
-    puts("OK: program, nested statements, expression trees, layout and errors");
-    return 0;
+    test_pratt();
+    example();
+    nested();
+    blueprint();
+    errors();
+    puts("Parser integration tests passed");
 }

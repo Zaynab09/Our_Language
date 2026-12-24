@@ -1,170 +1,210 @@
-#include "pratt.h"
-#include <string.h>
+#include "parser_internal.h"
+
+bool parser_open(Parser *p, ZySource source)
+{
+    ZyLexStatus status = p->arena ? zy_tokens_open(source, &p->stream) : ZY_LEX_BAD_ARGUMENT;
+    if (status == ZY_LEX_READY) return true;
+    p->result.error = status == ZY_LEX_OOM ? "out of memory" : "invalid input";
+    p->result.span.file_id = source.file_id;
+    return false;
+}
+
+ZyToken zy_parser_advance(Parser *p)
+{
+    ZyToken t = zy_tokens_advance(p->stream);
+    if (t.kind != ZY_T_NEWLINE && t.kind != ZY_T_INDENT && t.kind != ZY_T_DEDENT &&
+        t.kind != ZY_T_EOF) p->end = t.span.end;
+    return t;
+}
+
+Node *zy_parser_fail(Parser *p, const char *message)
+{
+    if (!p->result.error) {
+        ZyToken t = peek(p);
+        p->result.error = t.kind == ZY_T_INVALID ? "invalid token" : message;
+        p->result.lex_error = t.error;
+        p->result.span = t.span;
+    }
+    return NULL;
+}
+
+Node *zy_parser_make(Parser *p, ZyAstSpec spec)
+{
+    Node *node;
+    ZyAstStatus status = zy_ast_make(p->arena, &spec, &node);
+    if (status == ZY_AST_OK) return node;
+    p->result.error = status == ZY_AST_OOM ? "out of memory" : "invalid AST";
+    p->result.span = spec.span;
+    return NULL;
+}
+
+bool zy_parser_append(Parser *p, NodeList *list, Node *node)
+{
+    if (!node) return false;
+    if (list->count == list->capacity) {
+        size_t cap = list->capacity ? list->capacity * 2 : 4;
+        if (cap <= list->capacity || cap > SIZE_MAX / sizeof(*list->items)) {
+            zy_parser_fail(p, "list too large");
+            return false;
+        }
+        Node **items = realloc(list->items, cap * sizeof(*items));
+        if (!items) {
+            zy_parser_fail(p, "out of memory");
+            return false;
+        }
+        list->items = items;
+        list->capacity = cap;
+    }
+    list->items[list->count++] = node;
+    return true;
+}
+
+bool zy_parser_expect(Parser *p, ZyTokenCode code, const char *message)
+{
+    if (peek(p).code != code) {
+        zy_parser_fail(p, message);
+        return false;
+    }
+    zy_parser_advance(p);
+    return true;
+}
 
 enum {
-    BP_COALESCE = 1, BP_OR, BP_AND, BP_NOT, BP_COMPARE,
-    BP_ADD, BP_MULTIPLY, BP_PREFIX, BP_POWER
-};
-enum { MAX_DEPTH = 64 };
-
-typedef struct {
-    const char *text;
-    int left_bp, right_bp;
-} InfixRule;
-
-/* Equal powers let the same operator bind inside its right operand. */
-static const InfixRule rules[] = {
-    {"??", BP_COALESCE, BP_COALESCE},
-    {"or", BP_OR, BP_OR + 1}, {"and", BP_AND, BP_AND + 1},
-    {"==", BP_COMPARE, BP_COMPARE + 1}, {"!=", BP_COMPARE, BP_COMPARE + 1},
-    {"<", BP_COMPARE, BP_COMPARE + 1}, {"<=", BP_COMPARE, BP_COMPARE + 1},
-    {">", BP_COMPARE, BP_COMPARE + 1}, {">=", BP_COMPARE, BP_COMPARE + 1},
-    {"+", BP_ADD, BP_ADD + 1}, {"-", BP_ADD, BP_ADD + 1},
-    {"*", BP_MULTIPLY, BP_MULTIPLY + 1}, {"/", BP_MULTIPLY, BP_MULTIPLY + 1},
-    {"//", BP_MULTIPLY, BP_MULTIPLY + 1}, {"%", BP_MULTIPLY, BP_MULTIPLY + 1},
-    {"**", BP_POWER, BP_POWER}
+    BP_COALESCE = 1, BP_OR, BP_AND, BP_NOT, BP_COMPARE, BP_OR_BITS,
+    BP_XOR, BP_AND_BITS, BP_SHIFT, BP_ADD, BP_MULTIPLY, BP_PREFIX, BP_POWER
 };
 
-typedef struct {
-    const ZyExprToken *tokens;
-    size_t count, pos;
-    ZyExprNode *nodes;
-    size_t capacity, used;
-    ZyExprResult result;
-} Parser;
-
-static const InfixRule *zy_infix_rule(const ZyExprToken *token)
+static int binding_power(ZyTokenCode code)
 {
-    if (token->kind == ZY_OPERATOR) {
-        for (size_t i = 0; i < sizeof rules / sizeof rules[0]; i++) {
-            if (strcmp(token->text, rules[i].text) == 0) {
-                return &rules[i];
-            }
+    switch (code) {
+    case ZY_OP_NIL_OR: return BP_COALESCE;
+    case ZY_KW_OR: return BP_OR;
+    case ZY_KW_AND: return BP_AND;
+    case ZY_OP_EQ: case ZY_OP_NE: case ZY_OP_LT: case ZY_OP_LE:
+    case ZY_OP_GT: case ZY_OP_GE: case ZY_KW_WITHIN: return BP_COMPARE;
+    case ZY_OP_BIT_OR: return BP_OR_BITS;
+    case ZY_OP_BIT_XOR: return BP_XOR;
+    case ZY_OP_BIT_AND: return BP_AND_BITS;
+    case ZY_KW_SHL: case ZY_KW_SHR: return BP_SHIFT;
+    case ZY_OP_PLUS: case ZY_OP_MINUS: return BP_ADD;
+    case ZY_OP_STAR: case ZY_OP_SLASH: case ZY_OP_FLOOR: case ZY_OP_PERCENT: return BP_MULTIPLY;
+    case ZY_OP_POWER: return BP_POWER;
+    default: return 0;
+    }
+}
+
+static bool close_delimiter(Parser *p, ZyToken open, ZyTokenCode close, const char *message)
+{
+    if (zy_parser_expect(p, close, message)) return true;
+    if (peek(p).kind == ZY_T_NEWLINE) p->result.span = open.span;
+    return false;
+}
+
+static Node *prefix(Parser *p, int min_bp, unsigned depth)
+{
+    ZyToken t = peek(p);
+    ZyAstSpec spec = {.span = t.span};
+    if (t.kind == ZY_T_NAME || t.code == ZY_KW_THIS) spec.kind = ZY_AST_NAME;
+    else if (t.kind == ZY_T_WHOLE || t.kind == ZY_T_REAL || t.kind == ZY_T_TEXT ||
+             t.kind == ZY_T_RUNE || t.code == ZY_KW_NIL || t.code == ZY_KW_TRUE ||
+             t.code == ZY_KW_FALSE) spec.kind = ZY_AST_LITERAL;
+    else if (t.code == ZY_D_LPAREN) {
+        zy_parser_advance(p);
+        Node *inside = zy_parser_expression(p, 0, depth + 1);
+        return inside && close_delimiter(p, t, ZY_D_RPAREN, "expected )") ? inside : NULL;
+    } else if (t.code == ZY_OP_PLUS || t.code == ZY_OP_MINUS || t.code == ZY_OP_BIT_NOT ||
+               (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {
+        zy_parser_advance(p);
+        spec.kind = ZY_AST_UNARY;
+        spec.as.unary.op = t.span;
+        spec.as.unary.operand = zy_parser_expression(p, t.code == ZY_KW_NOT ? BP_NOT : BP_PREFIX, depth + 1);
+        if (!spec.as.unary.operand) return NULL;
+        spec.span.end = p->end;
+        return zy_parser_make(p, spec);
+    } else return zy_parser_fail(p, "expected operand");
+    zy_parser_advance(p);
+    return zy_parser_make(p, spec);
+}
+
+static Node *call(Parser *p, ZyAstSpec spec, unsigned depth)
+{
+    ZyToken open = zy_parser_advance(p);
+    NodeList args = {0};
+    Node *node = NULL;
+    if (peek(p).code != ZY_D_RPAREN) {
+        for (;;) {
+            if (!zy_parser_append(p, &args, zy_parser_expression(p, 0, depth + 1))) goto done;
+            if (peek(p).code != ZY_D_COMMA) break;
+            zy_parser_advance(p);
         }
     }
-    return NULL;
-}
-
-static const ZyExprNode *zy_error(Parser *p, ZyExprStatus status, size_t index)
-{
-    p->result.status = status;
-    p->result.index = index;
-    return NULL;
-}
-
-static const ZyExprNode *zy_node(Parser *p, size_t index,
-                                 const ZyExprNode *left, const ZyExprNode *right)
-{
-    if (p->used == p->capacity) {
-        return zy_error(p, ZY_TREE_FULL, index);
+    if (close_delimiter(p, open, ZY_D_RPAREN, "expected )")) {
+        spec.span.end = p->end;
+        spec.as.call.args = list_view(args);
+        node = zy_parser_make(p, spec);
     }
-    ZyExprNode *node = &p->nodes[p->used++];
-    *node = (ZyExprNode){p->tokens[index].text, left, right};
+done:
+    free(args.items);
     return node;
 }
 
-static const ZyExprNode *zy_expression(Parser *p, int min_bp, unsigned depth);
-
-static const ZyExprNode *zy_prefix(Parser *p, int min_bp, unsigned depth)
+Node *zy_parser_expression(Parser *p, int min_bp, unsigned depth)
 {
-    if (p->pos == p->count) {
-        return zy_error(p, ZY_EXPECT_OPERAND, p->pos);
-    }
-    size_t index = p->pos++;
-    const ZyExprToken *token = &p->tokens[index];
-    if (token->kind == ZY_ATOM || token->kind == ZY_NAME) {
-        return zy_node(p, index, NULL, NULL);
-    }
-    if (token->kind == ZY_OPEN) {
-        const ZyExprNode *inside = zy_expression(p, 0, depth + 1);
-        if (!inside) {
-            return NULL;
-        }
-        if (p->pos == p->count || p->tokens[p->pos].kind != ZY_CLOSE) {
-            return zy_error(p, ZY_EXPECT_CLOSE, p->pos);
-        }
-        p->pos++;
-        return inside;
-    }
-    if (token->kind == ZY_OPERATOR) {
-        int power = BP_PREFIX;
-        if (strcmp(token->text, "not") == 0 && min_bp <= BP_NOT) {
-            power = BP_NOT;
-        } else if (strcmp(token->text, "+") && strcmp(token->text, "-") &&
-                   strcmp(token->text, "~")) {
-            return zy_error(p, ZY_EXPECT_OPERAND, index);
-        }
-        const ZyExprNode *operand = zy_expression(p, power, depth + 1);
-        return operand ? zy_node(p, index, NULL, operand) : NULL;
-    }
-    return zy_error(p, ZY_EXPECT_OPERAND, index);
-}
-
-/* A call has callee on the left and a source-ordered list of arguments on
- * the right. Each list link stores its expression on the left. */
-static const ZyExprNode *zy_call(Parser *p, const ZyExprNode *callee, unsigned depth)
-{
-    size_t open = p->pos++;
-    ZyExprNode *first = NULL;
-    ZyExprNode *last = NULL;
-    if (p->pos < p->count && p->tokens[p->pos].kind != ZY_CLOSE) {
-        for (;;) {
-            size_t start = p->pos;
-            const ZyExprNode *arg = zy_expression(p, 0, depth + 1);
-            if (!arg) return NULL;
-            if (p->used == p->capacity) return zy_error(p, ZY_TREE_FULL, start);
-            ZyExprNode *link = &p->nodes[p->used++];
-            *link = (ZyExprNode){"argument", arg, NULL};
-            if (last) last->right = link;
-            else first = link;
-            last = link;
-            if (p->pos == p->count || p->tokens[p->pos].kind != ZY_COMMA) break;
-            p->pos++;
-        }
-    }
-    if (p->pos == p->count || p->tokens[p->pos].kind != ZY_CLOSE)
-        return zy_error(p, ZY_EXPECT_CLOSE, p->pos);
-    p->pos++;
-    return zy_node(p, open, callee, first);
-}
-
-static const ZyExprNode *zy_expression(Parser *p, int min_bp, unsigned depth)
-{
-    if (depth >= MAX_DEPTH) {
-        return zy_error(p, ZY_DEPTH_LIMIT, p->pos);
-    }
-    const ZyExprNode *left = zy_prefix(p, min_bp, depth);
-    int had_comparison = 0;
-    while (left && p->pos < p->count) {
-        if (p->tokens[p->pos].kind == ZY_OPEN) {
-            left = zy_call(p, left, depth);
+    if (depth >= 64) return zy_parser_fail(p, "expression nesting limit");
+    ZySourceSpan start = peek(p).span;
+    Node *left = prefix(p, min_bp, depth);
+    bool compared = false;
+    while (left) {
+        ZyToken op = peek(p);
+        ZyAstSpec spec = {.span = start};
+        if (op.code == ZY_D_LPAREN) {
+            spec.kind = ZY_AST_CALL;
+            spec.as.call.callee = left;
+            left = call(p, spec, depth);
             continue;
         }
-        const InfixRule *rule = zy_infix_rule(&p->tokens[p->pos]);
-        if (!rule || rule->left_bp < min_bp) {
-            break;
+        if (op.code == ZY_D_LBRACKET) {
+            zy_parser_advance(p);
+            spec.kind = ZY_AST_INDEX;
+            spec.as.index.object = left;
+            spec.as.index.index = zy_parser_expression(p, 0, depth + 1);
+            if (!spec.as.index.index || !close_delimiter(p, op, ZY_D_RBRACKET, "expected ]")) return NULL;
+        } else if (op.code == ZY_OP_DOT) {
+            zy_parser_advance(p);
+            if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected member name");
+            spec.kind = ZY_AST_MEMBER;
+            spec.as.member.object = left;
+            spec.as.member.name = zy_parser_advance(p).span;
+        } else {
+            bool pair = op.code == ZY_KW_NOT && zy_tokens_peek(p->stream, 1).code == ZY_KW_WITHIN;
+            int bp = pair ? BP_COMPARE : binding_power(op.code);
+            if (!bp || bp < min_bp) break;
+            if (bp == BP_COMPARE && compared) return zy_parser_fail(p, "chained comparison");
+            compared = bp == BP_COMPARE;
+            zy_parser_advance(p);
+            if (pair) op.span.end = zy_parser_advance(p).span.end;
+            spec.kind = ZY_AST_BINARY;
+            spec.as.binary.code = pair ? ZY_AST_OP_NOT_WITHIN : ZY_AST_OP_TOKEN;
+            spec.as.binary.op = op.span;
+            spec.as.binary.left = left;
+            int right_bp = bp == BP_POWER || bp == BP_COALESCE ? bp : bp + 1;
+            spec.as.binary.right = zy_parser_expression(p, right_bp, depth + 1);
+            if (!spec.as.binary.right) return NULL;
         }
-        if (rule->left_bp == BP_COMPARE && had_comparison) {
-            return zy_error(p, ZY_CHAIN_UNSPECIFIED, p->pos);
-        }
-        had_comparison = rule->left_bp == BP_COMPARE;
-        size_t index = p->pos++;
-        const ZyExprNode *right = zy_expression(p, rule->right_bp, depth + 1);
-        left = right ? zy_node(p, index, left, right) : NULL;
+        spec.span.end = p->end;
+        left = zy_parser_make(p, spec);
     }
     return left;
 }
 
-ZyExprResult zy_parse_expression(const ZyExprToken *tokens, size_t count,
-                                 ZyExprNode *nodes, size_t capacity)
+ZyParseResult zy_parse_expression(ZySource source, ZyAstArena *arena)
 {
-    Parser p = {.tokens = tokens, .count = count, .nodes = nodes, .capacity = capacity};
-    const ZyExprNode *root = zy_expression(&p, 0, 0);
-    if (root && p.pos < count) {
-        zy_error(&p, ZY_UNEXPECTED_TOKEN, p.pos);
-    } else {
-        p.result.root = root;
-        p.result.nodes_used = root ? p.used : 0;
-    }
+    Parser p = {.arena = arena};
+    if (!parser_open(&p, source)) return p.result;
+    Node *root = zy_parser_expression(&p, 0, 0);
+    if (root && peek(&p).kind == ZY_T_NEWLINE) zy_parser_advance(&p);
+    if (root && peek(&p).kind != ZY_T_EOF) zy_parser_fail(&p, "unexpected token");
+    else p.result.root = root;
+    zy_tokens_close(p.stream);
     return p.result;
 }

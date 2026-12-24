@@ -1,183 +1,227 @@
 #include "descent.h"
-#include <string.h>
+#include "parser_internal.h"
 
-#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
-typedef struct {
-    const ZyExprToken *tokens;
-    size_t count, pos, statements, expressions;
-    ZyProgramStorage *store;
-    ZyProgramResult result;
-} Reader;
+static Node *statement(Parser *p, unsigned depth);
 
-static int at(Reader *r, ZyExprTokenKind kind)
+static bool layout(Parser *p, ZyTokenKind kind, const char *message)
 {
-    return r->pos < r->count && r->tokens[r->pos].kind == kind;
-}
-
-static int word(Reader *r, const char *text)
-{
-    return at(r, ZY_KEYWORD) && strcmp(r->tokens[r->pos].text, text) == 0;
-}
-
-static ZyStmt *fail(Reader *r, const char *error)
-{
-    r->result.error = error;
-    r->result.index = r->pos;
-    return NULL;
-}
-
-static int take(Reader *r, ZyExprTokenKind kind, const char *error)
-{
-    if (!at(r, kind)) {
-        fail(r, error);
-        return 0;
+    if (peek(p).kind != kind) {
+        zy_parser_fail(p, message);
+        return false;
     }
-    r->pos++;
-    return 1;
+    zy_parser_advance(p);
+    return true;
 }
 
-static ZyStmt *node(Reader *r, ZyStmtKind kind)
+static Node *sequence(Parser *p, ZyAstSpec spec, unsigned depth)
 {
-    if (r->statements == COUNT(r->store->statements))
-        return fail(r, "statement capacity exceeded");
-    ZyStmt *s = &r->store->statements[r->statements++];
-    *s = (ZyStmt){.kind = kind};
-    return s;
-}
-
-static int expression(Reader *r, ZyStmt *s, ZyExprTokenKind end)
-{
-    size_t start = r->pos;
-    while (r->pos < r->count && !at(r, end) && !at(r, ZY_NEWLINE) &&
-           !at(r, ZY_INDENT) && !at(r, ZY_DEDENT) && !at(r, ZY_EOF))
-        r->pos++;
-    ZyExprResult e = zy_parse_expression(r->tokens + start, r->pos - start,
-        r->store->expressions + r->expressions, COUNT(r->store->expressions) - r->expressions);
-    if (!e.root) {
-        fail(r, "invalid expression");
-        r->result.index = start + e.index;
-        r->result.expression_status = e.status;
-        return 0;
+    NodeList children = {0};
+    Node *result = NULL;
+    bool block = spec.kind == ZY_AST_BLOCK;
+    ZyTokenKind end = block ? ZY_T_DEDENT : ZY_T_EOF;
+    while (peek(p).kind != end) {
+        if (!zy_parser_append(p, &children, statement(p, depth))) goto done;
     }
-    s->expr = e.root;
-    r->expressions += e.nodes_used;
-    return 1;
-}
-
-static ZyStmt *statement(Reader *r, unsigned depth);
-
-static int sequence(Reader *r, ZyStmt *parent, ZyExprTokenKind end, unsigned depth)
-{
-    ZyStmt **tail = &parent->first;
-    while (!at(r, end)) {
-        if (r->pos == r->count || at(r, ZY_EOF))
-            return take(r, end, end == ZY_DEDENT ? "expected DEDENT" : "expected EOF");
-        *tail = statement(r, depth);
-        if (!*tail) return 0;
-        tail = &(*tail)->next;
-    }
-    r->pos++;
-    return 1;
-}
-
-static ZyStmt *block(Reader *r, unsigned depth)
-{
-    if (depth >= 48) return fail(r, "block nesting limit");
-    if (!take(r, ZY_COLON, "expected colon") || !take(r, ZY_NEWLINE, "expected NEWLINE") ||
-        !take(r, ZY_INDENT, "expected INDENT")) return NULL;
-    if (at(r, ZY_DEDENT)) return fail(r, "empty block");
-    ZyStmt *b = node(r, ZY_BLOCK);
-    return b && sequence(r, b, ZY_DEDENT, depth + 1) ? b : NULL;
-}
-
-static int parameters(Reader *r, ZyStmt *s)
-{
-    if (!take(r, ZY_OPEN, "expected (")) return 0;
-    if (!at(r, ZY_CLOSE)) {
-        s->parameters = r->tokens + r->pos;
-        do {
-            if (!take(r, ZY_NAME, "expected parameter name")) return 0;
-            s->parameter_count++;
-            if (!at(r, ZY_COMMA)) break;
-            r->pos++;
-        } while (1);
-    }
-    return take(r, ZY_CLOSE, "expected )");
-}
-
-static ZyStmt *conditional(Reader *r, ZyStmt *s, unsigned depth)
-{
-    ZyStmt *arm = s;
-    for (;;) {
-        if (arm->kind != ZY_ELSE && !expression(r, arm, ZY_COLON)) return NULL;
-        arm->body = block(r, depth);
-        if (!arm->body) return NULL;
-        if (arm->kind == ZY_ELSE || (!word(r, "maybe") && !word(r, "else"))) return s;
-        arm->branch = node(r, word(r, "maybe") ? ZY_MAYBE : ZY_ELSE);
-        if (!arm->branch) return NULL;
-        arm = arm->branch;
-        r->pos++;
-    }
-}
-
-static ZyStmt *statement(Reader *r, unsigned depth)
-{
-    static const struct { const char *word; ZyStmtKind kind; } keywords[] = {
-        {"func", ZY_FUNC}, {"give", ZY_GIVE}, {"when", ZY_WHEN}, {"cycle", ZY_CYCLE},
-        {"until", ZY_UNTIL}, {"stop", ZY_STOP}, {"skip", ZY_SKIP}, {"emit", ZY_EMIT},
-        {"null", ZY_NULL}
-    };
-    ZyStmtKind kind = ZY_EXPR_STMT;
-    if (at(r, ZY_KEYWORD)) {
-        for (size_t i = 0; i < COUNT(keywords); i++) {
-            if (word(r, keywords[i].word)) {
-                kind = keywords[i].kind;
-                break;
-            }
+    if (block) {
+        if (!children.count) {
+            zy_parser_fail(p, "empty block");
+            goto done;
         }
-        if (kind == ZY_EXPR_STMT) return fail(r, "unexpected keyword");
-        r->pos++;
-    } else if (at(r, ZY_NAME) && r->count - r->pos > 1 &&
-               r->tokens[r->pos + 1].kind == ZY_ASSIGN) {
-        kind = ZY_BIND;
+        spec.span.end = p->end;
+        zy_parser_advance(p);
     }
-    ZyStmt *s = node(r, kind);
-    if (!s) return NULL;
-    if (kind == ZY_FUNC || kind == ZY_CYCLE || kind == ZY_BIND) {
-        if (!take(r, ZY_NAME, "expected name")) return NULL;
-        s->name = r->tokens[r->pos - 1].text;
-    }
-    if (kind == ZY_FUNC) {
-        if (!parameters(r, s)) return NULL;
-    } else if (kind == ZY_CYCLE) {
-        if (!word(r, "within")) return fail(r, "expected within");
-        r->pos++;
-    } else if (kind == ZY_BIND) {
-        r->pos++; /* Confirmed '=' in lookahead. */
-    }
-    if (kind == ZY_WHEN) return conditional(r, s, depth);
-    if (kind == ZY_CYCLE || kind == ZY_UNTIL || kind == ZY_FUNC) {
-        if (kind != ZY_FUNC && !expression(r, s, ZY_COLON)) return NULL;
-        s->body = block(r, depth);
-        return s->body ? s : NULL;
-    }
-    if (kind != ZY_STOP && kind != ZY_SKIP && kind != ZY_NULL &&
-        !expression(r, s, ZY_NEWLINE)) return NULL;
-    return take(r, ZY_NEWLINE, "expected NEWLINE") ? s : NULL;
+    spec.as.children = list_view(children);
+    result = zy_parser_make(p, spec);
+done:
+    free(children.items);
+    return result;
 }
 
-ZyProgramResult zy_parse_program(const ZyExprToken *tokens, size_t count,
-                                 ZyProgramStorage *storage)
+static Node *block(Parser *p, unsigned depth)
 {
-    Reader r = {.tokens = tokens, .count = count, .store = storage};
-    if (!storage || (!tokens && count)) {
-        fail(&r, "invalid input");
-        return r.result;
+    if (depth >= 48) return zy_parser_fail(p, "block nesting limit");
+    if (!zy_parser_expect(p, ZY_D_COLON, "expected colon") ||
+        !layout(p, ZY_T_NEWLINE, "expected newline") ||
+        !layout(p, ZY_T_INDENT, "expected indent")) return NULL;
+    return sequence(p, (ZyAstSpec){.kind = ZY_AST_BLOCK, .span = peek(p).span}, depth + 1);
+}
+
+static bool condition_body(Parser *p, ZyAstSpec *spec, unsigned depth)
+{
+    spec->as.when.condition = zy_parser_expression(p, 0, 0);
+    if (!spec->as.when.condition) return false;
+    spec->as.when.body = block(p, depth);
+    spec->span.end = p->end;
+    return spec->as.when.body != NULL;
+}
+
+static Node *conditional(Parser *p, ZyAstSpec spec, unsigned depth)
+{
+    if (!condition_body(p, &spec, depth)) return NULL;
+    NodeList arms = {0};
+    Node *result = NULL;
+    while (peek(p).code == ZY_KW_MAYBE) {
+        ZyAstSpec arm = {.kind = ZY_AST_WHEN, .span = zy_parser_advance(p).span};
+        if (!condition_body(p, &arm, depth) || !zy_parser_append(p, &arms, zy_parser_make(p, arm))) goto done;
     }
-    ZyStmt *root = node(&r, ZY_PROGRAM);
-    if (sequence(&r, root, ZY_EOF, 0)) {
-        if (r.pos == count) r.result.root = root;
-        else fail(&r, "tokens after EOF");
+    if (peek(p).code == ZY_KW_ELSE) {
+        zy_parser_advance(p);
+        spec.as.when.else_body = block(p, depth);
+        if (!spec.as.when.else_body) goto done;
     }
-    return r.result;
+    spec.span.end = p->end;
+    spec.as.when.maybe = list_view(arms);
+    result = zy_parser_make(p, spec);
+done:
+    free(arms.items);
+    return result;
+}
+
+static bool name_list(Parser *p, NodeList *names, bool params)
+{
+    zy_parser_advance(p); /* Opening parenthesis. */
+    if (peek(p).code != ZY_D_RPAREN) {
+        for (;;) {
+            ZyToken t = peek(p);
+            bool receiver = params && names->count == 0 && t.code == ZY_KW_THIS;
+            if (t.kind != ZY_T_NAME && !receiver) {
+                zy_parser_fail(p, params ? "expected parameter name" : "expected base name");
+                return false;
+            }
+            ZyAstSpec name = {.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span};
+            if (!zy_parser_append(p, names, zy_parser_make(p, name))) return false;
+            if (peek(p).code != ZY_D_COMMA) break;
+            zy_parser_advance(p);
+        }
+    }
+    return zy_parser_expect(p, ZY_D_RPAREN, "expected )");
+}
+
+static Node *declaration(Parser *p, ZyAstSpec spec, unsigned depth)
+{
+    bool func = spec.kind == ZY_AST_FUNC;
+    if (peek(p).kind != ZY_T_NAME)
+        return zy_parser_fail(p, func ? "expected function name" : "expected blueprint name");
+    ZySourceSpan name = zy_parser_advance(p).span;
+    NodeList names = {0};
+    Node *result = NULL;
+    if (peek(p).code == ZY_D_LPAREN) {
+        if (!name_list(p, &names, func)) goto done;
+    } else if (func) {
+        return zy_parser_fail(p, "expected (");
+    }
+    Node *body = block(p, depth);
+    if (!body) goto done;
+    if (func) {
+        spec.as.func.name = name;
+        spec.as.func.params = list_view(names);
+        spec.as.func.body = body;
+    } else {
+        spec.as.blueprint.name = name;
+        spec.as.blueprint.bases = list_view(names);
+        spec.as.blueprint.body = body;
+    }
+    spec.span.end = p->end;
+    result = zy_parser_make(p, spec);
+done:
+    free(names.items);
+    return result;
+}
+
+static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
+{
+    if (sealed) {
+        if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected sealed name");
+        spec.as.assign.target = zy_parser_make(p, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span});
+        if (!spec.as.assign.target || !zy_parser_expect(p, ZY_OP_ASSIGN, "expected =")) return NULL;
+        spec.as.assign.is_sealed = true;
+    } else {
+        Node *lhs = zy_parser_expression(p, 0, 0);
+        if (!lhs) return NULL;
+        if (peek(p).code != ZY_OP_ASSIGN) {
+            spec.kind = ZY_AST_EXPR_STMT;
+            spec.as.single.expr = lhs;
+        } else {
+            ZyAstKind kind = zy_ast_view(lhs)->kind;
+            if (kind != ZY_AST_NAME && kind != ZY_AST_MEMBER && kind != ZY_AST_INDEX) {
+                zy_parser_fail(p, "invalid assignment target");
+                p->result.span = zy_ast_view(lhs)->span;
+                return NULL;
+            }
+            zy_parser_advance(p);
+            spec.as.assign.target = lhs;
+        }
+    }
+    if (spec.kind == ZY_AST_ASSIGN) {
+        spec.as.assign.value = zy_parser_expression(p, 0, 0);
+        if (!spec.as.assign.value) return NULL;
+    }
+    spec.span.end = p->end;
+    return layout(p, ZY_T_NEWLINE, "expected newline") ? zy_parser_make(p, spec) : NULL;
+}
+
+static Node *statement(Parser *p, unsigned depth)
+{
+    ZyToken t = peek(p);
+    ZyAstSpec spec = {.span = t.span};
+    switch (t.code) {
+    case ZY_KW_BLUEPRINT: spec.kind = ZY_AST_BLUEPRINT; break;
+    case ZY_KW_FUNC: spec.kind = ZY_AST_FUNC; break;
+    case ZY_KW_WHEN: spec.kind = ZY_AST_WHEN; break;
+    case ZY_KW_UNTIL: spec.kind = ZY_AST_UNTIL; break;
+    case ZY_KW_CYCLE: spec.kind = ZY_AST_CYCLE; break;
+    case ZY_KW_USE: spec.kind = ZY_AST_USE; break;
+    case ZY_KW_GIVE: spec.kind = ZY_AST_GIVE; break;
+    case ZY_KW_EMIT: spec.kind = ZY_AST_EMIT; break;
+    case ZY_KW_STOP: spec.kind = ZY_AST_STOP; break;
+    case ZY_KW_SKIP: spec.kind = ZY_AST_SKIP; break;
+    case ZY_KW_NULL: spec.kind = ZY_AST_NULL; break;
+    default:
+        spec.kind = ZY_AST_ASSIGN;
+        if (t.code == ZY_KW_SEAL) zy_parser_advance(p);
+        return simple(p, spec, t.code == ZY_KW_SEAL);
+    }
+    zy_parser_advance(p);
+    switch (spec.kind) {
+    case ZY_AST_BLUEPRINT:
+    case ZY_AST_FUNC: return declaration(p, spec, depth);
+    case ZY_AST_WHEN: return conditional(p, spec, depth);
+    case ZY_AST_CYCLE:
+        if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected cycle variable");
+        spec.as.cycle.name = zy_parser_advance(p).span;
+        if (!zy_parser_expect(p, ZY_KW_WITHIN, "expected within")) return NULL;
+        spec.as.cycle.source = zy_parser_expression(p, 0, 0);
+        if (!spec.as.cycle.source) return NULL;
+        spec.as.cycle.body = block(p, depth);
+        if (!spec.as.cycle.body) return NULL;
+        break;
+    case ZY_AST_UNTIL:
+        spec.as.until.condition = zy_parser_expression(p, 0, 0);
+        if (!spec.as.until.condition) return NULL;
+        spec.as.until.body = block(p, depth);
+        if (!spec.as.until.body) return NULL;
+        break;
+    default:
+        if (spec.kind == ZY_AST_EMIT || spec.kind == ZY_AST_GIVE) {
+            spec.as.single.expr = zy_parser_expression(p, 0, 0);
+            if (!spec.as.single.expr) return NULL;
+        } else if (spec.kind == ZY_AST_USE) {
+            if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected module name");
+            spec.as.module_name = zy_parser_advance(p).span;
+        }
+        if (!layout(p, ZY_T_NEWLINE, "expected newline")) return NULL;
+        break;
+    }
+    spec.span.end = p->end;
+    return zy_parser_make(p, spec);
+}
+
+ZyParseResult zy_parse_program(ZySource source, ZyAstArena *arena)
+{
+    Parser p = {.arena = arena};
+    if (!parser_open(&p, source)) return p.result;
+    ZyAstSpec module = {.kind = ZY_AST_MODULE, .span = {source.file_id, 0, source.length}};
+    p.result.root = sequence(&p, module, 0);
+    zy_tokens_close(p.stream);
+    return p.result;
 }

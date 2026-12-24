@@ -11,16 +11,14 @@ typedef struct {
     size_t begin, end;
 } ZySpan;
 
-/* One stable adapter per source file. The compilation context keeps the
- * source, adapter and storage alive through analysis and code generation.
- * allocate returns fresh malloc-aligned storage or NULL. Release all storage
- * together, including on failure. */
-typedef struct ZyAstArena {
-    uint32_t file_id;
-    size_t source_length;
-    void *context;
-    void *(*allocate)(void *context, size_t bytes);
-} ZyAstArena;
+/* The memory module owns the arena. The standalone tests supply the same
+ * allocation interface until memory/arena.h lands in the common branch. */
+#ifdef ZY_AST_WITH_MEMORY
+#include "memory/arena.h"
+#else
+typedef struct ZyAstArena ZyAstArena;
+void *zy_arena_alloc(ZyAstArena *arena, size_t bytes);
+#endif
 
 typedef struct ZyAstNode ZyAstNode;
 
@@ -46,7 +44,9 @@ typedef enum {
 /* NAME, LITERAL, STOP and SKIP only use kind and span. In the MVP,
  * assignment targets and parameters are names. Bodies are blocks of
  * statements. Each child and token lies inside its parent's span.
- * Only a block or module can have an empty span. */
+ * Only a block or module can have an empty span. The parser supplies the
+ * file's actual [0, source_length) as the MODULE span. Containment then
+ * checks the entire tree against the source without traversing it again. */
 typedef struct {
     ZyAstKind kind;
     ZySpan span;
@@ -73,7 +73,9 @@ typedef enum { ZY_AST_OK, ZY_AST_OOM, ZY_AST_BAD_INPUT } ZyAstStatus;
  * arrays are copied on success. An empty list may use NULL. Malformed
  * fields or impossible list sizes give BAD_INPUT, allocation failure gives
  * OOM. In both cases a valid out slot receives NULL and the parser must
- * abandon the module. */
+ * abandon the module. Keep the arena and source alive through analysis,
+ * code generation and diagnostics. Reset or destroy the whole arena once
+ * no reader needs the AST. */
 ZyAstStatus zy_ast_make(ZyAstArena *arena, const ZyAstSpec *spec,
                         const ZyAstNode **out);
 

@@ -10,10 +10,8 @@
 #error "AST tests require active assertions"
 #endif
 
-/* Stand in for the compilation context until the shared arena is available. */
 typedef struct {
-    void *blocks[24];
-    size_t used;
+    size_t live;
     bool fail;
 } ZyTestStorage;
 
@@ -23,19 +21,63 @@ static void *zy_allocate(void *context, size_t bytes)
     if (storage->fail) {
         return NULL;
     }
-    assert(storage->used < sizeof(storage->blocks) / sizeof(storage->blocks[0]));
     void *block = malloc(bytes);
     assert(block);
-    storage->blocks[storage->used++] = block;
+    ++storage->live;
     return block;
 }
 
-static void zy_release(ZyTestStorage *storage)
+static void zy_release(void *context, void *block)
 {
-    while (storage->used) {
-        free(storage->blocks[--storage->used]);
-    }
+    ZyTestStorage *storage = context;
+    assert(storage->live && block);
+    --storage->live;
+    free(block);
 }
+
+#ifdef ZY_AST_WITH_MEMORY
+static ZyAstArena *zy_test_arena(ZyTestStorage *storage)
+{
+    /* Force a new block for each node so the next allocation can fail. */
+    ZyAllocator allocator = {storage, zy_allocate, zy_release};
+    ZyAstArena *arena = zy_arena_create(allocator, 1);
+    assert(arena);
+    return arena;
+}
+#else
+/* Only the standalone test double knows this layout. */
+struct ZyAstArena {
+    ZyTestStorage *storage;
+    void *blocks[24];
+    size_t used;
+};
+
+static ZyAstArena *zy_test_arena(ZyTestStorage *storage)
+{
+    ZyAstArena *arena = zy_allocate(storage, sizeof(*arena));
+    assert(arena);
+    *arena = (ZyAstArena){.storage = storage};
+    return arena;
+}
+
+void *zy_arena_alloc(ZyAstArena *arena, size_t bytes)
+{
+    assert(arena->used < sizeof(arena->blocks) / sizeof(arena->blocks[0]));
+    void *block = zy_allocate(arena->storage, bytes);
+    if (block) {
+        arena->blocks[arena->used++] = block;
+    }
+    return block;
+}
+
+static void zy_arena_destroy(ZyAstArena *arena)
+{
+    while (arena->used) {
+        zy_release(arena->storage, arena->blocks[--arena->used]);
+    }
+    zy_release(arena->storage, arena);
+}
+#endif
 
 static ZySpan zy_span(size_t begin, size_t end)
 {
@@ -66,29 +108,29 @@ static void zy_test_module(void)
 {
     const char source[] = "x = 10 + 20\nshow(x)\n";
     ZyTestStorage storage = {0};
-    ZyAstArena arena = {7, sizeof(source) - 1, &storage, zy_allocate};
-    const ZyAstNode *target = zy_leaf(&arena, ZY_AST_NAME, 0, 1);
-    const ZyAstNode *ten = zy_leaf(&arena, ZY_AST_LITERAL, 4, 6);
-    const ZyAstNode *twenty = zy_leaf(&arena, ZY_AST_LITERAL, 9, 11);
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *target = zy_leaf(arena, ZY_AST_NAME, 0, 1);
+    const ZyAstNode *ten = zy_leaf(arena, ZY_AST_LITERAL, 4, 6);
+    const ZyAstNode *twenty = zy_leaf(arena, ZY_AST_LITERAL, 9, 11);
     ZyAstSpec sum = {
         .kind = ZY_AST_BINARY, .span = zy_span(4, 11),
         .as.binary = {.op = zy_span(7, 8), .left = ten, .right = twenty}
     };
-    const ZyAstNode *value = zy_build(&arena, sum);
-    const ZyAstNode *assign = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *value = zy_build(arena, sum);
+    const ZyAstNode *assign = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_ASSIGN, .span = zy_span(0, 11), .as.assign = {target, value}
     });
-    const ZyAstNode *show = zy_leaf(&arena, ZY_AST_NAME, 12, 16);
-    const ZyAstNode *x = zy_leaf(&arena, ZY_AST_NAME, 17, 18);
-    const ZyAstNode *call = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *show = zy_leaf(arena, ZY_AST_NAME, 12, 16);
+    const ZyAstNode *x = zy_leaf(arena, ZY_AST_NAME, 17, 18);
+    const ZyAstNode *call = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_CALL, .span = zy_span(12, 19), .as.call = {show, {&x, 1}}
     });
-    const ZyAstNode *stmt = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *stmt = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_EXPR_STMT, .span = zy_span(12, 19), .as.single.expr = call
     });
     const ZyAstNode *body[] = {assign, stmt};
-    const ZyAstNode *module = zy_build(&arena, (ZyAstSpec){
-        .kind = ZY_AST_MODULE, .span = zy_span(0, arena.source_length),
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = zy_span(0, sizeof(source) - 1),
         .as.children = {body, 2}
     });
     body[0] = NULL;
@@ -107,16 +149,17 @@ static void zy_test_module(void)
     zy_text(source, zy_ast_view(invoke->as.call.callee)->span, "show");
     assert(invoke->as.call.args.count == 1 && invoke->as.call.args.items[0] == x);
     assert(zy_ast_view(target)->span.begin == 0 && zy_ast_view(x)->span.begin == 17);
-    zy_release(&storage);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 static void zy_test_lists(void)
 {
     ZyTestStorage storage = {0};
-    ZyAstArena arena = {7, 7, &storage, zy_allocate};
-    const ZyAstNode *f = zy_leaf(&arena, ZY_AST_NAME, 0, 1);
-    const ZyAstNode *a = zy_leaf(&arena, ZY_AST_NAME, 2, 3);
-    const ZyAstNode *b = zy_leaf(&arena, ZY_AST_NAME, 5, 6);
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *f = zy_leaf(arena, ZY_AST_NAME, 0, 1);
+    const ZyAstNode *a = zy_leaf(arena, ZY_AST_NAME, 2, 3);
+    const ZyAstNode *b = zy_leaf(arena, ZY_AST_NAME, 5, 6);
     const ZyAstNode **args = malloc(2 * sizeof(*args));
     assert(args);
     args[0] = a;
@@ -124,23 +167,25 @@ static void zy_test_lists(void)
     ZyAstSpec spec = {
         .kind = ZY_AST_CALL, .span = zy_span(0, 7), .as.call = {f, {args, 2}}
     };
-    const ZyAstNode *call = zy_build(&arena, spec);
+    const ZyAstNode *call = zy_build(arena, spec);
     args[0] = NULL;
     free(args);
     spec.as.call.args = (ZyAstList){NULL, 0};
     ZyAstList saved = zy_ast_view(call)->as.call.args;
     assert(saved.count == 2 && saved.items[0] == a && saved.items[1] == b);
-    const ZyAstNode *empty_call = zy_build(&arena, spec);
+    const ZyAstNode *empty_call = zy_build(arena, spec);
     assert(zy_ast_view(empty_call)->as.call.args.count == 0);
     assert(!zy_ast_view(empty_call)->as.call.args.items);
-    zy_release(&storage);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 
-    ZyAstArena empty = {7, 0, &storage, zy_allocate};
-    const ZyAstNode *module = zy_build(&empty, (ZyAstSpec){
+    arena = zy_test_arena(&storage);
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_MODULE, .span = zy_span(0, 0), .as.children = {NULL, 0}
     });
     assert(zy_ast_view(module)->as.children.count == 0);
-    zy_release(&storage);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 static void zy_test_nested_blocks(void)
@@ -148,41 +193,41 @@ static void zy_test_nested_blocks(void)
     const char source[] = "use m\nfunc f(a, b):\n    cycle i within a:\n"
                           "        emit -i\n        skip\n        stop\n";
     ZyTestStorage storage = {0};
-    ZyAstArena arena = {7, sizeof(source) - 1, &storage, zy_allocate};
-    const ZyAstNode *use = zy_build(&arena, (ZyAstSpec){
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *use = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_USE, .span = zy_span(0, 5), .as.module_name = zy_span(4, 5)
     });
     const ZyAstNode *params[] = {
-        zy_leaf(&arena, ZY_AST_NAME, 13, 14), zy_leaf(&arena, ZY_AST_NAME, 16, 17)
+        zy_leaf(arena, ZY_AST_NAME, 13, 14), zy_leaf(arena, ZY_AST_NAME, 16, 17)
     };
-    const ZyAstNode *items = zy_leaf(&arena, ZY_AST_NAME, 39, 40);
-    const ZyAstNode *i = zy_leaf(&arena, ZY_AST_NAME, 56, 57);
-    const ZyAstNode *neg = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *items = zy_leaf(arena, ZY_AST_NAME, 39, 40);
+    const ZyAstNode *i = zy_leaf(arena, ZY_AST_NAME, 56, 57);
+    const ZyAstNode *neg = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_UNARY, .span = zy_span(55, 57), .as.unary = {zy_span(55, 56), i}
     });
-    const ZyAstNode *emit = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *emit = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_EMIT, .span = zy_span(50, 57), .as.single.expr = neg
     });
     const ZyAstNode *loop[] = {
-        emit, zy_leaf(&arena, ZY_AST_SKIP, 66, 70), zy_leaf(&arena, ZY_AST_STOP, 79, 83)
+        emit, zy_leaf(arena, ZY_AST_SKIP, 66, 70), zy_leaf(arena, ZY_AST_STOP, 79, 83)
     };
-    const ZyAstNode *block = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *block = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_BLOCK, .span = zy_span(50, 83), .as.children = {loop, 3}
     });
-    const ZyAstNode *cycle = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *cycle = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_CYCLE, .span = zy_span(24, 83),
         .as.cycle = {zy_span(30, 31), items, block}
     });
-    const ZyAstNode *body = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *body = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_BLOCK, .span = zy_span(24, 83), .as.children = {&cycle, 1}
     });
-    const ZyAstNode *func = zy_build(&arena, (ZyAstSpec){
+    const ZyAstNode *func = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_FUNC, .span = zy_span(6, 83),
         .as.func = {zy_span(11, 12), {params, 2}, body}
     });
     const ZyAstNode *top[] = {use, func};
-    const ZyAstNode *module = zy_build(&arena, (ZyAstSpec){
-        .kind = ZY_AST_MODULE, .span = zy_span(0, arena.source_length),
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = zy_span(0, sizeof(source) - 1),
         .as.children = {top, 2}
     });
     params[0] = NULL;
@@ -204,44 +249,48 @@ static void zy_test_nested_blocks(void)
     assert(zy_ast_view(stmts.items[2])->kind == ZY_AST_STOP);
     zy_text(source, zy_ast_view(neg)->as.unary.op, "-");
     assert(zy_ast_view(neg)->as.unary.operand == i);
-    zy_release(&storage);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 static void zy_test_membership(void)
 {
     const char source[] = "x not   within items";
     ZyTestStorage storage = {0};
-    ZyAstArena arena = {7, sizeof(source) - 1, &storage, zy_allocate};
-    const ZyAstNode *x = zy_leaf(&arena, ZY_AST_NAME, 0, 1);
-    const ZyAstNode *items = zy_leaf(&arena, ZY_AST_NAME, 15, 20);
-    const ZyAstNode *test = zy_build(&arena, (ZyAstSpec){
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *x = zy_leaf(arena, ZY_AST_NAME, 0, 1);
+    const ZyAstNode *items = zy_leaf(arena, ZY_AST_NAME, 15, 20);
+    const ZyAstNode *test = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_BINARY, .span = zy_span(0, 20),
         .as.binary = {zy_span(2, 14), x, items, ZY_AST_OP_NOT_WITHIN}
     });
     const ZyAstSpec *expr = zy_ast_view(test);
     assert(expr->as.binary.code == ZY_AST_OP_NOT_WITHIN);
     zy_text(source, expr->as.binary.op, "not   within");
-    zy_release(&storage);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 static void zy_test_bad_input(void)
 {
     ZyTestStorage storage = {0};
-    ZyAstArena arena = {7, 10, &storage, zy_allocate};
-    ZyAstArena other = arena;
-    const ZyAstNode *foreign = zy_leaf(&other, ZY_AST_NAME, 0, 1);
-    const ZyAstNode *name = zy_leaf(&arena, ZY_AST_NAME, 0, 1);
-    const ZyAstNode *literal = zy_leaf(&arena, ZY_AST_LITERAL, 4, 5);
-    const ZyAstNode *block = zy_build(&arena, (ZyAstSpec){
+    ZyAstArena *arena = zy_test_arena(&storage);
+    ZyAstArena *other = zy_test_arena(&storage);
+    const ZyAstNode *foreign = zy_leaf(other, ZY_AST_NAME, 0, 1);
+    const ZyAstNode *name = zy_leaf(arena, ZY_AST_NAME, 0, 1);
+    const ZyAstNode *literal = zy_leaf(arena, ZY_AST_LITERAL, 4, 5);
+    const ZyAstNode *block = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_BLOCK, .span = zy_span(10, 10), .as.children = {NULL, 0}
     });
+    const ZyAstNode *stop = zy_leaf(arena, ZY_AST_STOP, 8, 11);
     const ZyAstNode *args[] = {name, NULL};
     ZySpan all = zy_span(0, 10), op = zy_span(2, 3);
     ZyAstSpec invalid[] = {
         {.kind = (ZyAstKind)99, .span = all},
-        {.kind = ZY_AST_NAME, .span = {8, 0, 1}},
+        {.kind = ZY_AST_NAME, .span = zy_span(1, 1)},
+        {.kind = ZY_AST_EXPR_STMT, .span = {8, 0, 1}, .as.single.expr = name},
         {.kind = ZY_AST_LITERAL, .span = zy_span(6, 2)},
-        {.kind = ZY_AST_STOP, .span = zy_span(8, 11)},
+        {.kind = ZY_AST_STOP, .span = zy_span(8, 7)},
         {.kind = ZY_AST_SKIP, .span = zy_span(2, 2)},
         {.kind = ZY_AST_UNARY, .span = all, .as.unary = {op, NULL}},
         {.kind = ZY_AST_UNARY, .span = all, .as.unary = {zy_span(3, 3), name}},
@@ -260,6 +309,9 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_CALL, .span = all, .as.call = {name, {args, SIZE_MAX}}},
         {.kind = ZY_AST_BLOCK, .span = all, .as.children = {&name, 1}},
         {.kind = ZY_AST_MODULE, .span = all, .as.children = {&block, 1}},
+        {.kind = ZY_AST_MODULE, .span = all, .as.children = {&stop, 1}},
+        {.kind = ZY_AST_MODULE, .span = {8, 0, 11}, .as.children = {&stop, 1}},
+        {.kind = ZY_AST_MODULE, .span = zy_span(1, 5), .as.children = {NULL, 0}},
         {.kind = ZY_AST_USE, .span = zy_span(0, 2), .as.module_name = op},
         {.kind = ZY_AST_CYCLE, .span = all, .as.cycle = {zy_span(4, 3), name, block}},
         {.kind = ZY_AST_CYCLE, .span = all, .as.cycle = {op, NULL, block}},
@@ -268,38 +320,38 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {&literal, 1}, block}},
         {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {NULL, 0}, NULL}}
     };
-    size_t before = storage.used;
+    size_t before = storage.live;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         const ZyAstNode *out = name;
-        assert(zy_ast_make(&arena, &invalid[i], &out) == ZY_AST_BAD_INPUT);
-        assert(!out && storage.used == before);
+        assert(zy_ast_make(arena, &invalid[i], &out) == ZY_AST_BAD_INPUT);
+        assert(!out && storage.live == before);
     }
     const ZyAstNode *out = name;
     ZyAstSpec leaf = {.kind = ZY_AST_NAME, .span = all};
     assert(zy_ast_make(NULL, &leaf, &out) == ZY_AST_BAD_INPUT && !out);
     out = name;
-    assert(zy_ast_make(&arena, NULL, &out) == ZY_AST_BAD_INPUT && !out);
-    assert(zy_ast_make(&arena, &leaf, NULL) == ZY_AST_BAD_INPUT);
-    out = name;
-    ZyAstArena missing = {0};
-    assert(zy_ast_make(&missing, &leaf, &out) == ZY_AST_BAD_INPUT && !out);
+    assert(zy_ast_make(arena, NULL, &out) == ZY_AST_BAD_INPUT && !out);
+    assert(zy_ast_make(arena, &leaf, NULL) == ZY_AST_BAD_INPUT);
     assert(!zy_ast_view(NULL));
-    zy_release(&storage);
+    zy_arena_destroy(other);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 static void zy_test_oom(void)
 {
     ZyTestStorage storage = {0};
-    ZyAstArena arena = {7, 4, &storage, zy_allocate};
-    const ZyAstNode *stop = zy_leaf(&arena, ZY_AST_STOP, 0, 4);
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *stop = zy_leaf(arena, ZY_AST_STOP, 0, 4);
     ZyAstSpec module = {
         .kind = ZY_AST_MODULE, .span = zy_span(0, 4), .as.children = {&stop, 1}
     };
     storage.fail = true;
     const ZyAstNode *out = stop;
-    assert(zy_ast_make(&arena, &module, &out) == ZY_AST_OOM);
+    assert(zy_ast_make(arena, &module, &out) == ZY_AST_OOM);
     assert(!out && zy_ast_view(stop)->kind == ZY_AST_STOP);
-    zy_release(&storage);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 int main(void)

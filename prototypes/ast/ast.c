@@ -51,8 +51,7 @@ static bool zy_child(const ZyAstArena *arena, ZySpan parent,
 static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **list)
 {
     ZySpan span = spec->span;
-    ZySpan file = {arena->file_id, 0, arena->source_length};
-    if (!zy_contains(file, span) ||
+    if (span.begin > span.end || (spec->kind == ZY_AST_MODULE && span.begin != 0) ||
         (span.begin == span.end && spec->kind != ZY_AST_MODULE && spec->kind != ZY_AST_BLOCK)) {
         return false;
     }
@@ -129,7 +128,7 @@ ZyAstStatus zy_ast_make(ZyAstArena *arena, const ZyAstSpec *spec,
     if (!out) {
         return ZY_AST_BAD_INPUT;
     }
-    if (!arena || !arena->allocate || !spec) {
+    if (!arena || !spec) {
         *out = NULL;
         return ZY_AST_BAD_INPUT;
     }
@@ -142,7 +141,7 @@ ZyAstStatus zy_ast_make(ZyAstArena *arena, const ZyAstSpec *spec,
 
     /* Store the node and all its references in one allocation. */
     size_t bytes = list ? list->count * sizeof(*list->items) : 0;
-    ZyAstNode *node = arena->allocate(arena->context, sizeof(*node) + bytes);
+    ZyAstNode *node = zy_arena_alloc(arena, sizeof(*node) + bytes);
     if (!node) {
         *out = NULL;
         return ZY_AST_OOM;

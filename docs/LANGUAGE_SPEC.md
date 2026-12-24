@@ -141,10 +141,10 @@ empty = nil
 | for | `cycle` | Перебор элементов |
 | while (!condition) | `until` | Цикл, пока условие ложно |
 | in | `within` | Перебор / принадлежность |
-| break | `halt` | Выход из цикла |
+| break | `stop` | Выход из цикла |
 | continue | `skip` | Следующая итерация |
 | pass | `null` | Пустая инструкция |
-| def | `fn` | Объявление функции |
+| def | `func` | Объявление функции |
 | return | `give` | Возврат результата |
 | yield | `emit` | Выдача значения генератором |
 | True | `true` | Истина |
@@ -153,7 +153,7 @@ empty = nil
 | and | `and` | Логическое И |
 | or | `or` | Логическое ИЛИ |
 | not | `not` | Логическое отрицание |
-| import | `include` | Подключение модуля |
+| import | `use` | Подключение модуля |
 | class | `blueprint` | Объявление класса |
 | self (соглашение Python) | `this` | Текущий объект |
 | try | `attempt` | Блок обработки исключений |
@@ -468,32 +468,32 @@ until i >= 3:
 
 Если условие изначально истинно, тело не выполняется.
 
-### 7.4 halt / skip / null
+### 7.4 stop / skip / null
 
 ```zyron
 cycle i within span(0, 6):
     when i == 2:
         skip
     when i == 4:
-        halt
+        stop
     show(i)
 ```
 
 При предлагаемой семантике span с исключённой верхней границей вывод: 0, 1, 3.
 
 ```zyron
-fn todo():
+func todo():
     null
 ```
 
-`halt` и `skip` допустимы только в цикле, `null` ничего не выполняет.
+`stop` и `skip` допустимы только в цикле, `null` ничего не выполняет.
 
 ## 8. Функции и области видимости
 
-### 8.1 fn / give
+### 8.1 func / give
 
 ```zyron
-fn add(a, b):
+func add(a, b):
     give a + b
 
 show(add(10, 20))  >> 30
@@ -502,14 +502,14 @@ show(add(10, 20))  >> 30
 Предлагается типизированный вариант:
 
 ```zyron
-fn add(a: whole, b: whole) -> whole:
+func add(a: whole, b: whole) -> whole:
     give a + b
 ```
 
 Рекурсия:
 
 ```zyron
-fn factorial(n):
+func factorial(n):
     when n <= 1:
         give 1
     give n * factorial(n - 1)
@@ -523,8 +523,8 @@ show(factorial(5))  >> 120
 ### 8.2 Closures
 
 ```zyron
-fn make_multiplier(factor):
-    fn multiply(x):
+func make_multiplier(factor):
+    func multiply(x):
         give factor * x
     give multiply
 
@@ -542,13 +542,13 @@ show(double(5))  >> 10
 Предлагаем начать с функций-обёрток без введения нового синтаксиса:
 
 ```zyron
-fn decorate(f):
-    fn wrapped():
+func decorate(f):
+    func wrapped():
         show("Before")
         give f()
     give wrapped
 
-fn greet():
+func greet():
     show("Hello")
 
 wrapped = decorate(greet)
@@ -626,12 +626,12 @@ cycle x within numbers:
 ```
 
 Суть: получить iterator один раз, запрашивать элементы до DONE, выполнять
-тело для каждого. `skip` переходит к следующему запросу; `halt` завершает цикл.
+тело для каждого. `skip` переходит к следующему запросу; `stop` завершает цикл.
 
 ### 10.3 stream / emit
 
 ```zyron
-fn numbers(limit: whole):
+func numbers(limit: whole):
     x = 0
 
     until x >= limit:
@@ -647,7 +647,7 @@ cycle x within sequence:
 исполняет её тело до первого next.
 
 ```zyron
-fn example():
+func example():
     show("Started")
     emit 10
     emit 20
@@ -681,10 +681,10 @@ VM сохраняет IP, локальные значения, стек и ко�
 
 ```zyron
 blueprint User:
-    fn init(this, name: text):
+    func init(this, name: text):
         this.name = name
 
-    fn greet(this):
+    func greet(this):
         show("Hello", this.name)
 
 user: instance = User("Ali")
@@ -697,11 +697,11 @@ user.greet()
 
 ```zyron
 blueprint Animal:
-    fn speak(this):
+    func speak(this):
         show("Animal")
 
 blueprint Dog(Animal):
-    fn speak(this):
+    func speak(this):
         show("Dog")
 
 dog = Dog()
@@ -720,7 +720,7 @@ super(), lifecycle создания класса и пользовательск
 Названия утверждены; форма блоков и типизация fault ниже предлагаются.
 
 ```zyron
-fn divide(a, b):
+func divide(a, b):
     when b == 0:
         trigger "Division by zero"
     give a / b
@@ -738,27 +738,27 @@ ensure:
 правилам unwinding. Формы типового перехвата, связывания fault с именем,
 повторного возбуждения и приоритет ошибок при cleanup ещё не согласованы.
 
-### 12.2 include
+### 12.2 use
 
 Предлагаемый пример двух файлов.
 
 `math_utils.zy`:
 
 ```zyron
-fn square(x):
+func square(x):
     give x * x
 ```
 
 `main.zy`:
 
 ```zyron
-include math_utils
+use math_utils
 
 show(math_utils.square(5))  >> 25
 ```
 
 Модули имеют отдельное пространство имён, кешируются после загрузки,
-не должны повторно инициализироваться при повторном обычном include.
+не должны повторно инициализироваться при повторном обычном use.
 Синтаксис выборочного импорта, aliases, путь поиска, циклический импорт
 и экспорт имён требуют отдельного контракта.
 
@@ -768,7 +768,7 @@ show(math_utils.square(5))  >> 25
 API запуска/таймеров ниже ещё не утверждены.
 
 ```zyron
-async fn load_data():
+async func load_data():
     data = await fetch("example")
     give data
 ```
@@ -776,7 +776,7 @@ async fn load_data():
 `fetch` здесь условная асинхронная функция, не обещанная часть stdlib.
 Цель: cooperative event loop, приостановка и возобновление execution frame
 при await, сохранение ошибок, отсутствие отдельного системного потока
-на каждую корутину. Точный тип результата при вызове async fn, запуск
+на каждую корутину. Точный тип результата при вызове async func, запуск
 главной задачи, cancellation, таймеры и I/O ещё нужно определить.
 
 Для MVP предлагается одна VM, исполняемая одним потоком. GIL CPython
@@ -811,14 +811,14 @@ logic/nil/коллекций и правила конверсий ещё буд�
 seal LIMIT: whole = 5
 title: text = "Even numbers"
 
-fn numbers(limit: whole):
+func numbers(limit: whole):
     i = 0
 
     until i >= limit:
         emit i
         i += 1
 
-fn is_even(value: whole) -> logic:
+func is_even(value: whole) -> logic:
     give value % 2 == 0
 
 show(title)
@@ -899,7 +899,7 @@ zyron run main.zy
 | `seal x = 10`, затем `x = 20` | Ошибка переназначения |
 | `x: whole = "abc"` | Ошибка типа при предложенной семантике |
 | `until true:` с телом | Тело не выполняется |
-| `halt` вне цикла | Семантическая ошибка |
+| `stop` вне цикла | Семантическая ошибка |
 | `emit 1` вне функции | Семантическая ошибка |
 | `give 1` вне функции | Семантическая ошибка |
 | `next` над исчерпанным iterator | Сигнал окончания |
@@ -923,7 +923,7 @@ zyron run main.zy
 
 Эти пункты нельзя молча выбирать независимо в разных модулях.
 Для первого рабочего этапа предлагается реализовать минимальный путь
-`.zy → lexer → parser → AST → compiler → .zybc → VM → show(30)`,
+`.zy → lexer → parser → AST → semantic analyzer → compiler → .zybc → VM → show(30)`,
 затем добавлять индивидуальные механизмы по общим контрактам.
 
 ---

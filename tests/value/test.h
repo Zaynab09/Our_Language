@@ -27,5 +27,6 @@ void test_operations(void);
 void test_text(void);
 void test_type(void);
 void test_conversion(void);
+void test_collection(void);
 
 #endif

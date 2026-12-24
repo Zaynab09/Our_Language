@@ -43,7 +43,7 @@ static void test_failures(void)
     zy_heap_destroy(small);
 }
 
-static void test_collection(void)
+static void test_garbage(void)
 {
     ZyHeap *own = zy_heap_create(zy_default_allocator());
     ZyValue kept;
@@ -84,7 +84,6 @@ void test_text(void)
     CHECK(zy_value_to_text(heap, zy_rune(0), &out) == ZY_VAL_OK);
     CHECK(zy_text_view(out)->length == 1 && zy_text_view(out)->bytes[0] == '\0');
     CHECK(zy_value_to_text(heap, zy_rune(0xD800), &out) == ZY_VAL_BAD_TEXT);
-    CHECK(zy_value_to_text(heap, object(ZY_OBJ_LIST), &out) == ZY_VAL_UNSUPPORTED);
 
     CHECK(zy_text_concat(heap, word, text("!"), &out) == ZY_VAL_OK && shows(out, "ZYRON!"));
     CHECK(zy_text_concat(heap, text(""), text(""), &out) == ZY_VAL_OK && shows(out, ""));
@@ -96,5 +95,5 @@ void test_text(void)
     CHECK(!valid("\xE2\x82", 2) && !valid("\xD1z", 2) && !valid("\xFF", 1));
 
     test_failures();
-    test_collection();
+    test_garbage();
 }

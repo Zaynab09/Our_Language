@@ -46,9 +46,13 @@ typedef enum {
     ZY_VAL_BAD_SHIFT,   /* shift count outside 0..63 */
     ZY_VAL_UNHASHABLE,
     ZY_VAL_BAD_TEXT,    /* bytes are not valid UTF-8 */
-    ZY_VAL_UNSUPPORTED, /* collection contents are not connected yet */
-    ZY_VAL_BAD_VALUE    /* right type, but the content cannot be converted */
+    ZY_VAL_UNSUPPORTED, /* collection whose items are not ZyValue */
+    ZY_VAL_BAD_VALUE,   /* right type, but the content cannot be converted */
+    ZY_VAL_TOO_DEEP     /* nested deeper than ZY_VALUE_MAX_DEPTH, or contains itself */
 } ZyValueStatus;
+
+/* Limit of nested collections for equality, hashing and text. */
+#define ZY_VALUE_MAX_DEPTH 200
 
 static inline ZyValue zy_nil(void)
 {
@@ -93,19 +97,14 @@ ZyObjectKind zy_object_kind(ZyValue value);
 /* Same object, or same type and same bits. Not a language operator. */
 bool zy_value_identical(ZyValue a, ZyValue b);
 /* Different types are unequal, except numbers, which compare exactly.
- * UNSUPPORTED for two different collections of the same kind. */
+ * Collections of one kind compare their contents, so a list holding NaN is
+ * not equal even to itself. */
 ZyValueStatus zy_value_equal(ZyValue a, ZyValue b, bool *out);
-/* Equal values hash equally. NaN and mutable collections are UNHASHABLE.
+/* Equal values hash equally. NaN, list, vector, map and set are
+ * UNHASHABLE, and so is a tuple that holds one of them.
  * The hash of an object is stable because the heap does not move objects. */
 ZyValueStatus zy_value_hash(ZyValue value, uint64_t *out);
-/* False for false, nil, zero and empty text. UNSUPPORTED for collections. */
+/* False for false, nil, zero, empty text and empty collections. */
 ZyValueStatus zy_value_truthy(ZyValue value, bool *out);
-
-/* Callbacks for ZyItemType of collections; items point to ZyValue. The hash
- * callback returns false for every value that zy_value_hash rejects, so equal
- * never meets an unsupported pair among map keys and set items. Do not use
- * the equal callback for lists that hold collections: it answers false. */
-bool zy_value_item_equal(const void *a, const void *b);
-bool zy_value_item_hash(const void *item, uint64_t *out);
 
 #endif

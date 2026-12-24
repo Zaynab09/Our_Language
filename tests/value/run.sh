@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash tests/value/run.sh [release|undefined|sanitize]
-# Until the memory module is in this branch, its sources are taken from
-# MEMORY_REF (default origin/feature/memory-gc).
+# Until the memory and collection modules are in this branch, their sources are
+# taken from MEMORY_REF (default origin/feature/memory-gc) and COLLECTIONS_REF
+# (default origin/feature/collections).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -16,14 +17,21 @@ case "${1:-release}" in
     *) echo "Usage: bash tests/value/run.sh [release|undefined|sanitize]" >&2; exit 2 ;;
 esac
 
-memory=.
-if [ ! -f src/memory/heap.c ]; then
-    memory=$out/memory
-    mkdir "$memory"
-    git archive "${MEMORY_REF:-origin/feature/memory-gc}" include/memory src/memory |
-        tar -x -C "$memory"
-fi
+deps=$out/deps
+mkdir -p "$deps/include" "$deps/src"
+# use_module <directory> <revision>
+use_module() {
+    if [ -d "src/$1" ]; then
+        cp -r "include/$1" "$deps/include/"
+        cp -r "src/$1" "$deps/src/"
+    else
+        git archive "$2" "include/$1" "src/$1" | tar -x -C "$deps"
+    fi
+}
+use_module memory "${MEMORY_REF:-origin/feature/memory-gc}"
+use_module collections "${COLLECTIONS_REF:-origin/feature/collections}"
 
-"${CC:-gcc}" "${flags[@]}" -Iinclude -I"$memory/include" src/runtime/{value,number,operations,text,type,conversion}.c \
-    "$memory"/src/memory/*.c tests/value/*.c -lm -o "$out/value-tests.exe"
+"${CC:-gcc}" "${flags[@]}" -Iinclude -I"$deps/include" \
+    src/runtime/{value,number,operations,text,type,conversion,collection,show}.c \
+    "$deps"/src/{memory,collections}/*.c tests/value/*.c -lm -o "$out/value-tests.exe"
 "$out/value-tests.exe"

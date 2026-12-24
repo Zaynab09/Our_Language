@@ -23,8 +23,9 @@ const ZyText *zy_text_view(ZyValue value);
 ZyValueStatus zy_text_concat(ZyHeap *heap, ZyValue a, ZyValue b, ZyValue *out);
 
 /* What show prints: a text is returned as is, a real always keeps a fraction
- * or an exponent and reads back as the same number, a non-collection object
- * becomes <type>. UNSUPPORTED for collections. Expects the "C" locale. */
+ * or an exponent and reads back as the same number, a collection
+ * lists its items with quoted text and runes, any other object becomes <type>.
+ * TOO_DEEP for a collection that contains itself. Expects the "C" locale. */
 ZyValueStatus zy_value_to_text(ZyHeap *heap, ZyValue value, ZyValue *out);
 
 #endif

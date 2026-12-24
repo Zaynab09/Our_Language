@@ -1,12 +1,6 @@
 #include "zyron/text.h"
 
-#include "zyron/type.h"
-
 #include <assert.h>
-#include <inttypes.h>
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 /* Rejects overlong forms, surrogates and code points above U+10FFFF. */
@@ -106,69 +100,4 @@ ZyValueStatus zy_text_concat(ZyHeap *heap, ZyValue a, ZyValue b, ZyValue *out)
     memcpy(text->bytes, left->bytes, left->length);
     memcpy(text->bytes + left->length, right->bytes, right->length);
     return ZY_VAL_OK;
-}
-
-/* Fewest correctly rounded digits that read back as the same number. */
-static void format_real(double real, char *buffer, size_t size)
-{
-    if (isnan(real) || isinf(real)) {
-        snprintf(buffer, size, "%s", isnan(real) ? "nan" : real < 0 ? "-inf" : "inf");
-        return;
-    }
-    int decimals = 0;
-    do {
-        snprintf(buffer, size, "%.*e", decimals, real);
-    } while (strtod(buffer, NULL) != real && ++decimals <= 16);
-
-    long exponent = strtol(strchr(buffer, 'e') + 1, NULL, 10);
-    if (exponent >= -4 && exponent < 16) {
-        long fraction = decimals - exponent;
-        snprintf(buffer, size, "%.*f", fraction > 1 ? (int)fraction : 1, real);
-    }
-}
-
-static size_t encode_rune(uint32_t rune, char *out)
-{
-    if (rune < 0x80) {
-        out[0] = (char)rune;
-        return 1;
-    }
-    size_t length = rune < 0x800 ? 2 : rune < 0x10000 ? 3 : 4;
-    static const unsigned char lead[] = {0, 0, 0xC0, 0xE0, 0xF0};
-    for (size_t i = length - 1; i > 0; i--) {
-        out[i] = (char)(unsigned char)(0x80 | (rune & 0x3F));
-        rune >>= 6;
-    }
-    out[0] = (char)(unsigned char)(lead[length] | rune);
-    return length;
-}
-
-ZyValueStatus zy_value_to_text(ZyHeap *heap, ZyValue value, ZyValue *out)
-{
-    char buffer[64];
-    size_t length = 0;
-    switch (value.tag) {
-    case ZY_VALUE_NIL: strcpy(buffer, "nil"); break;
-    case ZY_VALUE_LOGIC: strcpy(buffer, value.as.logic ? "true" : "false"); break;
-    case ZY_VALUE_WHOLE: snprintf(buffer, sizeof buffer, "%" PRId64, value.as.whole); break;
-    case ZY_VALUE_OCTET: snprintf(buffer, sizeof buffer, "%u", (unsigned)value.as.octet); break;
-    case ZY_VALUE_REAL: format_real(value.as.real, buffer, sizeof buffer); break;
-    case ZY_VALUE_RUNE:
-        /* The length is explicit because the rune may be U+0000. */
-        length = encode_rune(value.as.rune, buffer);
-        return zy_text_new(heap, buffer, length, out);
-    case ZY_VALUE_OBJECT:
-        switch (zy_object_kind(value)) {
-        case ZY_OBJ_TEXT: *out = value; return ZY_VAL_OK;
-        case ZY_OBJ_LIST: case ZY_OBJ_TUPLE: case ZY_OBJ_MAP:
-        case ZY_OBJ_SET: case ZY_OBJ_VECTOR: case ZY_OBJ_SPAN:
-            return ZY_VAL_UNSUPPORTED;
-        default:
-            snprintf(buffer, sizeof buffer, "<%s>", zy_type_name(zy_value_type(value)));
-            break;
-        }
-        break;
-    }
-    length = strlen(buffer);
-    return zy_text_new(heap, buffer, length, out);
 }

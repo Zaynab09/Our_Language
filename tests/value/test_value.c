@@ -56,23 +56,8 @@ void test_value(void)
     CHECK(equal(instance, instance) && !equal(instance, object(ZY_OBJ_INSTANCE)));
     CHECK(!equal(instance, text("a")));
 
-    ZyValue list = object(ZY_OBJ_LIST);
-    bool result = true;
-    CHECK(equal(list, zy_nil()) == false && equal(list, object(ZY_OBJ_MAP)) == false);
-    CHECK(zy_value_equal(list, list, &result) == ZY_VAL_OK && result);
-    CHECK(zy_value_equal(list, object(ZY_OBJ_LIST), &result) == ZY_VAL_UNSUPPORTED);
-    CHECK(zy_value_hash(list, &hash) == ZY_VAL_UNHASHABLE);
-    CHECK(zy_value_hash(object(ZY_OBJ_TUPLE), &hash) == ZY_VAL_UNSUPPORTED);
-    CHECK(zy_value_truthy(list, &result) == ZY_VAL_UNSUPPORTED);
-
     CHECK(!truthy(zy_nil()) && !truthy(zy_logic(false)) && !truthy(zy_whole(0)));
     CHECK(!truthy(zy_real(-0.0)) && !truthy(zy_octet(0)) && !truthy(text("")));
     CHECK(truthy(zy_logic(true)) && truthy(zy_whole(-1)) && truthy(zy_real(0.1)));
     CHECK(truthy(text("0")) && truthy(zy_rune(0)) && truthy(instance));
-
-    ZyValue one = zy_whole(1);
-    ZyValue same = zy_real(1.0);
-    CHECK(zy_value_item_equal(&one, &same) && !zy_value_item_equal(&one, &nan));
-    CHECK(zy_value_item_hash(&one, &hash) && !zy_value_item_hash(&nan, &hash));
-    CHECK(!zy_value_item_hash(&list, &hash));
 }

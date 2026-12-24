@@ -364,6 +364,68 @@ static const ZyAstNode *zy_null_block(ZyAstArena *arena, size_t begin)
     return zy_block(arena, zy_leaf(arena, ZY_AST_NULL, begin, begin + 4));
 }
 
+#ifdef ZY_AST_WITH_LEXER
+static void zy_test_lexer_annotations(void)
+{
+    const char text[] = "x: whole = 5\nfunc f(n: whole):\n    null\n";
+    ZySource source = {text, sizeof(text) - 1, 7};
+    ZyTokenStream *tokens = NULL;
+    assert(zy_tokens_open(source, &tokens) == ZY_LEX_READY);
+    ZyToken x = zy_tokens_advance(tokens);
+    assert(zy_tokens_advance(tokens).code == ZY_D_COLON);
+    ZyToken assigned_type = zy_tokens_advance(tokens);
+    assert(zy_tokens_advance(tokens).code == ZY_OP_ASSIGN);
+    ZyToken five = zy_tokens_advance(tokens);
+    assert(assigned_type.kind == ZY_T_NAME && five.kind == ZY_T_WHOLE);
+    assert(zy_tokens_advance(tokens).kind == ZY_T_NEWLINE);
+    ZyToken func = zy_tokens_advance(tokens);
+    ZyToken f = zy_tokens_advance(tokens);
+    assert(zy_tokens_advance(tokens).code == ZY_D_LPAREN);
+    ZyToken n = zy_tokens_advance(tokens);
+    assert(zy_tokens_advance(tokens).code == ZY_D_COLON);
+    ZyToken param_type = zy_tokens_advance(tokens);
+    assert(zy_tokens_advance(tokens).code == ZY_D_RPAREN);
+    assert(zy_tokens_advance(tokens).code == ZY_D_COLON);
+    assert(zy_tokens_advance(tokens).kind == ZY_T_NEWLINE);
+    assert(zy_tokens_advance(tokens).kind == ZY_T_INDENT);
+    ZyToken noop = zy_tokens_advance(tokens);
+    assert(noop.code == ZY_KW_NULL);
+    zy_tokens_close(tokens);
+
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *target = zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = x.span});
+    const ZyAstNode *value = zy_build(arena, (ZyAstSpec){.kind = ZY_AST_LITERAL, .span = five.span});
+    const ZyAstNode *assign = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_ASSIGN, .span = zy_span(x.span.begin, five.span.end),
+        .as.assign = {.target = target, .value = value, .type_name = assigned_type.span}
+    });
+    const ZyAstNode *param = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_NAME, .span = n.span, .as.name.type_name = param_type.span
+    });
+    const ZyAstNode *body = zy_null_block(arena, noop.span.begin);
+    const ZyAstNode *function = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_FUNC, .span = zy_span(func.span.begin, noop.span.end),
+        .as.func = {f.span, {&param, 1}, body}
+    });
+    const ZyAstSpec *first = zy_ast_view(zy_ast_view(function)->as.func.params.items[0]);
+    zy_text(text, zy_ast_view(assign)->span, "x: whole = 5");
+    zy_text(text, first->span, "n");
+    ZySourceSpan types[] = {zy_ast_view(assign)->as.assign.type_name, first->as.name.type_name};
+    for (size_t i = 0; i < 2; ++i) {
+        zy_text(text, types[i], "whole");
+#ifdef ZY_AST_WITH_TYPES
+        ZyType type;
+        assert(zy_type_from_name(text + types[i].begin, types[i].end - types[i].begin, &type));
+        assert(type == ZY_TYPE_WHOLE && zy_type_check(type, ZY_TYPE_WHOLE) == ZY_CHECK_ACCEPT);
+        assert(zy_type_check(type, ZY_TYPE_REAL) == ZY_CHECK_REJECT);
+#endif
+    }
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+#endif
+
 static void zy_test_blueprint(void)
 {
     const char source[] = "blueprint Dog(Animal, Pet):\n"
@@ -804,6 +866,7 @@ int main(void)
     zy_test_source_span();
 #ifdef ZY_AST_WITH_LEXER
     zy_test_lexer_spans();
+    zy_test_lexer_annotations();
 #endif
     zy_test_module();
     zy_test_lists();

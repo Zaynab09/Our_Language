@@ -17,6 +17,23 @@ cmake --build modules/metaclasses/build --config Debug
 ctest --test-dir modules/metaclasses/build -C Debug --output-on-failure
 ```
 
+CTest registers six independently runnable suites: diagnostic,
+diagnostic_boundaries, types, type_boundaries, factory, and factory_boundaries.
+Run only a specific group with:
+
+```sh
+ctest --test-dir modules/metaclasses/build -C Debug -R metaclasses.factory --output-on-failure
+```
+
+Static contract checks (Python standard library; no C compiler required):
+
+```sh
+python -B -m unittest discover -s modules/metaclasses/tests -p "test_contracts.py" -v
+```
+
+These four checks compare the specification, API enum/name mappings and
+CTest registration. They do not execute C code or replace CTest.
+
 Alternatively, with GCC or Clang available as `cc`:
 
 ```sh

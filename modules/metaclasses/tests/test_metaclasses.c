@@ -77,6 +77,50 @@ static bool test_diagnostic(void)
     return true;
 }
 
+static bool test_diagnostic_boundaries(void)
+{
+    ZyError error = {0};
+    char full[1024], partial[1024];
+    CHECK(!zy_error_present(NULL));
+    zy_error_clear(NULL);
+    zy_error_set(NULL, ZY_ERROR_KEY, ZY_PHASE_RUNTIME, position, "missing key");
+    CHECK(!zy_span_valid((ZySourceSpan){1, 0, 1, 2, 1, 1, 1}));
+    CHECK(!zy_span_valid((ZySourceSpan){1, 0, 1, 1, 2, 1, 1}));
+    CHECK(zy_span_valid((ZySourceSpan){1, 10, 10, 1, 4, 1, 4}));
+    zy_error_set(&error, ZY_ERROR_KEY, ZY_PHASE_RUNTIME, position, "missing key");
+    int plain = zy_diagnostic_format(&error, "main.zy", NULL, 0);
+    int total = zy_diagnostic_format_source(&error, "main.zy", "abcd map", full, sizeof(full));
+    CHECK(plain > 0 && total > plain && (size_t)total == strlen(full));
+    CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd map", NULL, 0) == total);
+    /* Verify snprintf-style return, termination, prefix and canaries for every capacity. */
+    for (size_t cap = 0; cap <= (size_t)total + 1; ++cap) {
+        memset(partial, 'X', sizeof(partial));
+        CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd map", partial, cap) == total);
+        if (cap != 0) {
+            size_t used = cap - 1 < (size_t)total ? cap - 1 : (size_t)total;
+            CHECK(memcmp(partial, full, used) == 0);
+            CHECK(partial[used] == '\0');
+        }
+        CHECK(partial[cap] == 'X');
+    }
+    CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd\tmap", partial, sizeof(partial)) == plain);
+    CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd\nmap", partial, sizeof(partial)) == plain);
+    CHECK(zy_diagnostic_format_source(&error, "main.zy", NULL, partial, sizeof(partial)) == plain);
+    CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd", partial, sizeof(partial)) > plain);
+    CHECK(strstr(partial, "\nabcd\n    ^") != NULL);
+    CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd", NULL, 1) == -1);
+    zy_error_set(&error, ZY_ERROR_CANCELLED, ZY_PHASE_RUNTIME, (ZySourceSpan){0}, NULL);
+    CHECK(zy_diagnostic_format_source(&error, NULL, "ignored", partial, sizeof(partial)) > 0);
+    CHECK(strcmp(partial, "runtime error [cancelled]: ") == 0);
+    CHECK(zy_error_fault_name((ZyErrorCode)999) == NULL);
+    CHECK(strcmp(zy_error_code_name((ZyErrorCode)999), "unknown") == 0);
+    CHECK(strcmp(zy_error_phase_name((ZyErrorPhase)999), "unknown") == 0);
+    zy_error_clear(&error);
+    CHECK(zy_diagnostic_format_source(&error, NULL, NULL, partial, sizeof(partial)) == -1);
+    CHECK(partial[0] == '\0');
+    return true;
+}
+
 static ZyTypeMatch compatible(void *context, const ZyClass *expected, const ZyClass *actual)
 {
     const ZyClass *parent = context;
@@ -116,11 +160,51 @@ static bool test_types(void)
     return true;
 }
 
+static ZyTypeMatch invalid_compatibility(void *context, const ZyClass *expected,
+                                         const ZyClass *actual)
+{
+    (void)context;
+    (void)expected;
+    (void)actual;
+    return (ZyTypeMatch)99;
+}
+
+static bool test_type_boundaries(void)
+{
+    ZyClass parent = {1}, child = {2};
+    ZyTypeRef invalid = {ZY_TYPE_INVALID, NULL};
+    ZyTypeRef dynamic = {ZY_TYPE_DYNAMIC, NULL};
+    ZyTypeRef base = {ZY_TYPE_INSTANCE, &parent};
+    ZyTypeRef sub = {ZY_TYPE_INSTANCE, &child};
+    ZyTypeRef unspecified_instance = {ZY_TYPE_INSTANCE, NULL};
+    CHECK(zy_type_name(ZY_TYPE_INVALID) == NULL);
+    CHECK(zy_type_name((ZyTypeKind)999) == NULL);
+    CHECK(!zy_type_valid((ZyTypeRef){(ZyTypeKind)999, NULL}));
+    CHECK(zy_type_match(dynamic, invalid, NULL, NULL) == ZY_TYPE_NO);
+    CHECK(zy_type_match(invalid, dynamic, NULL, NULL) == ZY_TYPE_NO);
+    CHECK(zy_type_match(base, unspecified_instance, NULL, NULL) == ZY_TYPE_DEFERRED);
+    CHECK(zy_type_match(base, sub, invalid_compatibility, NULL) == ZY_TYPE_DEFERRED);
+    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_LOGIC, NULL},
+                        (ZyTypeRef){ZY_TYPE_WHOLE, NULL}, NULL, NULL) == ZY_TYPE_NO);
+    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_LIST, NULL},
+                        (ZyTypeRef){ZY_TYPE_MAP, NULL}, NULL, NULL) == ZY_TYPE_NO);
+    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_ITERATOR, NULL},
+                        (ZyTypeRef){ZY_TYPE_LIST, NULL}, NULL, NULL) == ZY_TYPE_DEFERRED);
+    for (int k = ZY_TYPE_WHOLE; k <= ZY_TYPE_DYNAMIC; ++k) {
+        ZyTypeRef kind = {(ZyTypeKind)k, NULL};
+        CHECK(zy_type_match(dynamic, kind, NULL, NULL) == ZY_TYPE_YES);
+        CHECK(zy_type_match(kind, dynamic, NULL, NULL) ==
+              (k == ZY_TYPE_DYNAMIC ? ZY_TYPE_YES : ZY_TYPE_DEFERRED));
+    }
+    return true;
+}
+
 typedef struct Fixture {
     ZyClass object;
     unsigned before_count, create_count, after_count, discard_count;
     int stage;
     bool bad_order, reject, fail_create, fail_after, silent_failure;
+    bool null_result, create_reports_error, before_reports_error, after_reports_error;
 } Fixture;
 
 static bool before(void *context, const ZyClassDeclaration *decl, ZyError *error)
@@ -135,6 +219,9 @@ static bool before(void *context, const ZyClassDeclaration *decl, ZyError *error
         zy_error_set(error, ZY_ERROR_METACLASS, ZY_PHASE_RUNTIME, other_position, "hook rejected User");
         return false;
     }
+    if (f->before_reports_error) {
+        zy_error_set(error, ZY_ERROR_KEY, ZY_PHASE_RUNTIME, other_position, "hook error");
+    }
     return true;
 }
 
@@ -146,7 +233,10 @@ static bool create(void *context, const ZyClassDeclaration *decl, ZyClass **out,
         f->bad_order = true;
     }
     f->stage = 2;
-    *out = &f->object;
+    *out = f->null_result ? NULL : &f->object;
+    if (f->create_reports_error) {
+        zy_error_set(error, ZY_ERROR_MEMORY, ZY_PHASE_RUNTIME, other_position, "backend error");
+    }
     if (f->fail_create) {
         if (!f->silent_failure) {
             zy_error_set(error, ZY_ERROR_MEMORY, ZY_PHASE_RUNTIME, (ZySourceSpan){0}, "allocation failed");
@@ -168,6 +258,9 @@ static bool after(void *context, const ZyClassDeclaration *decl, ZyClass *create
     if (f->fail_after) {
         zy_error_set(error, ZY_ERROR_METACLASS, ZY_PHASE_RUNTIME, (ZySourceSpan){0}, "finalize failed");
         return false;
+    }
+    if (f->after_reports_error) {
+        zy_error_set(error, ZY_ERROR_CANCELLED, ZY_PHASE_RUNTIME, other_position, "hook cancelled");
     }
     return true;
 }
@@ -250,11 +343,99 @@ static bool test_factory(void)
     return true;
 }
 
-int main(void)
+static bool test_factory_boundaries(void)
 {
-    if (!test_diagnostic() || !test_types() || !test_factory()) {
-        return 1;
+    Fixture f = {0};
+    ZyClassBackend backend = {&f, create, discard};
+    ZyMetaclassHooks hooks = {&f, before, after};
+    ZyClass parent = {1};
+    const ZyClass *bases[] = {&parent};
+    ZyClassDeclaration decl = {"User", bases, 1, NULL, position};
+    ZyClass *out = NULL;
+    ZyError error = {0};
+
+    /* A single non-null base is valid, and a stale error must be cleared. */
+    zy_error_set(&error, ZY_ERROR_RUNTIME, ZY_PHASE_RUNTIME, position, "old error");
+    CHECK(zy_class_factory_create(&backend, &hooks, &decl, &out, &error));
+    CHECK(out == &f.object && !zy_error_present(&error) && !f.bad_order);
+
+    f = (Fixture){0};
+    ZyMetaclassHooks before_only = {&f, before, NULL};
+    CHECK(zy_class_factory_create(&backend, &before_only, &decl, &out, &error));
+    CHECK(f.before_count == 1 && f.after_count == 0 && f.create_count == 1);
+    f = (Fixture){0};
+    ZyMetaclassHooks after_only = {&f, NULL, after};
+    CHECK(zy_class_factory_create(&backend, &after_only, &decl, &out, &error));
+    CHECK(f.before_count == 0 && f.after_count == 1 && f.create_count == 1 && !f.bad_order);
+
+    f = (Fixture){0};
+    CHECK(!zy_class_factory_create(&backend, &hooks, NULL, &out, &error));
+    CHECK(out == NULL && error.code == ZY_ERROR_CLASS && f.create_count == 0);
+    CHECK(!zy_class_factory_create(&backend, &hooks, &decl, NULL, &error));
+    CHECK(error.code == ZY_ERROR_INTERNAL && f.create_count == 0);
+    ZyClassBackend incomplete = {&f, create, NULL};
+    CHECK(!zy_class_factory_create(&incomplete, &hooks, &decl, &out, &error));
+    CHECK(out == NULL && error.code == ZY_ERROR_INTERNAL && f.create_count == 0);
+
+    f = (Fixture){0};
+    f.null_result = true;
+    CHECK(!zy_class_factory_create(&backend, &hooks, &decl, &out, &error));
+    CHECK(out == NULL && error.code == ZY_ERROR_CLASS && f.discard_count == 0 && f.after_count == 0);
+
+    f = (Fixture){0};
+    f.before_reports_error = true;
+    CHECK(!zy_class_factory_create(&backend, &hooks, &decl, &out, &error));
+    CHECK(out == NULL && error.code == ZY_ERROR_KEY && f.create_count == 0);
+
+    f = (Fixture){0};
+    f.create_reports_error = true;
+    CHECK(!zy_class_factory_create(&backend, &hooks, &decl, &out, &error));
+    CHECK(out == NULL && error.code == ZY_ERROR_MEMORY && f.discard_count == 1 && f.after_count == 0);
+
+    f = (Fixture){0};
+    f.after_reports_error = true;
+    CHECK(!zy_class_factory_create(&backend, &hooks, &decl, &out, &error));
+    CHECK(out == NULL && error.code == ZY_ERROR_CANCELLED && f.discard_count == 1);
+    CHECK(error.span.source_id == other_position.source_id && !f.bad_order);
+
+    f = (Fixture){0};
+    f.fail_after = true;
+    CHECK(!zy_class_factory_create(&backend, &hooks, &decl, &out, NULL));
+    CHECK(out == NULL && f.discard_count == 1);
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    static const struct {
+        const char *name;
+        bool (*run)(void);
+    } cases[] = {
+        {"diagnostic", test_diagnostic},
+        {"diagnostic_boundaries", test_diagnostic_boundaries},
+        {"types", test_types},
+        {"type_boundaries", test_type_boundaries},
+        {"factory", test_factory},
+        {"factory_boundaries", test_factory_boundaries}
+    };
+    unsigned count = 0;
+    bool all_passed = true;
+    if (argc > 2) {
+        fprintf(stderr, "Usage: %s [test-name]\n", argv[0]);
+        return 2;
     }
-    puts("ZYRON metaclasses: all tests passed");
-    return 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if (argc == 2 && strcmp(argv[1], cases[i].name) != 0) {
+            continue;
+        }
+        ++count;
+        bool passed = cases[i].run();
+        printf("%s: %s\n", cases[i].name, passed ? "PASS" : "FAIL");
+        all_passed = all_passed && passed;
+    }
+    if (count == 0) {
+        fprintf(stderr, "Unknown test: %s\n", argv[1]);
+        return 2;
+    }
+    return all_passed ? 0 : 1;
 }

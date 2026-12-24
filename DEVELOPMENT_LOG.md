@@ -94,6 +94,8 @@
 
 **Ожидается** — Umed и Ziyodullo: переход AST и диагностики на [ZySourceSpan](include/zyron/source_span.h); Zaynab, Yahyo, Ibrohim: перебор `span` через выходной параметр и ZyValue со статусами OK, DONE, ERROR; Yahyo: перевод `zy_value_item_equal` и `zy_value_item_hash` на статусы, глубина сравнения; Yahyo и Ibrohim: `ZyObject` первым полем GC-объекта коллекции; Ibrohim: подключение GC; Ziyodullo: Fault для неверного индекса и отсутствующего ключа.
 
+**Решение от 2026-12-24** — Firuz подтвердил правила Yahyo: list, vector, map и set сравниваются по содержимому и не могут быть ключами; tuple может быть ключом, если все его элементы хешируются.
+
 **Проверка** — `bash tests/run.sh all all` из корня репозитория.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |

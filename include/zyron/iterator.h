@@ -5,7 +5,7 @@
 #include "zyron/value.h"
 
 /* source must be a live language value in heap. On OK publish the returned
- * iterator in a GC root before collecting. Each call makes a fresh cursor.
+ * iterator in a GC root before collecting. Collections get fresh cursors. A stream is its own iterator.
  * A rooted active iterator traces its source and the source traces its items. */
 ZyIterStatus zy_iter(ZyHeap *heap, ZyValue source, ZyValue *out);
 

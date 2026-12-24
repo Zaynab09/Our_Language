@@ -9,6 +9,9 @@ ZyIterStatus zy_iter(ZyHeap *heap, ZyValue source, ZyValue *out)
     const void *data = zy_gc_data(source.as.object);
     const void *storage;
     switch (kind) {
+    case ZY_OBJ_STREAM:
+        *out = source;
+        return ZY_ITER_OK;
     case ZY_OBJ_SPAN:
         storage = &((const ZySpanObject *)data)->span;
         break;

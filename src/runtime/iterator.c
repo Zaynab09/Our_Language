@@ -57,8 +57,11 @@ static ZyCollStatus read_item(ZyIterator *iterator, ZyValue *out)
 
 ZyIterStatus zy_next(ZyValue value, ZyValue *out)
 {
-    if (!out || value.tag != ZY_VALUE_OBJECT || !value.as.object ||
-        zy_object_kind(value) != ZY_OBJ_ITERATOR) return ZY_ITER_ERROR;
+    if (!out || value.tag != ZY_VALUE_OBJECT || !value.as.object)
+        return ZY_ITER_ERROR;
+    ZyObjectKind kind = zy_object_kind(value);
+    if (kind == ZY_OBJ_STREAM) return zy_stream_next(value.as.object, out);
+    if (kind != ZY_OBJ_ITERATOR) return ZY_ITER_ERROR;
     ZyIterator *iterator = zy_gc_data(value.as.object);
     if (iterator->status == ZY_ITER_OK) {
         ZyCollStatus status = read_item(iterator, out);

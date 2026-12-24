@@ -1,0 +1,83 @@
+#ifndef ZY_AST_H
+#define ZY_AST_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Same half-open byte range [begin, end) as in the Token API proposal.
+ * Share this definition with the lexer when its header is available. */
+typedef struct {
+    uint32_t file_id;
+    size_t begin, end;
+} ZySpan;
+
+/* One stable adapter per source file. The compilation context keeps the
+ * source, adapter and storage alive through analysis and code generation.
+ * allocate returns fresh malloc-aligned storage or NULL. Release all storage
+ * together, including on failure. */
+typedef struct ZyAstArena {
+    uint32_t file_id;
+    size_t source_length;
+    void *context;
+    void *(*allocate)(void *context, size_t bytes);
+} ZyAstArena;
+
+typedef struct ZyAstNode ZyAstNode;
+
+typedef struct {
+    const ZyAstNode *const *items;
+    size_t count;
+} ZyAstList;
+
+typedef enum {
+    ZY_AST_NAME, ZY_AST_LITERAL, ZY_AST_UNARY, ZY_AST_BINARY,
+    ZY_AST_CALL, ZY_AST_ASSIGN, ZY_AST_EXPR_STMT, ZY_AST_BLOCK,
+    ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
+    ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE
+} ZyAstKind;
+
+/* A single token is identified by its exact span. The parser marks the
+ * two-token operator explicitly and preserves the whole spelling in op. */
+typedef enum {
+    ZY_AST_OP_TOKEN = 0,
+    ZY_AST_OP_NOT_WITHIN
+} ZyAstBinaryOp;
+
+/* NAME, LITERAL, STOP and SKIP only use kind and span. In the MVP,
+ * assignment targets and parameters are names. Bodies are blocks of
+ * statements. Each child and token lies inside its parent's span.
+ * Only a block or module can have an empty span. */
+typedef struct {
+    ZyAstKind kind;
+    ZySpan span;
+    union {
+        struct { ZySpan op; const ZyAstNode *operand; } unary;
+        struct {
+            ZySpan op;
+            const ZyAstNode *left, *right;
+            ZyAstBinaryOp code;
+        } binary;
+        struct { const ZyAstNode *callee; ZyAstList args; } call;
+        struct { const ZyAstNode *target, *value; } assign;
+        struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT */
+        ZyAstList children;                       /* BLOCK, MODULE */
+        struct { ZySpan name; const ZyAstNode *source, *body; } cycle;
+        struct { ZySpan name; ZyAstList params; const ZyAstNode *body; } func;
+        ZySpan module_name;                       /* USE */
+    } as;
+} ZyAstSpec;
+
+typedef enum { ZY_AST_OK, ZY_AST_OOM, ZY_AST_BAD_INPUT } ZyAstStatus;
+
+/* Pass live children previously built in this arena. The spec and its
+ * arrays are copied on success. An empty list may use NULL. Malformed
+ * fields or impossible list sizes give BAD_INPUT, allocation failure gives
+ * OOM. In both cases a valid out slot receives NULL and the parser must
+ * abandon the module. */
+ZyAstStatus zy_ast_make(ZyAstArena *arena, const ZyAstSpec *spec,
+                        const ZyAstNode **out);
+
+/* Borrow the immutable fields for a visitor, or get NULL for a NULL node. */
+const ZyAstSpec *zy_ast_view(const ZyAstNode *node);
+
+#endif

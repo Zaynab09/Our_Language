@@ -1,0 +1,165 @@
+#include "ast.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+struct ZyAstNode {
+    const ZyAstArena *owner;
+    ZyAstSpec spec;
+    const ZyAstNode *items[];
+};
+
+typedef enum {
+    ZY_CHILD_EXPR, ZY_CHILD_STMT, ZY_CHILD_NAME, ZY_CHILD_BLOCK
+} ZyChildRole;
+
+static bool zy_contains(ZySpan parent, ZySpan part)
+{
+    return part.file_id == parent.file_id && parent.begin <= part.begin &&
+           part.begin <= part.end && part.end <= parent.end;
+}
+
+static bool zy_token_span(ZySpan parent, ZySpan token)
+{
+    return token.begin < token.end && zy_contains(parent, token);
+}
+
+static bool zy_child(const ZyAstArena *arena, ZySpan parent,
+                     const ZyAstNode *child, ZyChildRole role)
+{
+    if (!child || child->owner != arena || !zy_contains(parent, child->spec.span)) {
+        return false;
+    }
+    ZyAstKind kind = child->spec.kind;
+    switch (role) {
+    case ZY_CHILD_EXPR:
+        return kind == ZY_AST_NAME || kind == ZY_AST_LITERAL ||
+               kind == ZY_AST_UNARY || kind == ZY_AST_BINARY || kind == ZY_AST_CALL;
+    case ZY_CHILD_STMT:
+        return kind == ZY_AST_ASSIGN || kind == ZY_AST_EXPR_STMT ||
+               kind == ZY_AST_CYCLE || kind == ZY_AST_FUNC || kind == ZY_AST_EMIT ||
+               kind == ZY_AST_STOP || kind == ZY_AST_SKIP || kind == ZY_AST_USE;
+    case ZY_CHILD_NAME:
+        return kind == ZY_AST_NAME;
+    case ZY_CHILD_BLOCK:
+        return kind == ZY_AST_BLOCK;
+    }
+    return false;
+}
+
+/* Identify the one list, if any, in the local copy of the active variant. */
+static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **list)
+{
+    ZySpan span = spec->span;
+    ZySpan file = {arena->file_id, 0, arena->source_length};
+    if (!zy_contains(file, span) ||
+        (span.begin == span.end && spec->kind != ZY_AST_MODULE && spec->kind != ZY_AST_BLOCK)) {
+        return false;
+    }
+
+    ZyChildRole role;
+    switch (spec->kind) {
+    case ZY_AST_NAME:
+    case ZY_AST_LITERAL:
+    case ZY_AST_STOP:
+    case ZY_AST_SKIP:
+        return true;
+    case ZY_AST_UNARY:
+        return zy_token_span(span, spec->as.unary.op) &&
+               zy_child(arena, span, spec->as.unary.operand, ZY_CHILD_EXPR);
+    case ZY_AST_BINARY:
+        return zy_token_span(span, spec->as.binary.op) &&
+               (spec->as.binary.code == ZY_AST_OP_TOKEN ||
+                spec->as.binary.code == ZY_AST_OP_NOT_WITHIN) &&
+               zy_child(arena, span, spec->as.binary.left, ZY_CHILD_EXPR) &&
+               zy_child(arena, span, spec->as.binary.right, ZY_CHILD_EXPR);
+    case ZY_AST_ASSIGN:
+        return zy_child(arena, span, spec->as.assign.target, ZY_CHILD_NAME) &&
+               zy_child(arena, span, spec->as.assign.value, ZY_CHILD_EXPR);
+    case ZY_AST_EXPR_STMT:
+    case ZY_AST_EMIT:
+        return zy_child(arena, span, spec->as.single.expr, ZY_CHILD_EXPR);
+    case ZY_AST_CYCLE:
+        return zy_token_span(span, spec->as.cycle.name) &&
+               zy_child(arena, span, spec->as.cycle.source, ZY_CHILD_EXPR) &&
+               zy_child(arena, span, spec->as.cycle.body, ZY_CHILD_BLOCK);
+    case ZY_AST_USE:
+        return zy_token_span(span, spec->as.module_name);
+    case ZY_AST_CALL:
+        if (!zy_child(arena, span, spec->as.call.callee, ZY_CHILD_EXPR)) {
+            return false;
+        }
+        *list = &spec->as.call.args;
+        role = ZY_CHILD_EXPR;
+        break;
+    case ZY_AST_FUNC:
+        if (!zy_token_span(span, spec->as.func.name) ||
+            !zy_child(arena, span, spec->as.func.body, ZY_CHILD_BLOCK)) {
+            return false;
+        }
+        *list = &spec->as.func.params;
+        role = ZY_CHILD_NAME;
+        break;
+    case ZY_AST_BLOCK:
+    case ZY_AST_MODULE:
+        *list = &spec->as.children;
+        role = ZY_CHILD_STMT;
+        break;
+    default:
+        return false;
+    }
+
+    /* Reject an impossible size before reading any element of the array. */
+    const ZyAstList *children = *list;
+    if (children->count > (SIZE_MAX - sizeof(ZyAstNode)) / sizeof(*children->items) ||
+        (children->count && !children->items)) {
+        return false;
+    }
+    for (size_t i = 0; i < children->count; ++i) {
+        if (!zy_child(arena, span, children->items[i], role)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+ZyAstStatus zy_ast_make(ZyAstArena *arena, const ZyAstSpec *spec,
+                        const ZyAstNode **out)
+{
+    if (!out) {
+        return ZY_AST_BAD_INPUT;
+    }
+    if (!arena || !arena->allocate || !spec) {
+        *out = NULL;
+        return ZY_AST_BAD_INPUT;
+    }
+    ZyAstSpec copy = *spec;
+    ZyAstList *list = NULL;
+    if (!zy_validate(arena, &copy, &list)) {
+        *out = NULL;
+        return ZY_AST_BAD_INPUT;
+    }
+
+    /* Store the node and all its references in one allocation. */
+    size_t bytes = list ? list->count * sizeof(*list->items) : 0;
+    ZyAstNode *node = arena->allocate(arena->context, sizeof(*node) + bytes);
+    if (!node) {
+        *out = NULL;
+        return ZY_AST_OOM;
+    }
+    if (list) {
+        if (bytes) {
+            memcpy(node->items, list->items, bytes);
+        }
+        list->items = bytes ? node->items : NULL;
+    }
+    node->owner = arena;
+    node->spec = copy;
+    *out = node;
+    return ZY_AST_OK;
+}
+
+const ZyAstSpec *zy_ast_view(const ZyAstNode *node)
+{
+    return node ? &node->spec : NULL;
+}

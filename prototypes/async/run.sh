@@ -34,9 +34,10 @@ build_test() {
 }
 
 build_test async "$async/async.c" "$async/test_async.c"
-integration=("$async/async.c" "$async/async_frame.c" "$async/test_async_frame.c"
+integration=("$async/async.c" "$async/async_frame.c"
              "$roots" "${vm[@]}" "${mem[@]}" "${values_src[@]}")
-build_test integration "${integration[@]}"
+build_test integration "$async/test_async_frame.c" "${integration[@]}"
+build_test stress "$async/test_stress.c" "${integration[@]}"
 if [[ ${1:-} == --all ]]; then
     extract "$ast" prototypes/ast prototypes/classes include/zyron/source_span.h
     extract "$collections" include/lexer src/lexer
@@ -65,7 +66,8 @@ if [[ ${1:-} == --all ]]; then
             "${vm[@]}" "${mem[@]}" "$out/src/runtime/closure.c" "$out/src/compiler/symtable.c" \
             "$out/semantic.o" "$out/prototypes/ast/ast.c"
     done
-    build_test sanitized "${sanitize[@]}" "${integration[@]}"
+    build_test sanitized "${sanitize[@]}" "$async/test_async_frame.c" "${integration[@]}"
+    build_test sanitized_stress "${sanitize[@]}" "$async/test_stress.c" "${integration[@]}"
     build_test sanitized_ast "${sanitize[@]}" "${shared_ast[@]}"
     build_test sanitized_classes "${sanitize[@]}" "${classes_src[@]}"
 fi

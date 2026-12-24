@@ -204,8 +204,15 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
                                                   : ZY_SEMANTIC_EMIT_OUTSIDE_FUNC,
                         spec->span);
         }
+        /* A stream only emits, whichever of the two comes first. */
+        ZySemanticFunction *current = &semantic->functions[function];
         if (spec->kind == ZY_AST_EMIT) {
-            semantic->functions[function].is_stream = true;
+            current->is_stream = true;
+        } else if (current->give.end == 0) {
+            current->give = spec->span;
+        }
+        if (current->is_stream && current->give.end != 0) {
+            return fail(semantic, ZY_SEMANTIC_GIVE_IN_STREAM, current->give);
         }
         return visit(semantic, function, spec->as.single.expr, in_cycle, depth + 1);
     case ZY_AST_EXPR_STMT:

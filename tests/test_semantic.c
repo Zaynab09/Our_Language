@@ -258,6 +258,20 @@ static void test_statement_places(void)
                  ZY_SEMANTIC_STOP_OUTSIDE_CYCLE, "stop");
 }
 
+static void test_give_in_stream(void)
+{
+    /* In either order the give is reported. */
+    expect_error("func f():\n    emit 1\n    give 5\n",
+                 ZY_SEMANTIC_GIVE_IN_STREAM, "give 5");
+    expect_error("func f():\n    give 5\n    emit 1\n",
+                 ZY_SEMANTIC_GIVE_IN_STREAM, "give 5");
+    expect_error("func f(n):\n    cycle i within span(0, n):\n        emit i\n"
+                 "    give n\n",
+                 ZY_SEMANTIC_GIVE_IN_STREAM, "give n");
+    /* A nested function is separate from the stream around it. */
+    expect_ok("func f():\n    func g():\n        give 5\n    emit g()\n");
+}
+
 static void test_slots_and_streams(void)
 {
     assert(analyze("func numbers(limit, step):\n"
@@ -374,9 +388,10 @@ int main(void)
 {
     test_names();
     test_statement_places();
+    test_give_in_stream();
     test_slots_and_streams();
     test_closures();
     test_bad_input_and_depth();
-    puts("semantic: 5 tests passed");
+    puts("semantic: 6 tests passed");
     return 0;
 }

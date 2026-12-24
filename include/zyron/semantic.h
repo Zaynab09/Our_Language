@@ -16,6 +16,7 @@ typedef enum {
     ZY_SEMANTIC_DUPLICATE_PARAM,
     ZY_SEMANTIC_GIVE_OUTSIDE_FUNC,
     ZY_SEMANTIC_EMIT_OUTSIDE_FUNC,
+    ZY_SEMANTIC_GIVE_IN_STREAM,
     ZY_SEMANTIC_STOP_OUTSIDE_CYCLE,
     ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE
 } ZySemanticStatus;
@@ -25,6 +26,7 @@ typedef struct {
     ZyScope *scope;        /* slots 0..arity-1 are the parameters */
     size_t arity;
     bool is_stream; /* contains emit */
+    ZySpan give;    /* first give, empty when there is none */
 } ZySemanticFunction;
 
 typedef struct {

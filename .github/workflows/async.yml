@@ -15,8 +15,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test the standalone prototype
-        working-directory: prototypes/async
-        run: |
-          cc -std=c17 -Wall -Wextra -Werror -pedantic async.c test_async.c -o "$RUNNER_TEMP/test_async"
-          "$RUNNER_TEMP/test_async"
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test async, call frames and garbage collection
+        run: bash prototypes/async/run.sh --all

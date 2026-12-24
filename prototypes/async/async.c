@@ -69,6 +69,10 @@ static void zy_finish(ZyTask *task, ZyTaskState state, ZyResult result)
     task->state = state;
     task->result = result;
     task->waiting_on = NULL;
+    if (task->cleanup) {
+        task->cleanup(task->coroutine.frame);
+        task->cleanup = NULL;
+    }
     while (task->waiters.head) {
         zy_schedule(zy_pop(&task->waiters), result);
     }

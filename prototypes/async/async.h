@@ -56,6 +56,8 @@ struct ZyTask {
     ZyTask *waiting_on;
     ZyTaskQueue waiters;
     ZyTask *next;
+    /* Optional adapter cleanup, called once on every terminal transition. */
+    void (*cleanup)(void *frame);
 };
 
 bool zy_async(ZyEventLoop *loop, ZyTask *task, ZyCoroutine coroutine);

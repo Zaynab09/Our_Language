@@ -26,6 +26,12 @@ ZyGcObject *zy_heap_alloc(ZyHeap *heap, size_t bytes, ZyTrace trace, ZyDrop drop
     };
     heap->objects = object;
     heap->count++;
+    /* Saturate so a large allocation cannot wrap past a GC threshold. */
+    if (bytes > SIZE_MAX - heap->allocated_since_gc) {
+        heap->allocated_since_gc = SIZE_MAX;
+    } else {
+        heap->allocated_since_gc += bytes;
+    }
     return object;
 }
 

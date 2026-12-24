@@ -18,6 +18,7 @@ struct ZyGcObject {
     ZyGcObject *pending;
     ZyTrace trace;
     ZyDrop drop;
+    size_t external_refs;
     bool marked;
 };
 
@@ -26,6 +27,7 @@ struct ZyHeap {
     ZyRoot *roots;
     ZyGcObject *objects;
     size_t count;
+    size_t allocated_since_gc;
     bool busy;
 };
 

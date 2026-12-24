@@ -70,6 +70,117 @@ void zy_test_cycles(void) {
     zy_heap_destroy(heap);
 }
 
+void zy_test_external_refs(void) {
+    ZyTracker tracker = {0};
+    ZyHeap *heap = zy_heap_create(zy_test_allocator(&tracker));
+    ZyGcObject *a = zy_new_node(heap);
+    ZyGcObject *b = zy_new_node(heap);
+    zy_node(a)->edges[0] = b;
+    zy_node(b)->edges[0] = a;
+    zy_new_node(heap);
+    tracker.fail = true;
+    size_t calls = tracker.calls;
+
+    ZY_CHECK(zy_gc_external_refcount(a) == 0);
+    ZY_CHECK(zy_gc_retain(heap, a));
+    ZY_CHECK(zy_gc_retain(heap, a));
+    ZY_CHECK(zy_gc_external_refcount(a) == 2);
+    ZY_CHECK(zy_gc_external_refcount(b) == 0);
+    zy_expect_sweep(heap, 1);
+    ZY_CHECK(zy_gc_release(heap, a));
+    ZY_CHECK(zy_gc_external_refcount(a) == 1);
+    zy_expect_sweep(heap, 0);
+    ZY_CHECK(zy_node(b)->edges[0] == a);
+    ZY_CHECK(zy_gc_release(heap, a));
+    ZY_CHECK(zy_gc_external_refcount(a) == 0);
+    zy_expect_sweep(heap, 2);
+    ZY_CHECK(tracker.calls == calls);
+    zy_heap_destroy(heap);
+    ZY_CHECK(tracker.live == 0);
+}
+
+void zy_test_mixed_roots(void) {
+    ZyHeap *heap = zy_heap_create(zy_default_allocator());
+    ZyGcObject *frame = zy_new_node(heap);
+    ZyGcObject *value = zy_new_node(heap);
+    zy_node(frame)->edges[0] = value;
+    ZY_CHECK(zy_gc_add_root(heap, &frame));
+    ZY_CHECK(zy_gc_retain(heap, value));
+    ZY_CHECK(zy_gc_release(heap, value));
+    zy_expect_sweep(heap, 0);
+    ZY_CHECK(zy_node(frame)->edges[0] == value);
+    ZY_CHECK(zy_gc_retain(heap, value));
+    frame = NULL;
+    zy_expect_sweep(heap, 1);
+    ZY_CHECK(zy_gc_release(heap, value));
+    zy_expect_sweep(heap, 1);
+    zy_heap_destroy(heap);
+}
+
+void zy_test_reference_errors(void) {
+    ZyHeap *heap = zy_heap_create(zy_default_allocator());
+    ZyHeap *other = zy_heap_create(zy_default_allocator());
+    ZY_CHECK(other);
+    ZyGcObject *value = zy_new_node(heap);
+    ZY_CHECK(!zy_gc_retain(NULL, value));
+    ZY_CHECK(!zy_gc_release(heap, NULL));
+    ZY_CHECK(!zy_gc_retain(heap, NULL));
+    ZY_CHECK(!zy_gc_retain(other, value));
+    ZY_CHECK(!zy_gc_release(heap, value));
+    ZY_CHECK(zy_gc_external_refcount(value) == 0);
+    ZY_CHECK(zy_gc_retain(heap, value));
+    ZY_CHECK(!zy_gc_release(other, value));
+    ZY_CHECK(zy_gc_external_refcount(value) == 1);
+    ZY_CHECK(zy_gc_release(heap, value));
+    ZY_CHECK(!zy_gc_release(heap, value));
+    zy_expect_sweep(heap, 1);
+    zy_heap_destroy(other);
+    zy_heap_destroy(heap);
+}
+
+void zy_test_safepoint(void) {
+    ZyTracker tracker = {0};
+    ZyHeap *heap = zy_heap_create(zy_test_allocator(&tracker));
+    size_t freed = SIZE_MAX;
+    ZY_CHECK(!zy_gc_safepoint(NULL, 1, &freed) && freed == 0);
+    ZyGcObject *root = zy_heap_alloc(heap, 4, NULL, NULL);
+    ZY_CHECK(root && zy_gc_retain(heap, root));
+    ZY_CHECK(zy_heap_alloc(heap, 3, NULL, NULL));
+    tracker.fail = true;
+    ZY_CHECK(!zy_heap_alloc(heap, 1, NULL, NULL));
+    ZY_CHECK(zy_gc_safepoint(heap, 8, &freed) && freed == 0);
+    tracker.fail = false;
+    ZY_CHECK(zy_heap_alloc(heap, 1, NULL, NULL));
+    ZY_CHECK(zy_gc_safepoint(heap, 0, &freed) && freed == 0);
+    ZY_CHECK(zy_gc_safepoint(heap, 8, &freed) && freed == 2);
+    ZY_CHECK(zy_gc_release(heap, root));
+    ZY_CHECK(zy_gc_safepoint(heap, 1, &freed) && freed == 0);
+    ZY_CHECK(zy_heap_count(heap) == 1);
+    ZY_CHECK(zy_heap_alloc(heap, 8, NULL, NULL));
+    ZY_CHECK(zy_gc_safepoint(heap, 1, NULL));
+    ZY_CHECK(zy_heap_count(heap) == 0);
+    zy_heap_destroy(heap);
+    ZY_CHECK(tracker.live == 0);
+}
+
+void zy_test_safepoint_retry(void) {
+    ZyHeap *heap = zy_heap_create(zy_default_allocator());
+    ZyHeap *other = zy_heap_create(zy_default_allocator());
+    ZyGcObject *parent = zy_new_node(heap);
+    ZY_CHECK(zy_gc_retain(heap, parent));
+    zy_node(parent)->edges[0] = zy_new_node(other);
+    zy_new_node(heap);
+    size_t freed;
+    ZY_CHECK(!zy_gc_safepoint(heap, 1, &freed) && freed == 0);
+    ZY_CHECK(zy_heap_count(heap) == 2);
+    zy_node(parent)->edges[0] = NULL;
+    ZY_CHECK(zy_gc_safepoint(heap, 1, &freed) && freed == 1);
+    ZY_CHECK(zy_gc_release(heap, parent));
+    zy_expect_sweep(heap, 1);
+    zy_heap_destroy(heap);
+    zy_heap_destroy(other);
+}
+
 typedef struct {
     ZyGcObject **stack;
     size_t depth;
@@ -133,23 +244,35 @@ void zy_test_foreign_edge(void) {
     zy_heap_destroy(heap);
 }
 
+typedef struct {
+    ZyHeap *heap;
+    ZyGcObject *object;
+} ZyReentry;
+
 static void zy_try_reentry(const void *data, ZyVisit visit, void *context) {
     (void)visit;
     (void)context;
-    ZyHeap *const *slot = data;
-    ZY_CHECK(!zy_gc_collect(*slot, NULL));
-    ZY_CHECK(!zy_heap_alloc(*slot, 1, NULL, NULL));
-    ZY_CHECK(!zy_gc_remove_root(*slot, data));
-    ZY_CHECK(!zy_gc_add_source(*slot, data, zy_try_reentry));
-    zy_heap_destroy(*slot);
+    const ZyReentry *test = data;
+    ZyHeap *heap = test->heap;
+    ZY_CHECK(!zy_gc_collect(heap, NULL));
+    ZY_CHECK(!zy_gc_safepoint(heap, 1, NULL));
+    ZY_CHECK(!zy_gc_retain(heap, test->object));
+    ZY_CHECK(!zy_gc_release(heap, test->object));
+    ZY_CHECK(!zy_heap_alloc(heap, 1, NULL, NULL));
+    ZY_CHECK(!zy_gc_remove_root(heap, data));
+    ZY_CHECK(!zy_gc_add_source(heap, data, zy_try_reentry));
+    zy_heap_destroy(heap);
 }
 
 void zy_test_reentry(void) {
     ZyHeap *heap = zy_heap_create(zy_default_allocator());
-    ZY_CHECK(zy_gc_add_source(heap, &heap, zy_try_reentry));
+    ZyReentry test = {heap, zy_new_node(heap)};
+    ZY_CHECK(zy_gc_retain(heap, test.object));
+    ZY_CHECK(zy_gc_add_source(heap, &test, zy_try_reentry));
     zy_new_node(heap);
     zy_expect_sweep(heap, 1);
-    ZY_CHECK(zy_gc_remove_root(heap, &heap));
+    ZY_CHECK(zy_gc_remove_root(heap, &test));
+    ZY_CHECK(zy_gc_release(heap, test.object));
     zy_heap_destroy(heap);
 }
 

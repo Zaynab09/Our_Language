@@ -5,6 +5,10 @@
 #include "collections/table.h"
 #include "memory/gc.h"
 
+/* Create an empty list with Value's shared callbacks and GC tracing.
+ * Failure leaves no container behind. Root the result before the next GC. */
+ZyGcObject *zy_gc_value_list_new(ZyHeap *heap);
+
 /* Transfer unique ownership of a live container to one GC object. On NULL
  * the caller retains ownership. Publish the returned handle before the next
  * collection. The original container pointer is now borrowed, never free it.

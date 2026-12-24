@@ -19,7 +19,10 @@ typedef struct {
     bool cancel;
 } ZyScenario;
 
-static const ZyFunction zy_reader_function = {.name = "read_result"};
+static const ZyHandler zy_reader_handler = {.start = 16, .end = 17, .target = 23};
+static const ZyFunction zy_reader_function = {
+    .name = "read_result", .handlers = &zy_reader_handler, .handler_count = 1
+};
 
 static ZyValue zy_object_value(ZyGcObject *object) {
     ZY_CHECK(object);
@@ -63,6 +66,16 @@ static ZyStep zy_read(void *data, ZyResult input) {
     s->reader.paused = NULL;
     ZY_CHECK(stack->top == 1 && zy_call_current(&s->calls)->ip == 17);
     zy_collect_expect(s->heap, 1, 3); /* Consumed frame only. */
+    if (s->fail) {
+        /* A restored handler drops the temporary. The inbox still roots
+         * the pending error until the handler puts it on the stack. */
+        stack->values[stack->top++] = zy_object_value(zy_number_cell(s->heap, 99));
+        zy_collect_expect(s->heap, 0, 4);
+        ZY_CHECK(zy_call_unwind(&s->calls, 0, &stack->top));
+        ZY_CHECK(stack->top == 1 && zy_call_current(&s->calls)->ip == 23);
+        zy_collect_expect(s->heap, 1, 3);
+        stack->values[stack->top++] = s->result;
+    }
     const ZyClosure *closure = zy_gc_data(stack->values[0].as.object);
     const ZyCell *cell = zy_gc_data(closure->cells[0]);
     ZY_CHECK(cell->value.as.whole == 42);

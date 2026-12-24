@@ -53,17 +53,31 @@ static ZyIterResult zy_step(void *data) {
         return zy_generator_emit(&frame->emitted);
     }
     ZY_CHECK(call->ip == 1);
+    if (vm->fail) {
+        /* Unwinding after emit keeps the local but discards the temporary. */
+        ZY_CHECK(zy_text_new(vm->heap, "temp", 4, &stack->values[stack->top]) == ZY_VAL_OK);
+        ++stack->top;
+        zy_expect_live(vm->heap, 4);
+        ZY_CHECK(zy_call_unwind(&vm->calls, 0, &stack->top));
+        ZY_CHECK(call->ip == 2 && stack->top == 2);
+        zy_expect_live(vm->heap, 3);
+        ZY_CHECK(zy_text_view(stack->values[1])->length == 5);
+    }
     stack->top = zy_call_leave(&vm->calls);
     return (ZyIterResult){vm->fail ? ZY_ITER_ERROR : ZY_ITER_DONE, NULL};
 }
 
 static void zy_test_stream(bool fail, bool abandon) {
     ZyTracker tracker = {0};
-    ZyValue slots[2] = {zy_nil(), zy_nil()};
+    ZyValue slots[3] = {zy_nil(), zy_nil(), zy_nil()};
     ZyTestVm vm = {.heap = zy_heap_create(zy_test_allocator(&tracker)),
                    .stack = {slots, 2}, .fail = fail};
     ZY_CHECK(vm.heap && zy_gc_add_source(vm.heap, &vm.stack, zy_gc_trace_stack));
-    const ZyFunction function = {.name = "numbers", .arity = 1, .local_count = 1};
+    const ZyHandler handler = {.start = 0, .end = 1, .target = 2};
+    const ZyFunction function = {
+        .name = "numbers", .arity = 1, .local_count = 1,
+        .handlers = &handler, .handler_count = 1
+    };
     ZY_CHECK(zy_text_new(vm.heap, "local", 5, &slots[1]) == ZY_VAL_OK);
     ZY_CHECK(zy_call_enter(&vm.calls, &function, 1, &vm.stack.top) == ZY_CALL_OK);
     ZyGcObject *frame = zy_heap_alloc(vm.heap, sizeof(ZyContinuation),

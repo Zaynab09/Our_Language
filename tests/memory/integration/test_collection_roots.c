@@ -59,10 +59,9 @@ static void zy_sweep(ZyHeap *heap, size_t dead, size_t live) {
 }
 
 static void zy_list_cycle(ZyHeap *heap) {
-    ZyList *list;
-    ZY_CHECK(zy_list_new(zy_value_item_type(), &list) == ZY_COLL_OK);
-    ZyGcObject *owner = zy_gc_adopt_list(heap, list, zy_gc_trace_value);
+    ZyGcObject *owner = zy_gc_value_list_new(heap);
     ZY_CHECK(owner && zy_gc_add_root(heap, &owner));
+    ZyList *list = zy_gc_collection_data(owner);
     ZyValue self = zy_object(owner);
     ZyValue child = zy_box(heap, 30);
     ZY_CHECK(zy_list_append(list, &self) == ZY_COLL_OK);
@@ -191,14 +190,12 @@ static void zy_value_keys(ZyHeap *heap) {
 }
 
 static void zy_nested_value_callbacks(ZyHeap *heap) {
-    ZyItemType items = zy_value_item_type();
-    ZyList *left, *right;
+    ZyValue a = zy_object(zy_gc_value_list_new(heap));
+    ZyValue b = zy_object(zy_gc_value_list_new(heap));
+    ZyList *left = zy_gc_collection_data(a.as.object);
+    ZyList *right = zy_gc_collection_data(b.as.object);
     ZySet *set;
-    ZY_CHECK(zy_list_new(items, &left) == ZY_COLL_OK);
-    ZY_CHECK(zy_list_new(items, &right) == ZY_COLL_OK);
-    ZY_CHECK(zy_set_new(items, &set) == ZY_COLL_OK);
-    ZyValue a = zy_object(zy_gc_adopt_list(heap, left, zy_gc_trace_value));
-    ZyValue b = zy_object(zy_gc_adopt_list(heap, right, zy_gc_trace_value));
+    ZY_CHECK(zy_set_new(zy_value_item_type(), &set) == ZY_COLL_OK);
     ZY_CHECK(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
     ZY_CHECK(zy_list_append(left, &a) == ZY_COLL_OK);
     ZY_CHECK(zy_list_append(right, &b) == ZY_COLL_OK);
@@ -206,6 +203,7 @@ static void zy_nested_value_callbacks(ZyHeap *heap) {
      * forever instead of reporting the original Value error to the caller. */
     bool equal = true;
     ZY_CHECK(zy_value_equal(a, b, &equal) == ZY_VAL_TOO_DEEP && equal);
+    ZY_CHECK(zy_value_equal(a, a, &equal) == ZY_VAL_TOO_DEEP && equal);
     ZY_CHECK(zy_list_equal(left, right, NULL, &equal) == ZY_COLL_ERROR);
     ZY_CHECK(equal);
     ZY_CHECK(zy_set_add(set, &a, NULL) == ZY_COLL_UNHASHABLE);
@@ -238,6 +236,21 @@ static void zy_nested_tuple_keys(ZyHeap *heap) {
     ZY_CHECK(zy_set_contains(set, &keys[0], &found) == ZY_COLL_OK && found);
     ZY_CHECK(zy_gc_remove_root(heap, &root));
     zy_sweep(heap, 3, 0);
+}
+
+static void zy_value_list_failures(ZyHeap *heap) {
+    size_t before = zy_test_live_blocks();
+    ZY_CHECK(!zy_gc_value_list_new(NULL));
+    /* Fail the native list allocation, then the GC owner allocation. */
+    for (size_t allowed = 0; allowed < 2; ++allowed) {
+        zy_test_fail_after(allowed);
+        ZyGcObject *owner = zy_gc_value_list_new(heap);
+        zy_test_fail_never();
+        ZY_CHECK(!owner && zy_heap_count(heap) == 0);
+        ZY_CHECK(zy_test_live_blocks() == before);
+    }
+    ZY_CHECK(zy_gc_value_list_new(heap));
+    zy_sweep(heap, 1, 0);
 }
 
 static void zy_transfer_failure(ZyHeap *heap) {
@@ -311,13 +324,12 @@ static ZyIterResult zy_list_read(const void *source, size_t index) {
 }
 
 static void zy_async_list_iterator(ZyHeap *heap) {
-    ZyList *list;
-    ZY_CHECK(zy_list_new(zy_value_item_type(), &list) == ZY_COLL_OK);
+    ZyValue result = zy_object(zy_gc_value_list_new(heap));
+    ZyList *list = zy_gc_collection_data(result.as.object);
     ZyValue cell = zy_object(zy_cell_new(heap, (ZyValue){
         .tag = ZY_VALUE_WHOLE, .as.whole = 73
     }));
     ZY_CHECK(zy_list_append(list, &cell) == ZY_COLL_OK);
-    ZyValue result = zy_object(zy_gc_adopt_list(heap, list, zy_gc_trace_value));
     ZyEventLoop loop = {0};
     ZyGcTask task = {0};
     /* Publish the temporary until the scheduler owns the result. */
@@ -350,7 +362,7 @@ int main(void) {
     void (*const scenarios[])(ZyHeap *) = {
         zy_list_cycle, zy_nested_sequences, zy_map_edges, zy_set_rebuild,
         zy_value_keys, zy_nested_value_callbacks, zy_nested_tuple_keys, zy_transfer_failure,
-        zy_incomplete_trace, zy_value_span, zy_async_list_iterator
+        zy_value_list_failures, zy_incomplete_trace, zy_value_span, zy_async_list_iterator
     };
     size_t count = sizeof(scenarios) / sizeof(scenarios[0]);
     for (size_t i = 0; i < count; i++) {

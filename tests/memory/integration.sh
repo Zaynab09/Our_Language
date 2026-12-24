@@ -7,16 +7,12 @@ trap 'rm -rf -- "$out"' EXIT
 flags=(-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow)
 usage() {
     echo "Usage: bash tests/memory/integration.sh [release|sanitize] [all|pr2]" >&2
+    echo "       bash tests/memory/integration.sh cmake [sanitize]" >&2
     exit 2
 }
+mode=${1:-release}
 scope=${2:-all}
-[[ $# -le 2 && ( $scope == all || $scope == pr2 ) ]] || usage
-case "${1:-release}" in
-    release) flags+=(-O2) ;;
-    sanitize) flags+=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
-                       -fno-sanitize-recover=all) ;;
-    *) usage ;;
-esac
+[[ $# -le 2 ]] || usage
 
 # Extract only reviewed files at fixed revisions. Never switch branches,
 # modify the working tree or require the prototypes to be merged.
@@ -34,6 +30,38 @@ ast_ref=c54b8c01f87bb8334eab1f58971d206586b15966
 frame_ref=9b8365940a319119acfa15f01a7011dd25799b79
 value_ref=93a8bc389a5cad37c3bba55c852de9fc183de2b7
 collection_ref=72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d
+async_ref=5763e1f5d449b88879f736706030456d1100ae48
+iteration_ref=98278d4f2680645c6307f67c8f10d767061081b2
+cmake_ref=2d0cd725944d6bc7d5d24f99e74a4a0d81a9d1a0
+
+if [[ $mode == cmake ]]; then
+    [[ $# == 1 || $2 == sanitize ]] || usage
+    sanitize=OFF
+    if [[ $scope == sanitize ]]; then sanitize=ON; fi
+    # Run the team's own build unmodified, using the current Memory sources
+    # so local changes are tested too. No branch checkout or merge is needed.
+    extract_revision "$cmake_ref" CMakeLists.txt cmake tests/build
+    extract_revision "$ast_ref" prototypes/ast prototypes/classes
+    extract_revision "$frame_ref" include/zyron src tests
+    extract_revision "$value_ref" include/zyron src/runtime tests/value
+    extract_revision "$collection_ref" include src tests
+    extract_revision "$async_ref" prototypes/async
+    extract_revision "$iteration_ref" prototypes/iteration prototypes/parser
+    for dir in include src prototypes tests; do
+        cp -R "$dir/memory" "$out/$dir/"
+    done
+    cmake -DSTRICT=ON -DSANITIZE="$sanitize" -P "$out/cmake/check.cmake"
+    exit 0
+fi
+
+[[ $scope == all || $scope == pr2 ]] || usage
+case "$mode" in
+    release) flags+=(-O2) ;;
+    sanitize) flags+=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+                       -fno-sanitize-recover=all) ;;
+    *) usage ;;
+esac
+
 extract_revision "$ast_ref" prototypes/ast
 extract_revision "$frame_ref" include/zyron src tests
 extract_revision "$value_ref" include/zyron/value.h
@@ -62,8 +90,8 @@ fi
 
 extract_revision "$ast_ref" prototypes/classes
 extract_revision "$value_ref" include/zyron src/runtime tests/value
-extract_revision 5763e1f5d449b88879f736706030456d1100ae48 prototypes/async
-extract_revision 98278d4f2680645c6307f67c8f10d767061081b2 prototypes/iteration prototypes/parser
+extract_revision "$async_ref" prototypes/async
+extract_revision "$iteration_ref" prototypes/iteration prototypes/parser
 extract_revision "$collection_ref" \
     include/collections src/collections tests/collections tests/support include/lexer src/lexer
 async="$out/prototypes/async"
@@ -99,4 +127,4 @@ run_suite collections "${collections[@]}" "$out/tests/collections/"*.c
 run_suite collection-roots "${collections[@]}" "$async/async.c" "$iteration/iterator.c" \
     "$out/src/runtime/closure.c" \
     prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c \
-    "${values[@]}" tests/memory/integration/test_collection_roots.c -lm
+    prototypes/memory/value_items.c "${values[@]}" tests/memory/integration/test_collection_roots.c -lm

@@ -14,7 +14,9 @@ typedef void (*ZyTrace)(const void *data, ZyVisit visit, void *context);
 /* Release only private, unmanaged resources. Other objects may be gone. */
 typedef void (*ZyDrop)(void *data, ZyAllocator allocator);
 
-/* Single-threaded heap. Destroy releases even rooted objects. */
+/* v0.1: the VM, its heap and the event loop share one owner thread.
+ * All heap access, including root changes and collection, belongs to it.
+ * The caller enforces this contract. Destroy releases even rooted objects. */
 ZyHeap *zy_heap_create(ZyAllocator allocator);
 void zy_heap_destroy(ZyHeap *heap);
 size_t zy_heap_count(const ZyHeap *heap);

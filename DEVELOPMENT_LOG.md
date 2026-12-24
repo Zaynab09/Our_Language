@@ -109,11 +109,15 @@
 
 **Зависимости** — Firuz — токены и коллекции; Umed — узлы AST; Behruz — кадры; Yusuf — инструкции VM; Ibrohim — корни приостановленного кадра.
 
-**Статус шагов 1–3** — запланированы.
+**Шаг 1** — подготовлен [план Parser и предложения по Token API и AST API](docs/PARSER_DESIGN.md), ожидается согласование с Firuz и Umed.
+
+**Шаг 2** — реализован изолированный C17-прототип перебора. Интеграция с коллекциями и выполнение `cycle` на VM запланированы.
+
+**Шаг 3** — сохранение и возобновление кадра на `emit` запланированы.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
-| Записей пока нет | План | Нет результатов | — | — | Ожидает сдачи |
+| 2026-12-24 · Foundation, план Parser и Iterator Protocol | Прототип протестирован отдельно, общая сборка отсутствует | `cc -std=c17 -pedantic-errors -Wall -Wextra -Werror prototypes/iteration/iterator.c prototypes/iteration/test_iterator.c -o /tmp/zyron-iterator && /tmp/zyron-iterator` — код 0. Проверены независимые курсоры, OK с NULL, DONE, ERROR и повторный вызов после завершения. ASan и UBSan — код 0 с `ASAN_OPTIONS=detect_leaks=0`. | [4cae24c](https://github.com/Zaynab09/Our_Language/commit/4cae24ce5c58be8668ae0d8d9a89330a4fb7dfe2) | — | Ожидает ревью |
 
 ## Behruz
 

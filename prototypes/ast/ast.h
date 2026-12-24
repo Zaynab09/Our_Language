@@ -41,10 +41,13 @@ typedef enum {
     ZY_AST_OP_NOT_WITHIN
 } ZyAstBinaryOp;
 
-/* NAME, LITERAL, STOP, SKIP and ZY_AST_NULL only use kind and span.
+/* LITERAL, STOP, SKIP and ZY_AST_NULL only use kind and span.
  * The null statement does nothing. The value nil is a LITERAL.
- * Parameters are NAME nodes and bodies are BLOCKs. Each child and
- * token lies inside its parent's span.
+ * Parameters are NAME nodes and bodies are BLOCKs. A NAME span always
+ * covers just the identifier, even in "x: whole". Parameter annotations
+ * follow that span and belong to the enclosing FUNC. Both type_name
+ * fields cover the type token without the colon, or are {0} if omitted.
+ * Resolve the spelling with zy_type_from_name during semantic analysis.
  * Only a block or module can have an empty span. The parser supplies the
  * file's actual [0, source_length) as the MODULE span. Containment then
  * checks the entire tree against the source without traversing it again. */
@@ -52,6 +55,7 @@ typedef struct {
     ZyAstKind kind;
     ZySourceSpan span;
     union {
+        struct { ZySourceSpan type_name; } name; /* only for FUNC parameters */
         struct { ZySourceSpan op; const ZyAstNode *operand; } unary;
         struct {
             ZySourceSpan op;
@@ -63,7 +67,8 @@ typedef struct {
         struct { const ZyAstNode *object; ZySourceSpan name; } member;  /* name excludes '.' */
         struct {
             const ZyAstNode *target, *value;       /* NAME, INDEX or MEMBER = expr */
-            bool is_sealed;                       /* seal binds a NAME only */
+            bool is_sealed;
+            ZySourceSpan type_name;               /* annotations and seal require a NAME */
         } assign;
         struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT, GIVE */
         ZyAstList children;                       /* BLOCK, MODULE */

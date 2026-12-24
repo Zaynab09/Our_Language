@@ -11,7 +11,7 @@ struct ZyAstNode {
 
 typedef enum {
     ZY_CHILD_EXPR, ZY_CHILD_STMT, ZY_CHILD_NAME, ZY_CHILD_BLOCK,
-    ZY_CHILD_TARGET, ZY_CHILD_MAYBE
+    ZY_CHILD_TARGET, ZY_CHILD_MAYBE, ZY_CHILD_PARAM
 } ZyChildRole;
 
 static bool zy_contains(ZySourceSpan parent, ZySourceSpan part)
@@ -25,6 +25,11 @@ static bool zy_token_span(ZySourceSpan parent, ZySourceSpan token)
     return token.begin < token.end && zy_contains(parent, token);
 }
 
+static bool zy_untyped(ZySourceSpan type)
+{
+    return type.file_id == 0 && type.begin == 0 && type.end == 0;
+}
+
 static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
                      const ZyAstNode *child, ZyChildRole role)
 {
@@ -32,6 +37,10 @@ static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
         return false;
     }
     ZyAstKind kind = child->spec.kind;
+    if (kind == ZY_AST_NAME && !zy_untyped(child->spec.as.name.type_name)) {
+        return role == ZY_CHILD_PARAM &&
+               zy_token_span(parent, child->spec.as.name.type_name);
+    }
     switch (role) {
     case ZY_CHILD_EXPR:
         return kind == ZY_AST_NAME || kind == ZY_AST_LITERAL ||
@@ -44,6 +53,7 @@ static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
                kind == ZY_AST_GIVE || kind == ZY_AST_WHEN || kind == ZY_AST_UNTIL ||
                kind == ZY_AST_NULL || kind == ZY_AST_BLUEPRINT;
     case ZY_CHILD_NAME:
+    case ZY_CHILD_PARAM:
         return kind == ZY_AST_NAME;
     case ZY_CHILD_BLOCK:
         return kind == ZY_AST_BLOCK;
@@ -67,7 +77,11 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
 
     ZyChildRole role;
     switch (spec->kind) {
-    case ZY_AST_NAME:
+    case ZY_AST_NAME: {
+        ZySourceSpan type = spec->as.name.type_name;
+        return zy_untyped(type) || (type.file_id == span.file_id &&
+                                   span.end < type.begin && type.begin < type.end);
+    }
     case ZY_AST_LITERAL:
     case ZY_AST_STOP:
     case ZY_AST_SKIP:
@@ -88,10 +102,16 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     case ZY_AST_MEMBER:
         return zy_child(arena, span, spec->as.member.object, ZY_CHILD_EXPR) &&
                zy_token_span(span, spec->as.member.name);
-    case ZY_AST_ASSIGN:
-        return zy_child(arena, span, spec->as.assign.target,
-                        spec->as.assign.is_sealed ? ZY_CHILD_NAME : ZY_CHILD_TARGET) &&
-               zy_child(arena, span, spec->as.assign.value, ZY_CHILD_EXPR);
+    case ZY_AST_ASSIGN: {
+        const ZyAstNode *target = spec->as.assign.target, *value = spec->as.assign.value;
+        ZySourceSpan type = spec->as.assign.type_name;
+        bool typed = !zy_untyped(type);
+        role = (spec->as.assign.is_sealed || typed) ? ZY_CHILD_NAME : ZY_CHILD_TARGET;
+        return zy_child(arena, span, target, role) &&
+               zy_child(arena, span, value, ZY_CHILD_EXPR) &&
+               (!typed || (zy_token_span(span, type) && target->spec.span.end < type.begin &&
+                           type.end < value->spec.span.begin));
+    }
     case ZY_AST_EXPR_STMT:
     case ZY_AST_EMIT:
     case ZY_AST_GIVE:
@@ -128,7 +148,7 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
             return false;
         }
         *list = &spec->as.func.params;
-        role = ZY_CHILD_NAME;
+        role = ZY_CHILD_PARAM;
         break;
     case ZY_AST_BLUEPRINT:
         if (!zy_token_span(span, spec->as.blueprint.name) ||
@@ -156,6 +176,18 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     for (size_t i = 0; i < children->count; ++i) {
         if (!zy_child(arena, span, children->items[i], role)) {
             return false;
+        }
+        if (role == ZY_CHILD_PARAM) {
+            /* A type ends before the next parameter or the function body. */
+            const ZyAstSpec *param = &children->items[i]->spec;
+            ZySourceSpan type = param->as.name.type_name;
+            if (!zy_untyped(type) && (param->span.begin <= spec->as.func.name.end ||
+                                      type.end >= spec->as.func.body->spec.span.begin)) {
+                return false;
+            }
+            if (i && children->items[i - 1]->spec.as.name.type_name.end > param->span.begin) {
+                return false;
+            }
         }
     }
     return true;

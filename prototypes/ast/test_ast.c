@@ -4,6 +4,9 @@
 #ifdef ZY_AST_WITH_LEXER
 #include "lexer/lexer.h"
 #endif
+#ifdef ZY_AST_WITH_TYPES
+#include "zyron/type.h"
+#endif
 
 /* Run the same checks when the project is built with -DNDEBUG. */
 #undef NDEBUG
@@ -497,6 +500,81 @@ static void zy_test_nested_when(void)
     assert(!storage.live);
 }
 
+static void zy_test_annotations(void)
+{
+    const char source[] = "seal x: real = 7\nfunc f(a: whole, b, c: Missing):\n    null\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *x = zy_leaf(arena, ZY_AST_NAME, 5, 6);
+    const ZyAstNode *seven = zy_leaf(arena, ZY_AST_LITERAL, 15, 16);
+    ZyAstSpec assign = {
+        .kind = ZY_AST_ASSIGN, .span = zy_span(0, 16),
+        .as.assign = {.target = x, .value = seven, .is_sealed = true, .type_name = zy_span(8, 12)}
+    };
+    const ZyAstSpec *sealed = zy_ast_view(zy_build(arena, assign));
+    assign.span.begin = 5;
+    assign.as.assign.is_sealed = false;
+    const ZyAstSpec *plain = zy_ast_view(zy_build(arena, assign));
+    assert(sealed->as.assign.is_sealed && !plain->as.assign.is_sealed);
+    zy_text(source, zy_ast_view(sealed->as.assign.target)->span, "x");
+    zy_text(source, sealed->as.assign.type_name, "real");
+    zy_text(source, plain->as.assign.type_name, "real");
+
+    ZyAstSpec a = {.kind = ZY_AST_NAME, .span = zy_span(24, 25),
+                   .as.name.type_name = zy_span(27, 32)};
+    const ZyAstNode *params[] = {
+        zy_build(arena, a), zy_leaf(arena, ZY_AST_NAME, 34, 35),
+        zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_span(37, 38),
+                                     .as.name.type_name = zy_span(40, 47)})
+    };
+    ZyAstSpec func = {.kind = ZY_AST_FUNC, .span = zy_span(17, 58),
+                      .as.func = {zy_span(22, 23), {params, 3}, zy_null_block(arena, 54)}};
+    ZyAstList saved = zy_ast_view(zy_build(arena, func))->as.func.params;
+    params[0] = NULL;
+    assert(saved.count == 3 && saved.items != params);
+    ZySourceSpan whole = zy_ast_view(saved.items[0])->as.name.type_name;
+    ZySourceSpan absent = zy_ast_view(saved.items[1])->as.name.type_name;
+    ZySourceSpan unknown = zy_ast_view(saved.items[2])->as.name.type_name;
+    zy_text(source, zy_ast_view(saved.items[0])->span, "a");
+    zy_text(source, whole, "whole");
+    assert(!absent.file_id && !absent.begin && !absent.end);
+    zy_text(source, unknown, "Missing");
+#ifdef ZY_AST_WITH_TYPES
+    ZyType type;
+    ZySourceSpan real = sealed->as.assign.type_name;
+    assert(zy_type_from_name(source + real.begin, real.end - real.begin, &type));
+    assert(type == ZY_TYPE_REAL && zy_type_check(type, ZY_TYPE_WHOLE) == ZY_CHECK_RUNTIME);
+    assert(zy_type_from_name(source + whole.begin, whole.end - whole.begin, &type));
+    assert(type == ZY_TYPE_WHOLE);
+    assert(!zy_type_from_name(source + unknown.begin, unknown.end - unknown.begin, &type));
+#endif
+
+    const ZyAstNode *out = x;
+    ZyAstSpec expr = {.kind = ZY_AST_EXPR_STMT, .span = zy_span(24, 32),
+                      .as.single.expr = saved.items[0]};
+    assert(zy_ast_make(arena, &expr, &out) == ZY_AST_BAD_INPUT && !out);
+    ZySourceSpan bad_types[] = {{8, 27, 32}, zy_span(27, 27), zy_span(28, 27), zy_span(24, 26)};
+    for (size_t i = 0; i < sizeof(bad_types) / sizeof(bad_types[0]); ++i) {
+        a.as.name.type_name = bad_types[i];
+        assert(zy_ast_make(arena, &a, &out) == ZY_AST_BAD_INPUT && !out);
+    }
+    a.as.name.type_name = zy_span(27, 36); /* crosses b */
+    params[0] = zy_build(arena, a);
+    assert(zy_ast_make(arena, &func, &out) == ZY_AST_BAD_INPUT && !out);
+    func.as.func.params.count = 1;
+    a.as.name.type_name = zy_span(27, 55); /* crosses the body */
+    params[0] = zy_build(arena, a);
+    assert(zy_ast_make(arena, &func, &out) == ZY_AST_BAD_INPUT && !out);
+
+    ZySourceSpan bad_assign[] = {{8, 8, 12}, zy_span(8, 8), zy_span(5, 12), zy_span(8, 16)};
+    for (size_t i = 0; i < sizeof(bad_assign) / sizeof(bad_assign[0]); ++i) {
+        assign.as.assign.type_name = bad_assign[i];
+        assert(zy_ast_make(arena, &assign, &out) == ZY_AST_BAD_INPUT && !out);
+    }
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
 static void zy_test_postfix_and_seal(void)
 {
     const char source[] = "seal result = f(x)[0].name\n";
@@ -560,6 +638,10 @@ static void zy_test_assignment_targets(void)
         /* seal protects the binding, not writes through an object. */
         writes[i].as.assign.is_sealed = true;
         const ZyAstNode *out = assignment;
+        assert(zy_ast_make(arena, &writes[i], &out) == ZY_AST_BAD_INPUT && !out);
+        writes[i].as.assign.is_sealed = false;
+        size_t end = zy_ast_view(writes[i].as.assign.target)->span.end;
+        writes[i].as.assign.type_name = zy_span(end + 1, end + 2);
         assert(zy_ast_make(arena, &writes[i], &out) == ZY_AST_BAD_INPUT && !out);
     }
     zy_arena_destroy(arena);
@@ -730,12 +812,13 @@ int main(void)
     zy_test_blueprint();
     zy_test_branches();
     zy_test_nested_when();
+    zy_test_annotations();
     zy_test_postfix_and_seal();
     zy_test_assignment_targets();
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
     puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, when, until, null, "
-         "index, member, seal, not within, bad input, OOM");
+         "index, member, seal, type annotations, not within, bad input, OOM");
     return 0;
 }

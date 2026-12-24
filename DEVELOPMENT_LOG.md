@@ -157,7 +157,8 @@
 
 **Предложение для Parser и Visitor**
 
-- Для всех 15 видов узлов предлагаю одну фабрику `zy_ast_make`. Parser передаёт `ZyAstSpec`, а Visitor и тесты читают те же поля через `zy_ast_view` без копирования. В первой версии цель присваивания и параметры функции имеют вид `NAME`, тело функции и цикла — `BLOCK`.
+- Для всех 16 видов узлов используется одна фабрика `zy_ast_make`. Parser передаёт `ZyAstSpec`, а Visitor и тесты читают те же поля через `zy_ast_view` без копирования. В первой версии цель присваивания и параметры функции имеют вид `NAME`, тело функции и цикла — `BLOCK`.
+- Для `give a + b` Parser задаёт `kind = ZY_AST_GIVE`, диапазон всей инструкции и `as.single.expr` со ссылкой на узел `a + b`. Как и у `emit`, выражение обязательно. Ошибку `give` вне функции выявляет семантический анализатор.
 - `ZySpan` хранит `file_id` и диапазон байтов `[begin, end)`. Parser задаёт для `MODULE` весь файл `[0, source_length)`. Фабрика проверяет, что дочерние узлы, имена и операторы принадлежат тому же файлу и лежат внутри родителя. Общее определение `ZySpan` предстоит закрепить с Firuz.
 - Для одного токена достаточно `op`. Для `not within` Parser сохраняет весь диапазон и задаёт `as.binary.code = ZY_AST_OP_NOT_WITHIN`.
 - Контекст компиляции хранит исходник и арену до завершения анализа, генерации байт-кода и диагностики. Фабрика использует `zy_arena_alloc`, копирует временные списки и принимает только ранее созданные узлы той же арены. При отказе она обнуляет результат. Parser прекращает построение, контекст освобождает всю арену.
@@ -168,6 +169,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 · Шаг 1. Фабрика и чтение AST | Прототип протестирован отдельно | `cc -std=c17 -pedantic-errors -Wall -Wextra -Werror prototypes/ast/ast.c prototypes/ast/test_ast.c -o "${TMPDIR:-/tmp}/zyron-ast" && "${TMPDIR:-/tmp}/zyron-ast"` — код 0. Проверены дерево для `x = 10 + 20` и `show(x)`, вложенные блоки, позиции, порядок и срок жизни списков, BAD_INPUT и OOM. GCC `-fanalyzer`, ASan с проверкой утечек и UBSan прошли без ошибок. | [786bdb6](https://github.com/Zaynab09/Our_Language/commit/786bdb6fbf16a2ec8311ee45fba41474fa169b46) | — | Ожидает ревью |
 | 2026-12-24 · Шаг 1. Совместимость с ареной Ibrohim | Тесты AST прошли с [модулем памяти f856e5b](https://github.com/Zaynab09/Our_Language/blob/f856e5b625a9c7c9f74154a08d54037cd2d74312/include/memory/arena.h). `M` — путь к корню этой версии. | `cc -std=c17 -Wall -Wextra -Werror -pedantic-errors -DZY_AST_WITH_MEMORY -I"$M/include" prototypes/ast/ast.c prototypes/ast/test_ast.c "$M/src/memory/allocator.c" "$M/src/memory/arena.c" -o "${TMPDIR:-/tmp}/zyron-ast-memory" && "${TMPDIR:-/tmp}/zyron-ast-memory"` — код 0. После успеха и отказа выделения счётчик живых блоков вернулся к нулю. | [c87ce92](https://github.com/Zaynab09/Our_Language/commit/c87ce92ba4d0b4a2a1d05e28e22129409cbcdeca) | — | Ожидает ревью |
+| 2026-12-24 · Шаг 1. Возврат значения через `ZY_AST_GIVE` | Протестировано отдельно и с ареной Ibrohim | `cc -std=c17 -O2 -DNDEBUG -Wall -Wextra -Werror -pedantic-errors prototypes/ast/ast.c prototypes/ast/test_ast.c -o "${TMPDIR:-/tmp}/zyron-ast" && "${TMPDIR:-/tmp}/zyron-ast"` и команда с `ZY_AST_WITH_MEMORY` из предыдущей записи — код 0. Проверены `give a + b` в теле `func add(a, b)`, позиции, недопустимые операнды и отказ выделения. ASan и UBSan прошли без ошибок. | [e2d406b](https://github.com/Zaynab09/Our_Language/commit/e2d406b73af9bbd114bef4412de440b38a284164) | — | Ожидает ревью |
 
 ## Ziyodullo
 

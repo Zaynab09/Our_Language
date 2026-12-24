@@ -22,7 +22,7 @@ ZyGcObject *zy_cell_new(ZyHeap *heap, ZyValue value)
 {
     ZyGcObject *object = zy_heap_alloc(heap, sizeof(ZyCell), trace_cell, NULL);
     if (object != NULL) {
-        *(ZyCell *)zy_gc_data(object) = (ZyCell){.value = value};
+        *(ZyCell *)zy_gc_data(object) = (ZyCell){{ZY_OBJ_CELL}, value};
     }
     return object;
 }
@@ -38,6 +38,7 @@ ZyGcObject *zy_closure_new(ZyHeap *heap, const ZyFunction *function,
     }
 
     ZyClosure *closure = zy_gc_data(object);
+    closure->header.kind = ZY_OBJ_CALLABLE;
     closure->function = function;
     closure->cell_count = capture_count;
     for (size_t i = 0; i < capture_count; i++) {

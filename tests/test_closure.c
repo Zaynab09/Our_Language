@@ -176,6 +176,27 @@ static void test_recursive_closure_is_collected(void)
     assert(counter.live == 0);
 }
 
+/* The Value API reads the kind from the start of the object. */
+static ZyObjectKind kind_of(ZyGcObject *o)
+{
+    assert(o != NULL);
+    return ((const ZyObject *)zy_gc_data(o))->kind;
+}
+
+static void test_object_kinds(void)
+{
+    Counter counter = {0};
+    ZyHeap *heap = new_heap(&counter);
+
+    ZyValue locals[] = {object(zy_cell_new(heap, whole(1)))};
+    assert(kind_of(locals[0].as.object) == ZY_OBJ_CELL);
+    assert(kind_of(zy_closure_new(heap, &fn, first_local, 1, locals, NULL)) ==
+           ZY_OBJ_CALLABLE);
+
+    zy_heap_destroy(heap);
+    assert(counter.live == 0);
+}
+
 static void test_out_of_memory(void)
 {
     Counter counter = {0};
@@ -201,7 +222,8 @@ int main(void)
     test_shared_variable();
     test_through_middle_function();
     test_recursive_closure_is_collected();
+    test_object_kinds();
     test_out_of_memory();
-    puts("closure: 5 tests passed");
+    puts("closure: 6 tests passed");
     return 0;
 }

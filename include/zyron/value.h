@@ -3,18 +3,108 @@
 
 #include "memory/heap.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
-/* shortcut: placeholder with only what closures need, replace with Yahyo's
- * Value API as soon as feature/value-object provides it. */
-typedef enum { ZY_VALUE_NIL, ZY_VALUE_WHOLE, ZY_VALUE_OBJECT } ZyValueTag;
+/* NIL is 0, so a zero-initialized value is nil. */
+typedef enum {
+    ZY_VALUE_NIL, ZY_VALUE_WHOLE, ZY_VALUE_OBJECT,
+    ZY_VALUE_REAL, ZY_VALUE_LOGIC, ZY_VALUE_RUNE, ZY_VALUE_OCTET
+} ZyValueTag;
 
 typedef struct {
     ZyValueTag tag;
     union {
         int64_t whole;
-        ZyGcObject *object;
+        double real;
+        bool logic;
+        uint32_t rune; /* Unicode scalar value */
+        uint8_t octet;
+        ZyGcObject *object; /* never NULL */
     } as;
 } ZyValue;
+
+/* CELL is internal: programs never see it as a value. */
+typedef enum {
+    ZY_OBJ_TEXT, ZY_OBJ_LIST, ZY_OBJ_TUPLE, ZY_OBJ_MAP, ZY_OBJ_SET,
+    ZY_OBJ_VECTOR, ZY_OBJ_SPAN, ZY_OBJ_CALLABLE, ZY_OBJ_INSTANCE,
+    ZY_OBJ_ITERATOR, ZY_OBJ_STREAM, ZY_OBJ_MODULE, ZY_OBJ_FAULT,
+    ZY_OBJ_TASK, ZY_OBJ_CELL
+} ZyObjectKind;
+
+/* First field of the payload of every heap object stored in a ZyValue. */
+typedef struct {
+    ZyObjectKind kind;
+} ZyObject;
+
+typedef enum {
+    ZY_VAL_OK = 0,
+    ZY_VAL_OOM,
+    ZY_VAL_BAD_TYPE,    /* operation or annotation does not accept the type */
+    ZY_VAL_OVERFLOW,    /* result does not fit its type */
+    ZY_VAL_ZERO_DIVIDE,
+    ZY_VAL_BAD_SHIFT,   /* shift count outside 0..63 */
+    ZY_VAL_UNHASHABLE,
+    ZY_VAL_BAD_TEXT,    /* bytes are not valid UTF-8 */
+    ZY_VAL_UNSUPPORTED  /* collection contents are not connected yet */
+} ZyValueStatus;
+
+static inline ZyValue zy_nil(void)
+{
+    return (ZyValue){.tag = ZY_VALUE_NIL};
+}
+
+static inline ZyValue zy_whole(int64_t whole)
+{
+    return (ZyValue){.tag = ZY_VALUE_WHOLE, .as.whole = whole};
+}
+
+static inline ZyValue zy_real(double real)
+{
+    return (ZyValue){.tag = ZY_VALUE_REAL, .as.real = real};
+}
+
+static inline ZyValue zy_logic(bool logic)
+{
+    return (ZyValue){.tag = ZY_VALUE_LOGIC, .as.logic = logic};
+}
+
+static inline ZyValue zy_rune(uint32_t rune)
+{
+    return (ZyValue){.tag = ZY_VALUE_RUNE, .as.rune = rune};
+}
+
+static inline ZyValue zy_octet(uint8_t octet)
+{
+    return (ZyValue){.tag = ZY_VALUE_OCTET, .as.octet = octet};
+}
+
+static inline ZyValue zy_from_object(ZyGcObject *object)
+{
+    return (ZyValue){.tag = ZY_VALUE_OBJECT, .as.object = object};
+}
+
+/* The value must be an OBJECT whose payload starts with ZyObject. */
+ZyObjectKind zy_object_kind(ZyValue value);
+
+/* In all functions of the Value API outputs are written only on ZY_VAL_OK. */
+
+/* Same object, or same type and same bits. Not a language operator. */
+bool zy_value_identical(ZyValue a, ZyValue b);
+/* Different types are unequal, except numbers, which compare exactly.
+ * UNSUPPORTED for two different collections of the same kind. */
+ZyValueStatus zy_value_equal(ZyValue a, ZyValue b, bool *out);
+/* Equal values hash equally. NaN and mutable collections are UNHASHABLE.
+ * The hash of an object is stable because the heap does not move objects. */
+ZyValueStatus zy_value_hash(ZyValue value, uint64_t *out);
+/* False for false, nil, zero and empty text. UNSUPPORTED for collections. */
+ZyValueStatus zy_value_truthy(ZyValue value, bool *out);
+
+/* Callbacks for ZyItemType of collections; items point to ZyValue. The hash
+ * callback returns false for every value that zy_value_hash rejects, so equal
+ * never meets an unsupported pair among map keys and set items. Do not use
+ * the equal callback for lists that hold collections: it answers false. */
+bool zy_value_item_equal(const void *a, const void *b);
+bool zy_value_item_hash(const void *item, uint64_t *out);
 
 #endif

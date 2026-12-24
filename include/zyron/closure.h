@@ -8,10 +8,12 @@
 /* A captured variable. The local slot of its function and every closure that
  * uses it point to the same cell, so all of them see an assignment. */
 typedef struct {
+    ZyObject header;
     ZyValue value;
 } ZyCell;
 
 typedef struct {
+    ZyObject header;
     const ZyFunction *function; /* not owned, must outlive the closure */
     size_t cell_count;
     ZyGcObject *cells[];

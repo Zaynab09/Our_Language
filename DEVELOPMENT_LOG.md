@@ -120,6 +120,7 @@
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 · Foundation, план Parser и Iterator Protocol | Прототип протестирован отдельно, общая сборка отсутствует | `cc -std=c17 -pedantic-errors -Wall -Wextra -Werror prototypes/iteration/iterator.c prototypes/iteration/test_iterator.c -o /tmp/zyron-iterator && /tmp/zyron-iterator` — код 0. Проверены независимые курсоры, OK с NULL, DONE, ERROR и повторный вызов после завершения. ASan и UBSan — код 0 с `ASAN_OPTIONS=detect_leaks=0`. | [4cae24c](https://github.com/Zaynab09/Our_Language/commit/4cae24ce5c58be8668ae0d8d9a89330a4fb7dfe2) | — | Ожидает ревью |
+| 2026-12-24 · Review Iterator Protocol и предложения API | Исправлена проверка состояния курсора и callback. Для Firuz и Umed подготовлены отдельные [Token API](docs/TOKEN_API_PROPOSAL.md) и [AST API](docs/AST_API_PROPOSAL.md). Ожидается согласование. | Полный C17-тест из предыдущей записи прошёл с `-fanalyzer` и отдельно с `-fsanitize=address,undefined -fno-sanitize-recover=all` и `ASAN_OPTIONS=detect_leaks=0`. Проверены конечные состояния и граница SIZE_MAX. Сборка тестов с `-DNDEBUG` отклонена как ожидалось. | [2e3e229](https://github.com/Zaynab09/Our_Language/commit/2e3e229dee15a192e76bd2c4b82a5246c2491d76) | — | Ожидает ревью |
 
 ## Behruz
 

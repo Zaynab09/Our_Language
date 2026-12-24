@@ -173,14 +173,14 @@ static const ZyCapture slot1[] = {{.index = 1, .from_local = true}};
 static void test_closures(void)
 {
     const TestFunction program[] = {
-        {{"main", 0, 2}, NULL, 0,
+        {{"main", 0, 2, NULL, 0}, NULL, 0,
          (const int[]){CLOSURE, 1, CONST, 2, CALL, 1, STORE, 0,
                        CLOSURE, 1, CONST, 3, CALL, 1, STORE, 1,
                        LOCAL, 0, CONST, 5, CALL, 1, SHOW,
                        LOCAL, 1, CONST, 5, CALL, 1, SHOW, CONST, 0, RETURN}},
-        {{"make_multiplier", 1, 1}, NULL, 0,
+        {{"make_multiplier", 1, 1, NULL, 0}, NULL, 0,
          (const int[]){BOX, 0, CLOSURE, 2, RETURN}},
-        {{"multiply", 1, 1}, slot0, 1,
+        {{"multiply", 1, 1, NULL, 0}, slot0, 1,
          (const int[]){OUTER_GET, 0, LOCAL, 0, MUL, RETURN}},
     };
     assert(run(program, &vm) == ZY_CALL_OK);
@@ -191,12 +191,12 @@ static void test_closures(void)
 static void test_assignment_is_seen(void)
 {
     const TestFunction program[] = {
-        {{"main", 0, 0}, NULL, 0,
+        {{"main", 0, 0, NULL, 0}, NULL, 0,
          (const int[]){CLOSURE, 1, CALL, 0, SHOW, CONST, 0, RETURN}},
-        {{"outer", 0, 2}, NULL, 0,
+        {{"outer", 0, 2, NULL, 0}, NULL, 0,
          (const int[]){BOX, 0, CONST, 1, CELL_SET, 0, CLOSURE, 2, STORE, 1,
                        CONST, 2, CELL_SET, 0, LOCAL, 1, CALL, 0, RETURN}},
-        {{"get", 0, 0}, slot0, 1, (const int[]){OUTER_GET, 0, RETURN}},
+        {{"get", 0, 0, NULL, 0}, slot0, 1, (const int[]){OUTER_GET, 0, RETURN}},
     };
     assert(run(program, &vm) == ZY_CALL_OK);
     assert(vm.shown_count == 1 && vm.shown[0] == 2);
@@ -206,12 +206,12 @@ static void test_assignment_is_seen(void)
 static void test_nested_recursion(void)
 {
     const TestFunction program[] = {
-        {{"main", 0, 0}, NULL, 0,
+        {{"main", 0, 0, NULL, 0}, NULL, 0,
          (const int[]){CLOSURE, 1, CONST, 5, CALL, 1, SHOW, CONST, 0, RETURN}},
-        {{"outer", 1, 2}, NULL, 0,
+        {{"outer", 1, 2, NULL, 0}, NULL, 0,
          (const int[]){BOX, 1, CLOSURE, 2, CELL_SET, 1,
                        CELL_GET, 1, LOCAL, 0, CALL, 1, RETURN}},
-        {{"fact", 1, 1}, slot1, 1,
+        {{"fact", 1, 1, NULL, 0}, slot1, 1,
          (const int[]){LOCAL, 0, CONST, 1, SUB, JUMP_IF_POSITIVE, 10, CONST, 1, RETURN,
                        LOCAL, 0, OUTER_GET, 0, LOCAL, 0, CONST, 1, SUB, CALL, 1,
                        MUL, RETURN}},
@@ -222,16 +222,16 @@ static void test_nested_recursion(void)
 
 /* LANGUAGE_SPEC.md 8.3, with 1 for "Before" and 2 for "Hello". */
 #define DECORATE                                                              \
-    {{"decorate", 1, 2}, NULL, 0,                                             \
+    {{"decorate", 1, 2, NULL, 0}, NULL, 0,                                             \
      (const int[]){BOX, 0, CLOSURE, 2, STORE, 1, LOCAL, 1, RETURN}},          \
-    {{"wrapped", 0, 0}, slot0, 1,                                             \
+    {{"wrapped", 0, 0, NULL, 0}, slot0, 1,                                             \
      (const int[]){CONST, 1, SHOW, OUTER_GET, 0, CALL, 0, RETURN}},           \
-    {{"greet", 0, 0}, NULL, 0, (const int[]){CONST, 2, SHOW, CONST, 0, RETURN}}
+    {{"greet", 0, 0, NULL, 0}, NULL, 0, (const int[]){CONST, 2, SHOW, CONST, 0, RETURN}}
 
 static void test_decorator(void)
 {
     const TestFunction program[] = {
-        {{"main", 0, 1}, NULL, 0,
+        {{"main", 0, 1, NULL, 0}, NULL, 0,
          (const int[]){CLOSURE, 1, CLOSURE, 3, CALL, 1, STORE, 0,
                        LOCAL, 0, CALL, 0, RETURN}},
         DECORATE,
@@ -243,7 +243,7 @@ static void test_decorator(void)
 static void test_decorated_twice(void)
 {
     const TestFunction program[] = {
-        {{"main", 0, 0}, NULL, 0,
+        {{"main", 0, 0, NULL, 0}, NULL, 0,
          (const int[]){CLOSURE, 1, CLOSURE, 1, CLOSURE, 3, CALL, 1, CALL, 1,
                        CALL, 0, RETURN}},
         DECORATE,
@@ -256,7 +256,7 @@ static void test_decorated_twice(void)
 static void test_wrong_argument_count(void)
 {
     const TestFunction program[] = {
-        {{"main", 0, 0}, NULL, 0,
+        {{"main", 0, 0, NULL, 0}, NULL, 0,
          (const int[]){CLOSURE, 1, CLOSURE, 3, CALL, 1, CONST, 7, CALL, 1, RETURN}},
         DECORATE,
     };

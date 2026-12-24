@@ -55,7 +55,7 @@ static ZyValue *cell_value(ZyGcObject *closure, size_t index)
     return &((ZyCell *)zy_gc_data(c->cells[index]))->value;
 }
 
-static const ZyFunction fn = {"f", 0, 0};
+static const ZyFunction fn = {"f", 0, 0, NULL, 0};
 static const ZyCapture first_local[] = {{.index = 0, .from_local = true}};
 
 /* func make_multiplier(factor): func multiply(x): give factor * x */

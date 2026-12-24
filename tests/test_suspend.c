@@ -11,7 +11,7 @@ static ZyCallStack calls;
 static ZyValue stack[64];
 static size_t top;
 
-static const ZyFunction numbers = {"numbers", 1, 2}; /* limit, x */
+static const ZyFunction numbers = {"numbers", 1, 2, NULL, 0}; /* limit, x */
 
 static ZyValue whole(int64_t n)
 {

@@ -70,29 +70,29 @@ enum { F_ADD, F_FACTORIAL, F_NESTED, F_FOREVER, F_BAD_CALL };
 
 static const TestFunction functions[] = {
     /* func add(a, b): give a + b */
-    [F_ADD] = {{"add", 2, 2}, (const int[]){LOCAL, 0, LOCAL, 1, ADD, RETURN}},
+    [F_ADD] = {{"add", 2, 2, NULL, 0}, (const int[]){LOCAL, 0, LOCAL, 1, ADD, RETURN}},
     /* func factorial(n): when n <= 1: give 1; give n * factorial(n - 1) */
-    [F_FACTORIAL] = {{"factorial", 1, 1},
+    [F_FACTORIAL] = {{"factorial", 1, 1, NULL, 0},
         (const int[]){LOCAL, 0, CONST, 1, SUB, JUMP_IF_POSITIVE, 10, CONST, 1, RETURN,
                       LOCAL, 0, CONST, F_FACTORIAL, LOCAL, 0, CONST, 1, SUB, CALL, 1,
                       MUL, RETURN}},
     /* func nested(a): t = a * 10; r = add(a, 1); give t + r */
-    [F_NESTED] = {{"nested", 1, 3},
+    [F_NESTED] = {{"nested", 1, 3, NULL, 0},
         (const int[]){LOCAL, 0, CONST, 10, MUL, STORE, 1,
                       CONST, F_ADD, LOCAL, 0, CONST, 1, CALL, 2, STORE, 2,
                       LOCAL, 1, LOCAL, 2, ADD, RETURN}},
     /* func forever(): give forever() */
-    [F_FOREVER] = {{"forever", 0, 0},
+    [F_FOREVER] = {{"forever", 0, 0, NULL, 0},
         (const int[]){CONST, F_FOREVER, CALL, 0, RETURN}},
     /* func bad_call(): give add(1) */
-    [F_BAD_CALL] = {{"bad_call", 0, 0},
+    [F_BAD_CALL] = {{"bad_call", 0, 0, NULL, 0},
         (const int[]){CONST, F_ADD, CONST, 1, CALL, 1, RETURN}},
 };
 
 static void test_enter_and_leave(void)
 {
     static ZyCallStack calls;
-    const ZyFunction f = {"f", 2, 5};
+    const ZyFunction f = {"f", 2, 5, NULL, 0};
     assert(zy_call_current(&calls) == NULL);
 
     size_t top = 10; /* callee at 7, arguments at 8 and 9 */

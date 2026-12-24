@@ -2,7 +2,7 @@
 #define ZY_ASYNC_FRAME_H
 
 #include "async.h"
-#include "memory/gc.h"
+#include "runtime_roots.h"
 #include "zyron/suspend.h"
 
 /* Shared VM storage. The VM owns roots below the current call. */
@@ -24,6 +24,7 @@ struct ZyAsyncFrame {
     void *context;
     size_t start;
     bool active;
+    ZyGcTask *owner;
 };
 
 /* Capture the initialized top call. On failure the call remains on the VM.
@@ -33,5 +34,31 @@ struct ZyAsyncFrame {
  * Never schedule or cancel tasks from a GC trace or drop callback. */
 bool zy_async_frame(ZyEventLoop *loop, ZyTask *task, ZyAsyncFrame *frame,
                     ZyAsyncStack *vm, ZyExecute execute, void *context);
+
+/* A typed step never borrows a pointer into the operand stack. */
+typedef struct {
+    ZyAction action;
+    ZyTask *target;
+    ZyValue value;
+} ZyValueStep;
+
+typedef ZyValueStep (*ZyValueExecute)(ZyAsyncStack *vm, void *context,
+                                     ZySignal signal, ZyValue input);
+
+typedef struct {
+    ZyGcTask gc;
+    ZyAsyncFrame frame;
+    ZyValueExecute execute;
+    void *context;
+    ZyValue value;
+    const char *failure; /* adapter diagnostic, separate from language errors */
+} ZyValueTask;
+
+/* Zero initialize once. Await &owner->gc.task in the same loop and heap.
+ * Keep owner stable until its last consumer has read the result and detached.
+ * The callback follows the same stack contract as zy_async_frame. */
+bool zy_async_value(ZyEventLoop *loop, ZyValueTask *owner, ZyAsyncStack *vm,
+                    ZyValueExecute execute, void *context);
+bool zy_async_detach(ZyValueTask *owner);
 
 #endif

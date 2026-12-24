@@ -58,6 +58,9 @@ struct ZyTask {
     ZyTask *next;
     /* Optional adapter cleanup, called once on every terminal transition. */
     void (*cleanup)(void *frame);
+    /* Non-NULL for typed tasks. Only peers in the same heap can exchange values. */
+    const void *payload_domain;
+    ZyResult (*copy_input)(void *frame, ZyResult input);
 };
 
 bool zy_async(ZyEventLoop *loop, ZyTask *task, ZyCoroutine coroutine);

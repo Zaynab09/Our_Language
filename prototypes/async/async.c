@@ -44,7 +44,7 @@ static void zy_schedule(ZyTask *task, ZyResult input)
 {
     task->state = ZY_READY;
     task->waiting_on = NULL;
-    task->result = input;
+    task->result = task->copy_input ? task->copy_input(task->coroutine.frame, input) : input;
     zy_enqueue(&task->loop->ready, task);
 }
 
@@ -92,7 +92,8 @@ bool zy_cancel(ZyTask *task)
 
 static void zy_suspend(ZyTask *task, ZyTask *target)
 {
-    if (!target || target->loop != task->loop) {
+    if (!target || target->loop != task->loop ||
+        target->payload_domain != task->payload_domain) {
         zy_schedule(task, (ZyResult){ZY_INVALID_WAIT, NULL});
         return;
     }

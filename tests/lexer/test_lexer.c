@@ -715,6 +715,7 @@ static void test_allocation_failures(void) {
 }
 
 int main(void) {
+    zy_test_start();
     test_samples();
     test_empty_and_blank();
     test_comments();

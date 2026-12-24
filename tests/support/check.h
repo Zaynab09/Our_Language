@@ -16,7 +16,9 @@
 /* The next `allowed` malloc/calloc/realloc calls succeed, later ones fail. */
 void zy_test_fail_after(size_t allowed);
 void zy_test_fail_never(void);
-/* Blocks allocated and not yet freed. */
+/* Call first in main: some systems (Windows) allocate before main starts. */
+void zy_test_start(void);
+/* Blocks allocated since zy_test_start and not yet freed. */
 size_t zy_test_live_blocks(void);
 
 #endif

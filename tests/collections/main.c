@@ -1,6 +1,7 @@
 #include "tests.h"
 
 int main(void) {
+    zy_test_start();
     test_sequences();
     test_tables();
     test_spans();

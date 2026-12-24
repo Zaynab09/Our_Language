@@ -14,10 +14,12 @@ void __wrap_free(void *ptr);
 static bool limited;
 static size_t remaining;
 static size_t live;
+static size_t baseline;
 
 void zy_test_fail_after(size_t allowed) { limited = true; remaining = allowed; }
 void zy_test_fail_never(void) { limited = false; }
-size_t zy_test_live_blocks(void) { return live; }
+void zy_test_start(void) { baseline = live; }
+size_t zy_test_live_blocks(void) { return live - baseline; }
 
 static bool refuse(void) {
     if (!limited) return false;

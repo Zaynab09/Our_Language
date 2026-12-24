@@ -27,6 +27,20 @@ void test_type(void)
     }
     CHECK(zy_value_type(object(ZY_OBJ_TASK)) == ZY_TYPE_TASK);
 
+    /* The VM tells functions, classes and bound methods apart by kind. */
+    const ZyObjectKind callables[] = {ZY_OBJ_CALLABLE, ZY_OBJ_CLASS, ZY_OBJ_METHOD};
+    for (size_t i = 0; i < 3; i++) {
+        ZyValue value = object(callables[i]);
+        ZyValue stored;
+        bool same;
+        uint64_t hash;
+        CHECK(zy_object_kind(value) == callables[i] && zy_value_type(value) == ZY_TYPE_CALLABLE);
+        CHECK(zy_type_coerce(ZY_TYPE_CALLABLE, value, &stored) == ZY_VAL_OK);
+        CHECK(zy_type_coerce(ZY_TYPE_INSTANCE, value, &stored) == ZY_VAL_BAD_TYPE);
+        CHECK(shows(value, "<callable>") && zy_value_hash(value, &hash) == ZY_VAL_OK);
+        CHECK(zy_value_equal(value, object(callables[i]), &same) == ZY_VAL_OK && !same);
+    }
+
     ZyValue out;
     CHECK(store(ZY_TYPE_WHOLE, zy_whole(20), &out) == ZY_VAL_OK);
     CHECK(zy_value_identical(out, zy_whole(20)));

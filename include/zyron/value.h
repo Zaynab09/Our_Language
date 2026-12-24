@@ -24,12 +24,14 @@ typedef struct {
     } as;
 } ZyValue;
 
-/* CELL is internal: programs never see it as a value. */
+/* CALLABLE is a function, CLASS a blueprint, METHOD a method bound to its
+ * receiver. The language type of all three is callable. CELL is internal:
+ * programs never see it as a value. */
 typedef enum {
     ZY_OBJ_TEXT, ZY_OBJ_LIST, ZY_OBJ_TUPLE, ZY_OBJ_MAP, ZY_OBJ_SET,
     ZY_OBJ_VECTOR, ZY_OBJ_SPAN, ZY_OBJ_CALLABLE, ZY_OBJ_INSTANCE,
     ZY_OBJ_ITERATOR, ZY_OBJ_STREAM, ZY_OBJ_MODULE, ZY_OBJ_FAULT,
-    ZY_OBJ_TASK, ZY_OBJ_CELL
+    ZY_OBJ_TASK, ZY_OBJ_CLASS, ZY_OBJ_METHOD, ZY_OBJ_CELL
 } ZyObjectKind;
 
 /* First field of the payload of every heap object stored in a ZyValue. */

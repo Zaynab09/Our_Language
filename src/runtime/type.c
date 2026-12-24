@@ -46,7 +46,9 @@ ZyType zy_value_type(ZyValue value)
     case ZY_OBJ_SET: return ZY_TYPE_SET;
     case ZY_OBJ_VECTOR: return ZY_TYPE_VECTOR;
     case ZY_OBJ_SPAN: return ZY_TYPE_SPAN;
-    case ZY_OBJ_CALLABLE: return ZY_TYPE_CALLABLE;
+    case ZY_OBJ_CALLABLE:
+    case ZY_OBJ_CLASS:
+    case ZY_OBJ_METHOD: return ZY_TYPE_CALLABLE;
     case ZY_OBJ_INSTANCE: return ZY_TYPE_INSTANCE;
     case ZY_OBJ_ITERATOR: return ZY_TYPE_ITERATOR;
     case ZY_OBJ_STREAM: return ZY_TYPE_STREAM;

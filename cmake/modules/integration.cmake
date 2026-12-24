@@ -1,0 +1,72 @@
+# Code and tests that join several modules.
+# Owners: Ibrohim (GC roots), Shohrux (async frames)
+if(TARGET zy_async AND TARGET zy_closure)
+    zy_add_library(zy_runtime_roots
+        SOURCES prototypes/memory/runtime_roots.c LINK zy_async zy_closure)
+    target_include_directories(zy_runtime_roots PUBLIC "${PROJECT_SOURCE_DIR}/prototypes/memory")
+else()
+    zy_skip("GC roots" "need the async, functions and value modules")
+    return()
+endif()
+
+if(EXISTS "${PROJECT_SOURCE_DIR}/prototypes/async/async_frame.c")
+    zy_add_library(zy_async_frame
+        SOURCES prototypes/async/async_frame.c LINK zy_runtime_roots)
+    if(BUILD_TESTING)
+        zy_add_test(integration.async_frame
+            SOURCES prototypes/async/test_async_frame.c LINK zy_async_frame)
+    endif()
+else()
+    zy_skip(integration.async_frame "needs async_frame.c")
+endif()
+
+if(NOT BUILD_TESTING)
+    return()
+endif()
+
+if(TARGET zy_iteration)
+    zy_add_test(integration.runtime_roots
+        SOURCES tests/memory/tracker.c tests/memory/integration/test_runtime_roots.c
+        LINK zy_runtime_roots zy_iteration)
+    zy_add_test(integration.generator_roots
+        SOURCES prototypes/memory/generator_roots.c tests/memory/tracker.c
+                tests/memory/integration/test_generator_roots.c
+        LINK zy_runtime_roots zy_iteration)
+else()
+    zy_skip("iterator and generator roots" "need the iteration module")
+endif()
+
+if(APPLE)
+    zy_skip("allocation tests" "the linker has no --wrap")
+    return()
+endif()
+set(zy_wrap_all malloc calloc realloc free)
+
+# Lexer, parser, AST and semantic analyzer on one source text.
+if(TARGET zy_lexer AND TARGET zy_parser AND TARGET zy_semantic)
+    zy_add_test(integration.front_end
+        SOURCES ${zy_memory_sources} src/lexer/lexer.c
+                prototypes/parser/pratt.c prototypes/parser/descent.c prototypes/ast/ast.c
+                src/compiler/symtable.c src/compiler/semantic.c
+                tests/support/alloc.c tests/memory/integration/test_semantic_memory.c
+        INCLUDE tests prototypes/parser prototypes/ast
+        DEFINE ZY_AST_WITH_MEMORY
+        WRAP ${zy_wrap_all})
+else()
+    zy_skip(integration.front_end "needs the lexer, parser, ast and functions modules")
+endif()
+
+if(TARGET zy_collections AND TARGET zy_iteration)
+    zy_add_test(integration.collection_roots
+        SOURCES ${zy_memory_sources} ${zy_collections_sources} ${zy_value_sources}
+                prototypes/async/async.c prototypes/iteration/iterator.c
+                src/vm/frame.c src/runtime/closure.c
+                prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c
+                prototypes/memory/value_items.c
+                tests/support/alloc.c tests/memory/integration/test_collection_roots.c
+        INCLUDE tests prototypes/async prototypes/iteration prototypes/memory
+        LINK m
+        WRAP ${zy_wrap_all})
+else()
+    zy_skip(integration.collection_roots "needs the collections and iteration modules")
+endif()

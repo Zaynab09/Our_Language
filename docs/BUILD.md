@@ -1,0 +1,87 @@
+# Сборка и тесты ZYRON
+
+CMake собирает модули команды, CTest запускает их тесты. Нужны CMake 3.21 или новее и GCC или Clang с поддержкой C17. Компилятор MSVC не поддерживается: часть тестов использует возможности GCC и GNU ld.
+
+## Установка в Windows
+
+```powershell
+winget install --id Kitware.CMake -e
+winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e
+```
+
+WinLibs содержит GCC и Ninja. После установки откройте новый терминал, чтобы обновился `PATH`, и проверьте `cmake --version`, `gcc --version`, `ninja --version`.
+
+## Сборка и запуск тестов
+
+Команды выполняются из корня проекта.
+
+```sh
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
+```
+
+Для Release замените `debug` на `release`. Пресеты используют GCC и Ninja. Без Ninja, например в Linux с Make, подойдут обычные команды:
+
+```sh
+cmake -S . -B build/make -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/make --parallel
+ctest --test-dir build/make --output-on-failure
+```
+
+Если Windows блокирует запуск тестов, выполните их в Docker. Команда для PowerShell из корня проекта:
+
+```powershell
+docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && apt-get install -y gcc libc6-dev cmake ninja-build && cmake -S /src -B /tmp/build -G Ninja && cmake --build /tmp/build && ctest --test-dir /tmp/build --output-on-failure"
+```
+
+Один модуль можно проверить отдельно: `ctest --preset debug -R memory`.
+
+| Параметр CMake | По умолчанию | Назначение |
+| --- | --- | --- |
+| `ZYRON_WERROR` | `ON` | Предупреждение компилятора останавливает сборку |
+| `ZYRON_SANITIZE` | `OFF` | AddressSanitizer и UBSan. В MinGW не работает, нужен Linux |
+| `BUILD_TESTING` | `ON` | Сборка тестов |
+
+## Модули
+
+Модуль подключается, если его файлы есть в текущей ветке. Список найденных и отсутствующих модулей CMake печатает при настройке. После слияния новых файлов повторите `cmake --preset debug`.
+
+| Модуль | Владелец | Тесты CTest | Что ещё нужно |
+| --- | --- | --- | --- |
+| `memory` | Ibrohim | `memory.unit`, `memory.audit` | — |
+| `value` | Yahyo | `value.unit` | `memory`, `collections` |
+| `ast` | Umedjon | `ast.standalone`, `ast.memory`, `ast.lexer` | `memory` и `lexer` для одноимённых тестов |
+| `classes` | Umedjon | `classes.unit` | `memory` |
+| `lexer` | Firuz | `lexer.unit` | — |
+| `collections` | Firuz | `collections.unit` | — |
+| `functions` | Behruz | `functions.symtable`, `functions.frame`, `functions.closure`, `functions.calls`, `functions.suspend`, `functions.unwind`, `functions.semantic` | Первым двум ничего; `functions.semantic` — `ast` и `memory`; остальным — `value` |
+| `iteration` | Zaynab | `iteration.unit`, `iteration.generator` | — |
+| `parser` | Zaynab | `parser.pratt`, `parser.descent` | — |
+| `async` | Shohrux | `async.unit` | — |
+| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots` | Модули, которые соединяет тест |
+
+Тест `build.toolchain` проверяет, что код собирается как C17 и что `assert` в тестах работает и в Release.
+
+## Как добавить свой модуль
+
+1. Создайте `cmake/modules/<модуль>.cmake`:
+
+   ```cmake
+   zy_add_library(zy_example SOURCES src/example/example.c LINK zy_memory)
+
+   if(BUILD_TESTING)
+       zy_add_test(example.unit SOURCES tests/example/test_example.c LINK zy_example)
+   endif()
+   ```
+
+2. В `CMakeLists.txt` добавьте `zy_add_module(example IF_EXISTS src/example/example.c)` после модулей, от которых он зависит.
+3. У каждого теста должна быть своя функция `main()`. Код возврата `0` означает успех.
+
+Если зависимость ещё не попала в ветку, проверяйте её через `if(TARGET zy_memory)`, как в [functions.cmake](../cmake/modules/functions.cmake).
+
+## Частые ошибки
+
+- **`Process not started`, `BAD_COMMAND`** или **«Application Control policy has blocked this file»** в Windows — Smart App Control блокирует собранные программы без цифровой подписи. Сборка при этом проходит, но тесты не запускаются. Запустите их в Docker командой выше.
+- **`CMake found 'MSVC'`** или **не найден компилятор** — установите WinLibs, откройте новый терминал и настройте сборку пресетом.
+- **Сменился компилятор или генератор** — удалите каталог `build` и настройте проект заново.

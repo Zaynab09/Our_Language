@@ -122,6 +122,72 @@ static void test_captured(void)
     zy_scope_free(global);
 }
 
+static void test_capture_list(void)
+{
+    /* outer(a, b) > middle(m) > inner(): inner uses b, m, a, b */
+    ZyScope *global = zy_scope_new(NULL);
+    ZyScope *outer = zy_scope_new(global);
+    ZyScope *middle = zy_scope_new(outer);
+    ZyScope *inner = zy_scope_new(middle);
+    assert(global != NULL && outer != NULL && middle != NULL && inner != NULL);
+
+    assert(zy_scope_declare(global, "g") == 0);
+    int a = zy_scope_declare(outer, "a");
+    int b = zy_scope_declare(outer, "b");
+    int m = zy_scope_declare(middle, "m");
+
+    assert(zy_scope_capture(inner, "b") == 0);
+    assert(zy_scope_capture(inner, "m") == 1);
+    assert(zy_scope_capture(inner, "a") == 2);
+    assert(zy_scope_capture(inner, "b") == 0);
+    assert(inner->capture_count == 3);
+
+    /* middle must carry b and a for inner, although it does not use them. */
+    assert(middle->capture_count == 2);
+    assert(middle->captures[0].from_local && middle->captures[0].index == b);
+    assert(middle->captures[1].from_local && middle->captures[1].index == a);
+
+    assert(!inner->captures[0].from_local && inner->captures[0].index == 0);
+    assert(inner->captures[1].from_local && inner->captures[1].index == m);
+    assert(!inner->captures[2].from_local && inner->captures[2].index == 1);
+
+    assert(outer->symbols[a].captured && outer->symbols[b].captured);
+    assert(middle->symbols[m].captured);
+
+    assert(zy_scope_capture(inner, "g") == -1);
+    assert(zy_scope_capture(inner, "zzz") == -1);
+    assert(zy_scope_capture(outer, "g") == -1);
+    assert(zy_scope_capture(global, "g") == -1);
+    assert(inner->capture_count == 3 && outer->capture_count == 0);
+
+    zy_scope_free(inner);
+    zy_scope_free(middle);
+    zy_scope_free(outer);
+    zy_scope_free(global);
+}
+
+static void test_many_captures(void)
+{
+    ZyScope *global = zy_scope_new(NULL);
+    ZyScope *outer = zy_scope_new(global);
+    ZyScope *inner = zy_scope_new(outer);
+    assert(global != NULL && outer != NULL && inner != NULL);
+
+    char name[16];
+    for (int i = 0; i < 50; i++) {
+        snprintf(name, sizeof(name), "v%d", i);
+        assert(zy_scope_declare(outer, name) == i);
+        assert(zy_scope_capture(inner, name) == i);
+    }
+    for (int i = 0; i < 50; i++) {
+        assert(inner->captures[i].index == i && inner->captures[i].from_local);
+    }
+
+    zy_scope_free(inner);
+    zy_scope_free(outer);
+    zy_scope_free(global);
+}
+
 int main(void)
 {
     test_declare_and_find();
@@ -129,7 +195,9 @@ int main(void)
     test_nested_scopes();
     test_sealed();
     test_captured();
+    test_capture_list();
+    test_many_captures();
     zy_scope_free(NULL);
-    puts("symtable: 5 tests passed");
+    puts("symtable: 7 tests passed");
     return 0;
 }

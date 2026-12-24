@@ -83,6 +83,49 @@ int zy_scope_declare_sealed(ZyScope *scope, const char *name)
     return add_symbol(scope, name, true);
 }
 
+static int add_capture(ZyScope *scope, int index, bool from_local)
+{
+    for (size_t i = 0; i < scope->capture_count; i++) {
+        if (scope->captures[i].index == index &&
+            scope->captures[i].from_local == from_local) {
+            return (int)i;
+        }
+    }
+
+    if (scope->capture_count == scope->capture_capacity) {
+        size_t capacity =
+            scope->capture_capacity == 0 ? 4 : scope->capture_capacity * 2;
+        ZyCapture *captures =
+            realloc(scope->captures, capacity * sizeof(*captures));
+        if (captures == NULL) {
+            return ZY_SCOPE_NO_MEMORY;
+        }
+        scope->captures = captures;
+        scope->capture_capacity = capacity;
+    }
+
+    scope->captures[scope->capture_count] =
+        (ZyCapture){.index = index, .from_local = from_local};
+    return (int)scope->capture_count++;
+}
+
+int zy_scope_capture(ZyScope *scope, const char *name)
+{
+    ZyScope *parent = scope->parent;
+    if (parent == NULL || parent->parent == NULL) {
+        return -1; /* only globals are left outside */
+    }
+
+    int slot = zy_scope_find(parent, name);
+    if (slot != -1) {
+        parent->symbols[slot].captured = true;
+        return add_capture(scope, slot, true);
+    }
+
+    int index = zy_scope_capture(parent, name);
+    return index < 0 ? index : add_capture(scope, index, false);
+}
+
 void zy_scope_free(ZyScope *scope)
 {
     if (scope == NULL) {
@@ -92,5 +135,6 @@ void zy_scope_free(ZyScope *scope)
         free(scope->symbols[i].name);
     }
     free(scope->symbols);
+    free(scope->captures);
     free(scope);
 }

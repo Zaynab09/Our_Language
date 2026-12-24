@@ -6,6 +6,7 @@
 
 /* Returned instead of a slot when a sealed name would be rebound. */
 #define ZY_SCOPE_SEALED (-2)
+#define ZY_SCOPE_NO_MEMORY (-3)
 
 typedef struct {
     char *name;
@@ -14,11 +15,20 @@ typedef struct {
     bool captured; /* used by a nested function, needs a cell */
 } ZySymbol;
 
+/* Where a new closure takes a cell from when the function is created. */
+typedef struct {
+    int index;
+    bool from_local; /* true: local slot of the parent, false: its capture */
+} ZyCapture;
+
 typedef struct ZyScope {
     struct ZyScope *parent; /* enclosing function, NULL for global */
     ZySymbol *symbols;
     size_t count;
     size_t capacity;
+    ZyCapture *captures;
+    size_t capture_count;
+    size_t capture_capacity;
 } ZyScope;
 
 /* The parent is not owned: it must outlive the new scope. */
@@ -32,6 +42,10 @@ int zy_scope_find(const ZyScope *scope, const char *name);
  * Marks the symbol captured when it is a local of an enclosing function.
  * Declare all names of a function before resolving its uses. */
 int zy_scope_resolve(ZyScope *scope, const char *name, ZyScope **owner);
+/* For a name that is not local to scope: returns its index in scope->captures,
+ * adding it here and in every function in between. Returns -1 when the name is
+ * global or unknown, ZY_SCOPE_NO_MEMORY when out of memory. */
+int zy_scope_capture(ZyScope *scope, const char *name);
 void zy_scope_free(ZyScope *scope);
 
 #endif

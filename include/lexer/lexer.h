@@ -1,14 +1,10 @@
 #ifndef ZY_LEXER_H
 #define ZY_LEXER_H
 
+#include "zyron/source_span.h"
+
 #include <stddef.h>
 #include <stdint.h>
-
-/* Half-open byte range. Not the ZYRON `span` type, see collections/span.h. */
-typedef struct {
-    uint32_t file_id;
-    size_t begin, end;
-} ZySourceSpan;
 
 typedef enum {
     ZY_T_NAME, ZY_T_WHOLE, ZY_T_REAL, ZY_T_TEXT, ZY_T_RUNE, ZY_T_KEYWORD,
@@ -115,6 +111,7 @@ typedef enum { ZY_LEX_READY, ZY_LEX_BAD_ARGUMENT, ZY_LEX_OOM } ZyLexStatus;
  * - Between ( [ { and its closer no NEWLINE, INDENT or DEDENT is produced.
  *   Any closer lowers the depth; pairing is checked by the Parser. An
  *   unmatched closer at depth 0 is an ordinary DELIMITER.
+ * - The stream always ends in EOF, whatever errors or unclosed brackets precede.
  * - At end of input: NEWLINE if tokens were produced since the last NEWLINE (so
  *   also after an unclosed bracket, with or without a final line break), one
  *   DEDENT per open level, EOF; all empty, at length.

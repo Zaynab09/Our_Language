@@ -92,7 +92,7 @@
 
 **Статус шагов** — 1: Token API согласован с Zaynab 2026-12-24, общее имя `ZySourceSpan` ожидает ответа Umed; 2: на ревью; 3: контейнеры на C в работе, без подключения к Value, GC, Fault и VM.
 
-**Ожидается** — Umed и Ziyodullo: переход AST и диагностики на [ZySourceSpan](include/zyron/source_span.h); Zaynab, Yahyo, Ibrohim: перебор `span` через выходной параметр и ZyValue со статусами OK, DONE, ERROR; Yahyo: Value, equal и hash, включая ошибки пользовательского сравнения; Ibrohim: подключение GC; Ziyodullo: Fault для неверного индекса и отсутствующего ключа.
+**Ожидается** — Umed и Ziyodullo: переход AST и диагностики на [ZySourceSpan](include/zyron/source_span.h); Zaynab, Yahyo, Ibrohim: перебор `span` через выходной параметр и ZyValue со статусами OK, DONE, ERROR; Yahyo: перевод `zy_value_item_equal` и `zy_value_item_hash` на статусы, глубина сравнения; Yahyo и Ibrohim: `ZyObject` первым полем GC-объекта коллекции; Ibrohim: подключение GC; Ziyodullo: Fault для неверного индекса и отсутствующего ключа.
 
 **Проверка** — `bash tests/run.sh all all` из корня репозитория.
 
@@ -102,6 +102,7 @@
 | 2026-12-24. Шаг 3: list, tuple, vector, map, set, span — динамический массив, хеш-таблица с открытой адресацией и порядком вставки, индексы с нуля, курсоры перебора. Элементы копируются по байтам, ошибки возвращаются кодом. Value, GC, Fault, срезы и VM не подключены | В работе | `bash tests/run.sh collections all` — `gcc:14` в Docker (Linux), флаги `-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow`; release и ASan/UBSan: PASS. Через CTest не проверялось | `c740393` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
 | 2026-12-24. Шаг 1: `ZySourceSpan` вынесен в общий заголовок `include/zyron/source_span.h` по предложению Zaynab; в контракте Lexer записано, что поток всегда заканчивается EOF | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Через CTest не проверялось | `349f760` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Предложено Zaynab в переписке; PR ожидает ревью |
 | 2026-12-24. Тесты: проверка утечек не учитывает блоки, выделенные системой до `main` (сбой на Windows нашёл Behruz). Код Lexer и коллекций не менялся | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Случай Windows смоделирован в Linux: с 2 блоками до `main` старые тесты падают, новые проходят. Windows, GCC 16.2.0, `b441c4d`: Behruz сообщил, что `bash tests/run.sh all release` — PASS, а намеренно добавленную утечку тесты находят; sanitize на Windows не запускался | `40166dd` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
+| 2026-12-24. Шаг 3, по запросу Yahyo: `equal` и `hash` возвращают статус, пишут результат через указатель и получают `context` (например, для ограничения глубины); добавлен `ZY_COLL_ERROR`; сравнение содержимого для list, vector, map, set. Несовместимо с прежним `ZyItemType` | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Отдельно проверено с `ZyValue` из `e19a3e0` через временный адаптер: ключи 1 и 1.0, true, text, NaN, сравнение map. На Windows эта версия не запускалась | `95e57bf` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
 
 ## Zaynab
 

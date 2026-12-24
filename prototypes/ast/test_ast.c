@@ -1,9 +1,15 @@
+#include "zyron/source_span.h"
 #include "ast.h"
+
+#ifdef ZY_AST_WITH_LEXER
+#include "lexer/lexer.h"
+#endif
 
 /* Run the same checks when the project is built with -DNDEBUG. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,6 +106,18 @@ static const ZyAstNode *zy_build(ZyAstArena *arena, ZyAstSpec spec)
 static const ZyAstNode *zy_leaf(ZyAstArena *arena, ZyAstKind kind, size_t begin, size_t end)
 {
     return zy_build(arena, (ZyAstSpec){.kind = kind, .span = zy_span(begin, end)});
+}
+
+static void zy_test_source_span(void)
+{
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    ZySourceSpan input = {.file_id = UINT32_MAX, .begin = SIZE_MAX - 3, .end = SIZE_MAX};
+    const ZyAstNode *name = zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = input});
+    ZySourceSpan result = zy_ast_view(name)->span;
+    assert(result.file_id == input.file_id && result.begin == input.begin && result.end == input.end);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 #ifdef ZY_AST_WITH_LEXER
@@ -701,6 +719,7 @@ static void zy_test_oom(void)
 
 int main(void)
 {
+    zy_test_source_span();
 #ifdef ZY_AST_WITH_LEXER
     zy_test_lexer_spans();
 #endif

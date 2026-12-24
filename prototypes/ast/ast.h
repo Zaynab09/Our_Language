@@ -1,29 +1,12 @@
 #ifndef ZY_AST_H
 #define ZY_AST_H
 
+#include "zyron/source_span.h"
+
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdint.h>
 
-/* Use the lexer's byte ranges [begin, end) directly. On C17 compilers
- * without __has_include, define ZY_AST_WITH_LEXER for the combined build. */
-#if defined(ZY_AST_WITH_LEXER)
-#include "lexer/lexer.h"
-#elif defined(__has_include)
-#if __has_include("lexer/lexer.h")
-#include "lexer/lexer.h"
-#endif
-#endif
-
-#ifndef ZY_LEXER_H
-/* Standalone prototype until the lexer is available on the include path. */
-typedef struct {
-    uint32_t file_id;
-    size_t begin, end;
-} ZySourceSpan;
-#endif
-
-/* Transitional spelling used by the semantic analyzer. */
+/* Compatibility for the semantic analyzer and its memory tests during migration. */
 typedef ZySourceSpan ZySpan;
 
 /* The memory module owns the arena. The standalone tests supply the same

@@ -1,5 +1,6 @@
 #include "ast.h"
 
+#include <stdint.h>
 #include <string.h>
 
 struct ZyAstNode {

@@ -29,23 +29,37 @@ cmake --build build/make --parallel
 ctest --test-dir build/make --output-on-failure
 ```
 
+### Полная проверка
+
+Одна команда собирает проект в Debug и Release, запускает CTest и печатает итог по каждой конфигурации:
+
+```sh
+cmake -P cmake/check.cmake
+```
+
+Для общей сборки перед слиянием добавьте строгий режим: `cmake -DSTRICT=ON -P cmake/check.cmake`. Параметр `-DSANITIZE=ON` включает санитайзеры в Linux. Если что-то не собралось или тест не прошёл, команда завершается с ошибкой, но сначала показывает результаты остальных модулей. Отчёты JUnit лежат в `build/check-debug/test-results.xml` и `build/check-release/test-results.xml`.
+
+### Docker
+
 Если Windows блокирует запуск тестов, выполните их в Docker. Команда для PowerShell из корня проекта:
 
 ```powershell
-docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && apt-get install -y gcc libc6-dev cmake ninja-build && cmake -S /src -B /tmp/build -G Ninja && cmake --build /tmp/build && ctest --test-dir /tmp/build --output-on-failure"
+docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && apt-get install -y gcc libc6-dev cmake ninja-build && cmake -DBUILD_ROOT=/tmp/build -P /src/cmake/check.cmake"
 ```
 
-Один модуль можно проверить отдельно: `ctest --preset debug -R memory`.
+После обычной сборки один модуль можно проверить отдельно: `ctest --preset debug -R memory`.
 
 | Параметр CMake | По умолчанию | Назначение |
 | --- | --- | --- |
 | `ZYRON_WERROR` | `ON` | Предупреждение компилятора останавливает сборку |
 | `ZYRON_SANITIZE` | `OFF` | AddressSanitizer и UBSan. В MinGW не работает, нужен Linux |
+| `ZYRON_REQUIRE_ALL` | `OFF` | Строгий режим: отсутствие обязательного модуля или пропуск его части останавливает настройку |
+| `ZYRON_REQUIRED_MODULES` | 11 модулей | Список обязательных модулей |
 | `BUILD_TESTING` | `ON` | Сборка тестов |
 
 ## Модули
 
-Модуль подключается, если его файлы есть в текущей ветке. Список найденных и отсутствующих модулей CMake печатает при настройке. После слияния новых файлов повторите `cmake --preset debug`.
+Модуль подключается, если его файлы есть в текущей ветке. При настройке CMake печатает списки подключённых (`[x]`), отсутствующих (`[ ]`) модулей и пропущенных частей (`[-]`). После слияния новых файлов повторите `cmake --preset debug`.
 
 | Модуль | Владелец | Тесты CTest | Что ещё нужно |
 | --- | --- | --- | --- |
@@ -61,6 +75,8 @@ docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && 
 | `async` | Shohrux | `async.unit` | — |
 | `integration` | Ibrohim, Shohrux | `integration.async_frame`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots` | Модули, которые соединяет тест |
 
+Модули `execution` (Yusuf) и `metaclasses` (Ziyodullo) показаны как отсутствующие, пока их кода нет в репозитории. В список обязательных они войдут вместе с кодом.
+
 Тест `build.toolchain` проверяет, что код собирается как C17 и что `assert` в тестах работает и в Release.
 
 ## Как добавить свой модуль
@@ -75,7 +91,7 @@ docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && 
    endif()
    ```
 
-2. В `CMakeLists.txt` добавьте `zy_add_module(example IF_EXISTS src/example/example.c)` после модулей, от которых он зависит.
+2. В `CMakeLists.txt` добавьте `zy_add_module(example IF_EXISTS src/example/example.c)` после модулей, от которых он зависит, и имя модуля в `ZYRON_REQUIRED_MODULES`.
 3. У каждого теста должна быть своя функция `main()`. Код возврата `0` означает успех.
 
 Если зависимость ещё не попала в ветку, проверяйте её через `if(TARGET zy_memory)`, как в [functions.cmake](../cmake/modules/functions.cmake).

@@ -1,7 +1,14 @@
 #ifndef ZY_GENERATOR_H
 #define ZY_GENERATOR_H
 
-#include "iterator.h"
+#include "zyron/iter_status.h"
+#include <stddef.h>
+
+/* item is borrowed and meaningful only for OK; NULL is a valid item. */
+typedef struct {
+    ZyIterStatus status;
+    const void *item;
+} ZyIterResult;
 
 typedef enum {
     ZY_GEN_CLOSED = 0,

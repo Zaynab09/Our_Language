@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "async_frame.h"
+#include "zyron/conversion.h"
 #include "zyron/text.h"
 #include <string.h>
 #include <assert.h>
@@ -168,7 +169,8 @@ static ZyValueStep send_text(ZyAsyncStack *vm, void *context, ZySignal signal,
 {
     assert(signal == ZY_START && input.tag == ZY_VALUE_NIL);
     ZyValue text;
-    assert(zy_text_new(vm->heap, "hello", 5, &text) == ZY_VAL_OK);
+    const char *bytes = context ? "failed" : "42";
+    assert(zy_text_new(vm->heap, bytes, strlen(bytes), &text) == ZY_VAL_OK);
     return (ZyValueStep){context ? ZY_THROW : ZY_RETURN, NULL, text};
 }
 
@@ -189,8 +191,16 @@ static ZyValueStep receive_text(ZyAsyncStack *vm, void *context, ZySignal signal
     assert(signal == ZY_VALUE || signal == ZY_ERROR);
     collect(vm->heap, 1);
     assert(zy_is_text(input));
-    const ZyText *text = zy_text_view(input);
-    assert(text->length == 5 && memcmp(text->bytes, "hello", 5) == 0);
+    ZyValue number = zy_nil();
+    if (signal == ZY_VALUE) {
+        assert(zy_to_whole(input, &number) == ZY_VAL_OK);
+        assert(number.tag == ZY_VALUE_WHOLE && number.as.whole == 42);
+    } else {
+        const ZyText *text = zy_text_view(input);
+        assert(text->length == 6 && memcmp(text->bytes, "failed", 6) == 0);
+        assert(zy_to_whole(input, &number) == ZY_VAL_BAD_VALUE);
+        assert(number.tag == ZY_VALUE_NIL);
+    }
     return (ZyValueStep){signal == ZY_ERROR ? ZY_THROW : ZY_RETURN, NULL, input};
 }
 

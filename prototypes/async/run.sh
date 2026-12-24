@@ -4,15 +4,15 @@ cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 
-frames=b91a0952993f917bf01fa0b0a4f57bd2076085de
+frames=7266e88b5145e3db9e50b7da92baeecd0742f0e5
 memory=807641a51055bb7c88bfdaf374813d1160886614
-values=e19a3e070fa1264766137daed80b51402a28e100
+values=6367f173a516ce7a61bc91e13d6786efc5e1b7d3
 ast=0f6d8d20e867a73d6c19c710c1390b9c1d768805
 iteration=98278d4f2680645c6307f67c8f10d767061081b2
 extract() {
     git archive "$@" | tar -x -C "$out"
 }
-# Never compile the placeholder value.h from the frames branch.
+# Compile all modules against one version of value.h, including conversion support.
 extract "$frames" include/zyron src/vm src/runtime src/compiler tests ':!include/zyron/value.h'
 extract "$memory" include/memory src/memory tests/memory prototypes/memory
 extract "$values" include/zyron src/runtime tests/value
@@ -21,7 +21,7 @@ async=prototypes/async
 flags=(-std=c17 -Wall -Wextra -Werror -pedantic -I"$out/include" -I"$async" -I"$out/prototypes/memory")
 mem=("$out"/src/memory/*.c)
 vm=("$out"/src/vm/*.c)
-values_src=("$out"/src/runtime/{number,operations,text,type,value}.c)
+values_src=("$out"/src/runtime/{conversion,number,operations,text,type,value}.c)
 roots="$out/prototypes/memory/runtime_roots.c"
 build_test() {
     local name=$1

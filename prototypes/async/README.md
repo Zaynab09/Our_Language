@@ -34,9 +34,9 @@ bash prototypes/async/run.sh --all
 CI использует второй вариант. Скрипт извлекает зависимости во временную папку
 через git archive. Если коммиты отсутствуют локально, выполните `git fetch origin`.
 
-- [Кадры функций](https://github.com/Zaynab09/Our_Language/blob/b91a0952993f917bf01fa0b0a4f57bd2076085de/docs/FUNCTIONS_API.md)
+- [Кадры функций](https://github.com/Zaynab09/Our_Language/blob/7266e88b5145e3db9e50b7da92baeecd0742f0e5/docs/FUNCTIONS_API.md)
 - [Куча и GC](https://github.com/Zaynab09/Our_Language/blob/807641a51055bb7c88bfdaf374813d1160886614/docs/MEMORY.md)
-- [ZyValue](https://github.com/Zaynab09/Our_Language/blob/e19a3e070fa1264766137daed80b51402a28e100/docs/VALUE_API.md) заменяет временный заголовок из ветки кадров.
+- [ZyValue](https://github.com/Zaynab09/Our_Language/blob/6367f173a516ce7a61bc91e13d6786efc5e1b7d3/docs/VALUE_API.md) задаёт единый заголовок для кадров и корутин. Тесты проверяют преобразование текста в whole после await.
 - [ZyGcTask](https://github.com/Zaynab09/Our_Language/blob/807641a51055bb7c88bfdaf374813d1160886614/prototypes/memory/runtime_roots.h) отслеживает кадр и результат. Тесты этого адаптера используют итератор из `98278d4`.
 - AST из `0f6d8d2` требуется только для тестов семантического анализа.
 

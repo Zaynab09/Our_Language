@@ -196,12 +196,14 @@
 **Зависимости** — Yusuf — состояние VM; Ibrohim — куча и GC; Shohrux — граница между потоками и задачами, команды CI.
 
 **Статус шага 1** — в работе: общая сборка и CTest готовы к ревью.
-**Статус шагов 2–3** — запланированы.
-**Ожидается** — Behruz: новые узлы AST в `semantic.c`; Ibrohim: `zy_value_item_type()` вместо своей обёртки в `value_items.c`; Ibrohim и Shohrux: поле `handlers` в тестах; Yusuf и Ziyodullo: код модулей.
+**Статус шага 2** — в работе: Zaynab согласна с моделью Single-Threaded VM для v0.1 (сообщение от 2026-12-24), Event Loop работает в том же потоке; документ ещё не написан.
+**Статус шага 3** — запланирован.
+**Ожидается** — Ibrohim: поле `handlers` в `test_runtime_roots.c` и `test_generator_roots.c`, `zy_value_item_type()` вместо своей обёртки в `value_items.c`; Yusuf и Ibrohim: подтвердить модель «одна VM и её куча принадлежат одному потоку»; Yusuf и Ziyodullo: код модулей.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24. Шаг 1: общая сборка CMake и CTest, [инструкция](docs/BUILD.md). Модуль подключается, если его файлы есть в ветке. Файлы модулей не менялись | Готово к ревью | Код семи веток (memory-gc 5ffa8d0, value-object d2ccc18, classes c54b8c0, collections 72bc3e9, functions-closures 74d1792, iteration 98278d4, async 55f9b40) сложен во временном каталоге. `cmake -S . -B build -G Ninja`, `cmake --build build -- -k 0`, `ctest --test-dir build` — GCC 14.2.0, CMake 3.31.6, Debian в Docker; Debug, Release и `ZYRON_SANITIZE=ON`: пройден 21 из 27. Пять тестов не собираются из-за предупреждений: `semantic.c` не обрабатывает новые узлы AST, в трёх тестах не задано поле `handlers`. С `ZYRON_WERROR=OFF` (Debug и санитайзеры) пройдено 26 из 27. `integration.collection_roots` падает от бесконечной рекурсии при сравнении списка, содержащего себя; с `zy_value_item_type()` во временной копии тест проходит. Каждая ветка отдельно, Debug: все доступные тесты пройдены. Windows, GCC 16.2.0: сборка проходит (общая — с `ZYRON_WERROR=OFF`), тесты не запускались — их блокирует Smart App Control. Clang не проверялся | `03fb0ff` | — | Ожидает ревью |
+| 2026-12-24. Шаг 1, по запросу Zaynab: список подключённых и отсутствующих модулей, строгий режим `ZYRON_REQUIRE_ALL`, проверка Debug и Release одной командой с итогом | Готово к ревью | functions-closures 9b83659, async 5763e1f, остальные ветки как в записи выше. `cmake -DSTRICT=ON -P cmake/check.cmake`, отдельно с `-DSANITIZE=ON` — GCC 14.2.0, Debian в Docker; Debug и Release: пройдено 24 из 27. Не прошли `integration.runtime_roots` и `integration.generator_roots` (не задано поле `handlers`), `integration.collection_roots` (рекурсия, см. выше). Строгий режим на ветке с одним модулем памяти завершается ошибкой со списком недостающего; без него пройдено 3 из 3 | `b91d00d` | — | Ожидает ревью |
 
 ## Shohrux
 

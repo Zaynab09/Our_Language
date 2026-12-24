@@ -31,14 +31,14 @@ extract_revision() {
 }
 
 extract_revision 0f6d8d20e867a73d6c19c710c1390b9c1d768805 prototypes/ast
-frames=b91a0952993f917bf01fa0b0a4f57bd2076085de
+frames=7266e88b5145e3db9e50b7da92baeecd0742f0e5
 if [[ $scope == pr2 ]]; then
-    # Reproduce PR #2 on its own, including its temporary value.h.
+    # Reproduce PR #2 on its own, including its own snapshot of value.h.
     extract_revision "$frames" include/zyron src tests
 else
     # Use one canonical ZyValue for frames, the scheduler and collections.
     extract_revision "$frames" include/zyron src tests ':!include/zyron/value.h'
-    extract_revision e19a3e070fa1264766137daed80b51402a28e100 include/zyron src/runtime tests/value
+    extract_revision 6367f173a516ce7a61bc91e13d6786efc5e1b7d3 include/zyron src/runtime tests/value
 fi
 ast="$out/prototypes/ast"
 flags+=(-DZY_AST_WITH_MEMORY -I"$out/include" -Iinclude -Iprototypes/memory -I"$ast")
@@ -64,14 +64,14 @@ fi
 
 extract_revision ef43736cc157fc3cfb938fbded436dd648baa030 prototypes/async
 extract_revision 98278d4f2680645c6307f67c8f10d767061081b2 prototypes/iteration prototypes/parser
-extract_revision e6d25ed896b54d2c9cbd92ba2fbb140323213a61 \
+extract_revision 62c858dbde9a7dd7dda5b16bb3a06ff76c8fe333 \
     include/collections src/collections tests/collections tests/support include/lexer src/lexer \
     include/zyron/source_span.h
 async="$out/prototypes/async"
 iteration="$out/prototypes/iteration"
 parser="$out/prototypes/parser"
 flags+=(-I"$async" -I"$iteration" -I"$parser")
-values=("$out/src/runtime/"{number,operations,text,type,value}.c)
+values=("$out/src/runtime/"{conversion,number,operations,text,type,value}.c)
 run_suite value "${values[@]}" "$out/tests/value/"*.c -lm
 run_suite async "$async/async.c" "$async/test_async.c"
 run_suite async-frame "${runtime[@]}" "$async/async.c" "$async/async_frame.c" \
@@ -97,4 +97,4 @@ run_suite collections "${collections[@]}" "$out/tests/collections/"*.c
 run_suite collection-roots "${collections[@]}" "$async/async.c" "$iteration/iterator.c" \
     "$out/src/runtime/closure.c" \
     prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c \
-    "${values[@]}" tests/memory/integration/test_collection_roots.c -lm
+    prototypes/memory/value_items.c "${values[@]}" tests/memory/integration/test_collection_roots.c -lm

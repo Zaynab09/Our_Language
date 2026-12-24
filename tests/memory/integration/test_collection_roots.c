@@ -8,17 +8,17 @@
 #include "support/check.h"
 
 /* Stress collision handling independently of the production hash. */
-static bool zy_colliding_hash(const void *item, uint64_t *out) {
+static ZyCollStatus zy_colliding_hash(const void *item, void *context, uint64_t *out) {
+    (void)context;
     const ZyValue *key = item;
     if (key->tag != ZY_VALUE_OBJECT) {
-        return false;
+        return ZY_COLL_UNHASHABLE;
     }
     *out = 1;
-    return true;
+    return ZY_COLL_OK;
 }
 
 static const ZyItemType zy_values = {.size = sizeof(ZyValue)};
-static const ZyItemType zy_keys = {sizeof(ZyValue), zy_value_item_equal, zy_value_item_hash};
 
 static ZyValue zy_object(ZyGcObject *object) {
     ZY_CHECK(object);
@@ -107,7 +107,7 @@ static void zy_nested_sequences(ZyHeap *heap) {
 
 static void zy_map_edges(ZyHeap *heap) {
     ZyMap *map;
-    ZY_CHECK(zy_map_new(zy_keys, sizeof(ZyValue), &map) == ZY_COLL_OK);
+    ZY_CHECK(zy_map_new(zy_gc_value_items(), sizeof(ZyValue), &map) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_map(heap, map, zy_gc_trace_value, zy_gc_trace_value);
     ZY_CHECK(owner && zy_gc_add_root(heap, &owner));
     ZyValue key = zy_box(heap, 1);
@@ -129,7 +129,7 @@ static void zy_map_edges(ZyHeap *heap) {
 
 static void zy_set_rebuild(ZyHeap *heap) {
     ZySet *set;
-    ZyItemType collisions = zy_keys;
+    ZyItemType collisions = zy_gc_value_items();
     collisions.hash = zy_colliding_hash;
     ZY_CHECK(zy_set_new(collisions, &set) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_set(heap, set, zy_gc_trace_value);
@@ -156,8 +156,8 @@ static void zy_set_rebuild(ZyHeap *heap) {
 static void zy_value_keys(ZyHeap *heap) {
     ZyMap *map;
     ZySet *set;
-    ZY_CHECK(zy_map_new(zy_keys, sizeof(ZyValue), &map) == ZY_COLL_OK);
-    ZY_CHECK(zy_set_new(zy_keys, &set) == ZY_COLL_OK);
+    ZY_CHECK(zy_map_new(zy_gc_value_items(), sizeof(ZyValue), &map) == ZY_COLL_OK);
+    ZY_CHECK(zy_set_new(zy_gc_value_items(), &set) == ZY_COLL_OK);
     ZyValue table = zy_object(zy_gc_adopt_map(heap, map, zy_gc_trace_value, zy_gc_trace_value));
     ZyValue members = zy_object(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
     ZY_CHECK(zy_gc_add_source(heap, &table, zy_gc_trace_value));
@@ -186,6 +186,27 @@ static void zy_value_keys(ZyHeap *heap) {
     bool present;
     ZY_CHECK(zy_set_contains(set, &real, &present) == ZY_COLL_OK && present);
     ZY_CHECK(zy_gc_remove_root(heap, &table));
+    zy_sweep(heap, 3, 0);
+}
+
+static void zy_unsupported_value_keys(ZyHeap *heap) {
+    ZyItemType items = zy_gc_value_items();
+    ZyList *left, *right;
+    ZySet *set;
+    ZY_CHECK(zy_list_new(items, &left) == ZY_COLL_OK);
+    ZY_CHECK(zy_list_new(items, &right) == ZY_COLL_OK);
+    ZY_CHECK(zy_set_new(items, &set) == ZY_COLL_OK);
+    ZyValue a = zy_object(zy_gc_adopt_list(heap, left, zy_gc_trace_value));
+    ZyValue b = zy_object(zy_gc_adopt_list(heap, right, zy_gc_trace_value));
+    ZY_CHECK(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
+    ZY_CHECK(zy_list_append(left, &a) == ZY_COLL_OK);
+    ZY_CHECK(zy_list_append(right, &b) == ZY_COLL_OK);
+    /* Value cannot compare nested lists yet. Do not turn this into false. */
+    bool equal = true;
+    ZY_CHECK(zy_list_equal(left, right, NULL, &equal) == ZY_COLL_ERROR);
+    ZY_CHECK(equal);
+    ZY_CHECK(zy_set_add(set, &a, NULL) == ZY_COLL_UNHASHABLE);
+    ZY_CHECK(zy_set_length(set) == 0);
     zy_sweep(heap, 3, 0);
 }
 
@@ -287,6 +308,7 @@ static void zy_async_list_iterator(ZyHeap *heap) {
     ZY_CHECK(item.status == ZY_ITER_OK);
     const ZyValue *value = item.item;
     const ZyCell *borrowed = zy_gc_data(value->as.object);
+    ZY_CHECK(zy_object_kind(*value) == ZY_OBJ_CELL);
     ZY_CHECK(borrowed->value.as.whole == 73);
     ZY_CHECK(zy_next(&cursor).status == ZY_ITER_DONE);
     ZY_CHECK(zy_gc_release(heap, owner));
@@ -297,8 +319,8 @@ int main(void) {
     zy_test_start();
     void (*const scenarios[])(ZyHeap *) = {
         zy_list_cycle, zy_nested_sequences, zy_map_edges, zy_set_rebuild,
-        zy_value_keys, zy_transfer_failure, zy_incomplete_trace, zy_value_span,
-        zy_async_list_iterator
+        zy_value_keys, zy_unsupported_value_keys, zy_transfer_failure,
+        zy_incomplete_trace, zy_value_span, zy_async_list_iterator
     };
     size_t count = sizeof(scenarios) / sizeof(scenarios[0]);
     for (size_t i = 0; i < count; i++) {

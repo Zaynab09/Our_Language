@@ -5,6 +5,10 @@
 #include "collections/table.h"
 #include "memory/gc.h"
 
+/* Optional adapter from value_items.c. Use with ZyValue entries and the
+ * status-returning collection callbacks. Requires the Value implementation. */
+ZyItemType zy_gc_value_items(void);
+
 /* Transfer unique ownership of a live container to one GC object. On NULL
  * the caller retains ownership. Publish the returned handle before the next
  * collection. The original container pointer is now borrowed, never free it.

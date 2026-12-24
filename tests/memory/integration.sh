@@ -31,9 +31,17 @@ extract_revision() {
 }
 
 extract_revision 0f6d8d20e867a73d6c19c710c1390b9c1d768805 prototypes/ast
-extract_revision b91a0952993f917bf01fa0b0a4f57bd2076085de include/zyron src tests
+frames=b91a0952993f917bf01fa0b0a4f57bd2076085de
+if [[ $scope == pr2 ]]; then
+    # Reproduce PR #2 on its own, including its temporary value.h.
+    extract_revision "$frames" include/zyron src tests
+else
+    # Use one canonical ZyValue for frames, the scheduler and collections.
+    extract_revision "$frames" include/zyron src tests ':!include/zyron/value.h'
+    extract_revision e19a3e070fa1264766137daed80b51402a28e100 include/zyron src/runtime tests/value
+fi
 ast="$out/prototypes/ast"
-flags+=(-DZY_AST_WITH_MEMORY -Iinclude -Iprototypes/memory -I"$out/include" -I"$ast")
+flags+=(-DZY_AST_WITH_MEMORY -I"$out/include" -Iinclude -Iprototypes/memory -I"$ast")
 runtime=("$out/src/vm/frame.c" "$out/src/vm/suspend.c" "$out/src/runtime/closure.c")
 compiler=("$ast/ast.c" "$out/src/compiler/symtable.c" "$out/src/compiler/semantic.c")
 
@@ -54,22 +62,29 @@ if [[ $scope == pr2 ]]; then
     exit 0
 fi
 
-extract_revision 15aee05a021669c438b8081103d7658ad29c9f09 prototypes/async
+extract_revision ef43736cc157fc3cfb938fbded436dd648baa030 prototypes/async
 extract_revision 98278d4f2680645c6307f67c8f10d767061081b2 prototypes/iteration prototypes/parser
-extract_revision a9746b7d20b54a2193853ca5f0fb0fe976c04fb8 \
-    include/collections src/collections tests/collections tests/support include/lexer src/lexer
+extract_revision e6d25ed896b54d2c9cbd92ba2fbb140323213a61 \
+    include/collections src/collections tests/collections tests/support include/lexer src/lexer \
+    include/zyron/source_span.h
 async="$out/prototypes/async"
 iteration="$out/prototypes/iteration"
 parser="$out/prototypes/parser"
 flags+=(-I"$async" -I"$iteration" -I"$parser")
+values=("$out/src/runtime/"{number,operations,text,type,value}.c)
+run_suite value "${values[@]}" "$out/tests/value/"*.c -lm
 run_suite async "$async/async.c" "$async/test_async.c"
 run_suite async-frame "${runtime[@]}" "$async/async.c" "$async/async_frame.c" \
-    "$async/test_async_frame.c"
+    prototypes/memory/runtime_roots.c "${values[@]}" "$async/test_async_frame.c" -lm
 run_suite iteration "$iteration/iterator.c" "$iteration/test_iterator.c"
 run_suite generator "$iteration/generator.c" "$iteration/test_generator.c"
 run_suite roots "${runtime[@]}" "$async/async.c" "$iteration/iterator.c" \
     prototypes/memory/runtime_roots.c tests/memory/tracker.c \
     tests/memory/integration/test_runtime_roots.c
+
+run_suite generator-roots "${runtime[@]}" "$async/async.c" "$iteration/generator.c" \
+    prototypes/memory/runtime_roots.c prototypes/memory/generator_roots.c \
+    tests/memory/tracker.c tests/memory/integration/test_generator_roots.c "${values[@]}" -lm
 
 # Count live allocations across the front end, native buffers and GC handles.
 flags+=(-I"$out/tests" -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc
@@ -82,4 +97,4 @@ run_suite collections "${collections[@]}" "$out/tests/collections/"*.c
 run_suite collection-roots "${collections[@]}" "$async/async.c" "$iteration/iterator.c" \
     "$out/src/runtime/closure.c" \
     prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c \
-    tests/memory/integration/test_collection_roots.c
+    "${values[@]}" tests/memory/integration/test_collection_roots.c -lm

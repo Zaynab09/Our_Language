@@ -3,15 +3,11 @@
 #include "runtime_roots.h"
 #include "iterator.h"
 #include "zyron/closure.h"
+#include "zyron/text.h"
+#include "zyron/type.h"
 #include "support/check.h"
 
-/* Test identity for object keys only. Production equality belongs to Value. */
-static bool zy_same_object(const void *a, const void *b) {
-    const ZyValue *left = a;
-    const ZyValue *right = b;
-    return left->as.object == right->as.object;
-}
-
+/* Stress collision handling independently of the production hash. */
 static bool zy_colliding_hash(const void *item, uint64_t *out) {
     const ZyValue *key = item;
     if (key->tag != ZY_VALUE_OBJECT) {
@@ -22,16 +18,33 @@ static bool zy_colliding_hash(const void *item, uint64_t *out) {
 }
 
 static const ZyItemType zy_values = {.size = sizeof(ZyValue)};
-static const ZyItemType zy_keys = {sizeof(ZyValue), zy_same_object, zy_colliding_hash};
+static const ZyItemType zy_keys = {sizeof(ZyValue), zy_value_item_equal, zy_value_item_hash};
 
 static ZyValue zy_object(ZyGcObject *object) {
     ZY_CHECK(object);
-    return (ZyValue){.tag = ZY_VALUE_OBJECT, .as.object = object};
+    return zy_from_object(object);
 }
 
+static void zy_check_kind(ZyGcObject *owner, ZyObjectKind kind, ZyType type) {
+    ZyValue value = zy_object(owner);
+    ZY_CHECK(zy_object_kind(value) == kind);
+    ZY_CHECK(zy_value_type(value) == type);
+    ZY_CHECK(!zy_is_text(value));
+    ZyValue result = zy_nil();
+    ZY_CHECK(zy_type_coerce(type, value, &result) == ZY_VAL_OK);
+    ZY_CHECK(zy_value_identical(value, result));
+    ZY_CHECK(zy_type_coerce(ZY_TYPE_TEXT, value, &result) == ZY_VAL_BAD_TYPE);
+}
+
+typedef struct {
+    ZyObject header;
+    int number;
+} ZyBox;
+
 static ZyValue zy_box(ZyHeap *heap, int value) {
-    ZyValue box = zy_object(zy_heap_alloc(heap, sizeof(int), NULL, NULL));
-    *(int *)zy_gc_data(box.as.object) = value;
+    ZyValue box = zy_object(zy_heap_alloc(heap, sizeof(ZyBox), NULL, NULL));
+    ZyBox *data = zy_gc_data(box.as.object);
+    *data = (ZyBox){.header.kind = ZY_OBJ_INSTANCE, .number = value};
     return box;
 }
 
@@ -58,6 +71,7 @@ static void zy_list_cycle(ZyHeap *heap) {
     const void *entry;
     ZY_CHECK(zy_list_next(list, &cursor, &entry) == ZY_COLL_OK);
     zy_sweep(heap, 0, 2);
+    zy_check_kind(owner, ZY_OBJ_LIST, ZY_TYPE_LIST);
     ZY_CHECK(zy_list_next(list, &cursor, &entry) == ZY_COLL_OK);
     ZY_CHECK(((const ZyValue *)entry)->as.object == child.as.object);
     ZY_CHECK(zy_list_remove(list, 1, NULL) == ZY_COLL_OK);
@@ -79,8 +93,10 @@ static void zy_nested_sequences(ZyHeap *heap) {
     ZyGcObject *outer = zy_gc_adopt_tuple(heap, tuple, zy_gc_trace_value);
     ZY_CHECK(outer && zy_gc_retain(heap, outer));
     zy_sweep(heap, 0, 3);
+    zy_check_kind(outer, ZY_OBJ_TUPLE, ZY_TYPE_TUPLE);
+    zy_check_kind(inner.as.object, ZY_OBJ_VECTOR, ZY_TYPE_VECTOR);
     ZY_CHECK(zy_gc_collection_data(outer) == tuple);
-    ZY_CHECK(*(int *)zy_gc_data(child.as.object) == 7);
+    ZY_CHECK(((const ZyBox *)zy_gc_data(child.as.object))->number == 7);
     /* A cycle can cross an immutable tuple and a mutable vector. */
     ZyValue parent = zy_object(outer);
     ZY_CHECK(zy_vector_set(vector, 0, &parent) == ZY_COLL_OK);
@@ -98,6 +114,7 @@ static void zy_map_edges(ZyHeap *heap) {
     ZyValue value = zy_box(heap, 2);
     ZY_CHECK(zy_map_set(map, &key, &value) == ZY_COLL_OK);
     zy_sweep(heap, 0, 3);
+    zy_check_kind(owner, ZY_OBJ_MAP, ZY_TYPE_MAP);
     ZyValue next = zy_box(heap, 3);
     ZY_CHECK(zy_map_set(map, &key, &next) == ZY_COLL_OK);
     zy_sweep(heap, 1, 3);
@@ -112,7 +129,9 @@ static void zy_map_edges(ZyHeap *heap) {
 
 static void zy_set_rebuild(ZyHeap *heap) {
     ZySet *set;
-    ZY_CHECK(zy_set_new(zy_keys, &set) == ZY_COLL_OK);
+    ZyItemType collisions = zy_keys;
+    collisions.hash = zy_colliding_hash;
+    ZY_CHECK(zy_set_new(collisions, &set) == ZY_COLL_OK);
     ZyGcObject *owner = zy_gc_adopt_set(heap, set, zy_gc_trace_value);
     ZY_CHECK(owner && zy_gc_retain(heap, owner));
     ZyValue keys[64];
@@ -123,13 +142,51 @@ static void zy_set_rebuild(ZyHeap *heap) {
         ZY_CHECK(zy_set_add(set, &keys[i], &added) == ZY_COLL_OK && !added);
     }
     zy_sweep(heap, 0, 65);
+    zy_check_kind(owner, ZY_OBJ_SET, ZY_TYPE_SET);
     for (size_t i = 0; i < 63; i++) {
         ZY_CHECK(zy_set_remove(set, &keys[i]) == ZY_COLL_OK);
     }
     zy_sweep(heap, 63, 2);
-    ZY_CHECK(*(int *)zy_gc_data(keys[63].as.object) == 63);
+    ZY_CHECK(((const ZyBox *)zy_gc_data(keys[63].as.object))->number == 63);
     ZY_CHECK(zy_gc_release(heap, owner));
     zy_sweep(heap, 2, 0);
+}
+
+/* Equal replacements keep the original key. Only the map is rooted. */
+static void zy_value_keys(ZyHeap *heap) {
+    ZyMap *map;
+    ZySet *set;
+    ZY_CHECK(zy_map_new(zy_keys, sizeof(ZyValue), &map) == ZY_COLL_OK);
+    ZY_CHECK(zy_set_new(zy_keys, &set) == ZY_COLL_OK);
+    ZyValue table = zy_object(zy_gc_adopt_map(heap, map, zy_gc_trace_value, zy_gc_trace_value));
+    ZyValue members = zy_object(zy_gc_adopt_set(heap, set, zy_gc_trace_value));
+    ZY_CHECK(zy_gc_add_source(heap, &table, zy_gc_trace_value));
+    zy_check_kind(table.as.object, ZY_OBJ_MAP, ZY_TYPE_MAP);
+    zy_check_kind(members.as.object, ZY_OBJ_SET, ZY_TYPE_SET);
+
+    ZyValue first, duplicate;
+    ZY_CHECK(zy_text_new(heap, "key", 3, &first) == ZY_VAL_OK);
+    ZY_CHECK(zy_text_new(heap, "key", 3, &duplicate) == ZY_VAL_OK);
+    ZY_CHECK(!zy_value_identical(first, duplicate));
+    ZyValue one = zy_whole(1), real = zy_real(1.0), yes = zy_logic(true);
+    ZY_CHECK(zy_map_set(map, &first, &one) == ZY_COLL_OK);
+    ZY_CHECK(zy_map_set(map, &duplicate, &members) == ZY_COLL_OK);
+    bool added;
+    ZY_CHECK(zy_set_add(set, &one, &added) == ZY_COLL_OK && added);
+    ZY_CHECK(zy_set_add(set, &real, &added) == ZY_COLL_OK && !added);
+    ZY_CHECK(zy_set_add(set, &yes, &added) == ZY_COLL_OK && added);
+    ZY_CHECK(zy_set_add(set, &table, NULL) == ZY_COLL_UNHASHABLE);
+    ZY_CHECK(zy_map_set(map, &members, &first) == ZY_COLL_UNHASHABLE);
+    ZY_CHECK(zy_set_length(set) == 2 && zy_map_length(map) == 1);
+
+    zy_sweep(heap, 1, 3); /* map -> original text key and set */
+    const void *found;
+    ZY_CHECK(zy_map_get(map, &first, &found) == ZY_COLL_OK);
+    ZY_CHECK(zy_value_identical(*(const ZyValue *)found, members));
+    bool present;
+    ZY_CHECK(zy_set_contains(set, &real, &present) == ZY_COLL_OK && present);
+    ZY_CHECK(zy_gc_remove_root(heap, &table));
+    zy_sweep(heap, 3, 0);
 }
 
 static void zy_transfer_failure(ZyHeap *heap) {
@@ -173,7 +230,7 @@ static void zy_incomplete_trace(ZyHeap *heap) {
     ZY_CHECK(zy_heap_count(heap) == 3);
     zy_abort = false;
     zy_sweep(heap, 1, 2);
-    ZY_CHECK(*(int *)zy_gc_data(child.as.object) == 5);
+    ZY_CHECK(((const ZyBox *)zy_gc_data(child.as.object))->number == 5);
     ZY_CHECK(zy_gc_release(heap, owner));
     zy_sweep(heap, 2, 0);
 }
@@ -237,9 +294,11 @@ static void zy_async_list_iterator(ZyHeap *heap) {
 }
 
 int main(void) {
+    zy_test_start();
     void (*const scenarios[])(ZyHeap *) = {
         zy_list_cycle, zy_nested_sequences, zy_map_edges, zy_set_rebuild,
-        zy_transfer_failure, zy_incomplete_trace, zy_value_span, zy_async_list_iterator
+        zy_value_keys, zy_transfer_failure, zy_incomplete_trace, zy_value_span,
+        zy_async_list_iterator
     };
     size_t count = sizeof(scenarios) / sizeof(scenarios[0]);
     for (size_t i = 0; i < count; i++) {
@@ -249,6 +308,7 @@ int main(void) {
         zy_heap_destroy(heap);
         ZY_CHECK(zy_test_live_blocks() == 0);
     }
-    printf("GC collections: %zu scenarios passed, zero live blocks\n", count);
+    printf("GC collections: %zu scenarios passed, 5 object kinds verified, zero live blocks\n",
+           count);
     return EXIT_SUCCESS;
 }

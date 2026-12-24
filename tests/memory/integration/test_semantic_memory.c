@@ -195,6 +195,7 @@ static void zy_test_seal(ZyAstArena *arena) {
 }
 
 int main(void) {
+    zy_test_start();
     const ZyExample examples[] = {
         {"func f(x):\n    emit x\n    give 2\n", ZY_SEMANTIC_GIVE_IN_STREAM, "give 2", false},
         {"func f(x):\n    give x\n    emit 1\n", ZY_SEMANTIC_GIVE_IN_STREAM, "give x", false},

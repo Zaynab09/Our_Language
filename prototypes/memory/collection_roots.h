@@ -8,6 +8,8 @@
 /* Transfer unique ownership of a live container to one GC object. On NULL
  * the caller retains ownership. Publish the returned handle before the next
  * collection. The original container pointer is now borrowed, never free it.
+ * Each successful result has a ZyObject header with the corresponding
+ * ZY_OBJ_* kind and can be passed directly to zy_from_object.
  * A trace receives the address of one stored item. Use NULL for plain data.
  * Every referenced object must belong to this heap. */
 ZyGcObject *zy_gc_adopt_list(ZyHeap *heap, ZyList *list, ZyTrace item);

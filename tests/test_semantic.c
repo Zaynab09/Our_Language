@@ -8,15 +8,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A tiny parser for these tests only: names, numbers, +, calls and the
- * statements the AST has. Replace it with Zaynab's parser when it lands. */
+/* A tiny parser for these tests only: names, numbers, +, calls, a.b, a[i] and
+ * the statements the AST has. Replace it with Zaynab's parser when it lands. */
 static ZyAstArena *arena;
 static const char *src;
 static size_t pos;
 
-static ZySpan since(size_t begin)
+static ZySourceSpan since(size_t begin)
 {
-    return (ZySpan){.begin = begin, .end = pos};
+    return (ZySourceSpan){.begin = begin, .end = pos};
 }
 
 static const ZyAstNode *make(ZyAstSpec spec)
@@ -38,7 +38,7 @@ static bool take(char c)
     return true;
 }
 
-static ZySpan word(void)
+static ZySourceSpan word(void)
 {
     while (src[pos] == ' ') {
         pos++;
@@ -51,21 +51,47 @@ static ZySpan word(void)
     return since(begin);
 }
 
-static bool is(ZySpan span, const char *text)
+static bool is(ZySourceSpan span, const char *text)
 {
     size_t size = strlen(text);
     return span.end - span.begin == size &&
            memcmp(src + span.begin, text, size) == 0;
 }
 
+/* Skips a whole line start like "    else" when it is the next one. */
+static bool take_line(size_t indent, const char *text)
+{
+    if (strspn(src + pos, " ") != indent ||
+        strncmp(src + pos + indent, text, strlen(text)) != 0) {
+        return false;
+    }
+    pos += indent + strlen(text);
+    return true;
+}
+
 static const ZyAstNode *expression(void);
 
-static const ZyAstNode *operand(ZySpan first)
+static const ZyAstNode *operand(ZySourceSpan first)
 {
     bool number = isdigit((unsigned char)src[first.begin]);
     const ZyAstNode *node = make((ZyAstSpec){
         .kind = number ? ZY_AST_LITERAL : ZY_AST_NAME, .span = first});
-    while (src[pos] == '(') {
+    while (src[pos] == '(' || src[pos] == '[' || src[pos] == '.') {
+        if (src[pos] != '(') {
+            ZyAstSpec spec = {.kind = src[pos] == '[' ? ZY_AST_INDEX : ZY_AST_MEMBER};
+            pos++;
+            if (spec.kind == ZY_AST_INDEX) {
+                spec.as.index.object = node;
+                spec.as.index.index = expression();
+                assert(take(']'));
+            } else {
+                spec.as.member.object = node;
+                spec.as.member.name = word();
+            }
+            spec.span = since(first.begin);
+            node = make(spec);
+            continue;
+        }
         const ZyAstNode *args[8];
         size_t count = 0;
         pos++;
@@ -81,11 +107,11 @@ static const ZyAstNode *operand(ZySpan first)
     return node;
 }
 
-static const ZyAstNode *expression_from(ZySpan first)
+static const ZyAstNode *expression_from(ZySourceSpan first)
 {
     const ZyAstNode *left = operand(first);
     while (take('+')) {
-        ZySpan op = since(pos - 1);
+        ZySourceSpan op = since(pos - 1);
         const ZyAstNode *right = operand(word());
         left = make((ZyAstSpec){
             .kind = ZY_AST_BINARY,
@@ -102,15 +128,60 @@ static const ZyAstNode *expression(void)
 
 static const ZyAstNode *block(size_t indent, ZyAstKind kind);
 
+static const ZyAstNode *body(size_t indent)
+{
+    assert(take(':') && take('\n'));
+    return block(indent + 4, ZY_AST_BLOCK);
+}
+
+static const ZyAstNode *when(size_t indent, size_t begin)
+{
+    const ZyAstNode *maybe[4];
+    ZyAstSpec spec = {.kind = ZY_AST_WHEN};
+    spec.as.when.condition = expression();
+    spec.as.when.body = body(indent);
+    size_t count = 0;
+    size_t start = pos + indent;
+    while (take_line(indent, "maybe ")) {
+        assert(count < 4);
+        ZyAstSpec branch = {.kind = ZY_AST_WHEN};
+        branch.as.when.condition = expression();
+        branch.as.when.body = body(indent);
+        branch.span = since(start);
+        maybe[count++] = make(branch);
+        start = pos + indent;
+    }
+    if (take_line(indent, "else")) {
+        spec.as.when.else_body = body(indent);
+    }
+    spec.as.when.maybe = (ZyAstList){maybe, count};
+    spec.span = since(begin);
+    return make(spec); /* copies the list */
+}
+
 static const ZyAstNode *statement(size_t indent)
 {
     ZyAstSpec spec = {0};
-    ZySpan first = word();
+    ZySourceSpan first = word();
     if (is(first, "stop") || is(first, "skip")) {
         spec.kind = is(first, "stop") ? ZY_AST_STOP : ZY_AST_SKIP;
     } else if (is(first, "give") || is(first, "emit")) {
         spec.kind = is(first, "give") ? ZY_AST_GIVE : ZY_AST_EMIT;
         spec.as.single.expr = expression();
+    } else if (is(first, "null")) {
+        spec.kind = ZY_AST_NULL;
+    } else if (is(first, "seal")) {
+        spec.kind = ZY_AST_ASSIGN;
+        spec.as.assign.is_sealed = true;
+        spec.as.assign.target = expression();
+        assert(take('='));
+        spec.as.assign.value = expression();
+    } else if (is(first, "when")) {
+        return when(indent, first.begin);
+    } else if (is(first, "until")) {
+        spec.kind = ZY_AST_UNTIL;
+        spec.as.until.condition = expression();
+        spec.as.until.body = body(indent);
     } else if (is(first, "use")) {
         spec.kind = ZY_AST_USE;
         spec.as.module_name = word();
@@ -119,12 +190,11 @@ static const ZyAstNode *statement(size_t indent)
         spec.as.cycle.name = word();
         assert(is(word(), "within"));
         spec.as.cycle.source = expression();
-        assert(take(':') && take('\n'));
-        spec.as.cycle.body = block(indent + 4, ZY_AST_BLOCK);
-    } else if (is(first, "func")) {
+        spec.as.cycle.body = body(indent);
+    } else if (is(first, "func") || is(first, "blueprint")) {
         const ZyAstNode *params[8];
-        spec.kind = ZY_AST_FUNC;
-        spec.as.func.name = word();
+        spec.kind = is(first, "func") ? ZY_AST_FUNC : ZY_AST_BLUEPRINT;
+        ZySourceSpan name = word();
         assert(take('('));
         size_t count = 0;
         while (!take(')')) {
@@ -133,9 +203,16 @@ static const ZyAstNode *statement(size_t indent)
                 make((ZyAstSpec){.kind = ZY_AST_NAME, .span = word()});
             take(',');
         }
-        assert(take(':') && take('\n'));
-        spec.as.func.body = block(indent + 4, ZY_AST_BLOCK);
-        spec.as.func.params = (ZyAstList){params, count};
+        const ZyAstNode *content = body(indent);
+        if (spec.kind == ZY_AST_FUNC) {
+            spec.as.func.name = name;
+            spec.as.func.params = (ZyAstList){params, count};
+            spec.as.func.body = content;
+        } else {
+            spec.as.blueprint.name = name;
+            spec.as.blueprint.bases = (ZyAstList){params, count};
+            spec.as.blueprint.body = content;
+        }
         spec.span = since(first.begin);
         return make(spec);
     } else {
@@ -214,7 +291,7 @@ static ZyNameRef last(size_t function, const char *text)
     assert(found != NULL);
     size_t begin = (size_t)(found - src);
     return zy_semantic_resolve(&semantic, semantic.functions[function].scope,
-                               (ZySpan){0, begin, begin + strlen(text)});
+                               (ZySourceSpan){0, begin, begin + strlen(text)});
 }
 
 static bool same(ZyNameRef ref, ZyNameKind kind, int index)
@@ -355,6 +432,134 @@ static void test_closures(void)
     finish();
 }
 
+static void test_conditions(void)
+{
+    /* Branches have no scope of their own, so all names are visible after. */
+    assert(analyze("func f(a):\n"
+                   "    when a:\n"
+                   "        x = 1\n"
+                   "    maybe a + 1:\n"
+                   "        y = 2\n"
+                   "    maybe a + 2:\n"
+                   "        z = 3\n"
+                   "    else:\n"
+                   "        when a:\n"
+                   "            w = 4\n"
+                   "    give x + y + z + w\n") == ZY_SEMANTIC_OK);
+    assert(semantic.functions[1].scope->count == 5);
+    assert(same(last(1, "w"), ZY_NAME_LOCAL, 4));
+    finish();
+
+    /* Every part is checked. */
+    expect_error("when a1:\n    null\n", ZY_SEMANTIC_UNKNOWN_NAME, "a1");
+    expect_error("when 1:\n    show(a2)\n", ZY_SEMANTIC_UNKNOWN_NAME, "a2");
+    expect_error("when 1:\n    null\nmaybe a3:\n    null\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "a3");
+    expect_error("when 1:\n    null\nmaybe 2:\n    show(a4)\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "a4");
+    expect_error("when 1:\n    null\nelse:\n    show(a5)\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "a5");
+
+    /* A condition is not a cycle, but it may be inside one. */
+    expect_error("when 1:\n    stop\n", ZY_SEMANTIC_STOP_OUTSIDE_CYCLE, "stop");
+    expect_ok("cycle i within span(0, 5):\n    when i:\n        stop\n"
+              "    maybe 1:\n        skip\n    else:\n        stop\n");
+    expect_error("func f():\n    when 1:\n        emit 1\n    else:\n"
+                 "        give 2\n",
+                 ZY_SEMANTIC_GIVE_IN_STREAM, "give 2");
+}
+
+static void test_until(void)
+{
+    expect_ok("i = 0\nuntil i:\n    n = i\n    when n:\n        skip\n"
+              "    stop\nshow(n)\n");
+    expect_error("until b1:\n    null\n", ZY_SEMANTIC_UNKNOWN_NAME, "b1");
+    expect_error("until 1:\n    show(b2)\n", ZY_SEMANTIC_UNKNOWN_NAME, "b2");
+    expect_error("until 1:\n    null\nskip\n", ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE,
+                 "skip");
+}
+
+static void test_seal(void)
+{
+    /* LANGUAGE_SPEC.md 4.3 */
+    expect_ok("seal PI = 3\nshow(PI)\n");
+    expect_error("seal PI = 3\nPI = 10\n", ZY_SEMANTIC_SEALED_REASSIGNED, "PI");
+    expect_error("seal LIMIT = 10\nseal LIMIT = 20\n",
+                 ZY_SEMANTIC_SEAL_DECLARED, "LIMIT");
+    expect_error("x = 1\nseal x = 2\n", ZY_SEMANTIC_SEAL_DECLARED, "x");
+    expect_error("func f(p):\n    seal p = 2\n", ZY_SEMANTIC_SEAL_DECLARED, "p");
+
+    /* Everything that binds a name counts, also inside a block. */
+    expect_error("seal i = 1\ncycle i within span(0, 5):\n    null\n",
+                 ZY_SEMANTIC_SEALED_REASSIGNED, "i");
+    expect_error("seal f = 1\nfunc f():\n    null\n",
+                 ZY_SEMANTIC_SEALED_REASSIGNED, "f");
+    expect_error("seal x = 1\nwhen x:\n    x = 2\n",
+                 ZY_SEMANTIC_SEALED_REASSIGNED, "x");
+    expect_error("when 1:\n    seal x = 1\nelse:\n    seal x = 2\n",
+                 ZY_SEMANTIC_SEAL_DECLARED, "x");
+
+    /* The binding is sealed, not the object. Another function may shadow it. */
+    expect_ok("seal n = input()\nn[0] = 100\nn.size = 5\n");
+    expect_ok("seal x = 1\nfunc f():\n    x = 2\n    give x\n");
+}
+
+static void test_index_and_member(void)
+{
+    /* The attribute name is not a variable, and neither target declares one. */
+    expect_ok("a = input()\nshow(a.size + a[0].size)\n");
+    assert(analyze("a = input()\na[0] = 5\na.size = 6\n") == ZY_SEMANTIC_OK);
+    assert(semantic.functions[0].scope->count == 1);
+    finish();
+    expect_error("show(c1.size)\n", ZY_SEMANTIC_UNKNOWN_NAME, "c1");
+    expect_error("a = 1\nshow(a[c2])\n", ZY_SEMANTIC_UNKNOWN_NAME, "c2");
+    expect_error("show(c3[0])\n", ZY_SEMANTIC_UNKNOWN_NAME, "c3");
+    expect_error("c4.size = 5\n", ZY_SEMANTIC_UNKNOWN_NAME, "c4");
+    expect_error("c5[0] = 5\n", ZY_SEMANTIC_UNKNOWN_NAME, "c5");
+    expect_error("a = 1\na[c6] = 5\n", ZY_SEMANTIC_UNKNOWN_NAME, "c6");
+    expect_error("a = 1\na.size = c7\n", ZY_SEMANTIC_UNKNOWN_NAME, "c7");
+
+    /* Changing an outer object captures the name instead of hiding it. */
+    assert(analyze("func outer(list):\n"
+                   "    func add(x):\n"
+                   "        list[0] = x\n"
+                   "    give add\n") == ZY_SEMANTIC_OK);
+    assert(same(last(2, "list"), ZY_NAME_CAPTURE, 0));
+    finish();
+}
+
+static void test_blueprint(void)
+{
+    /* LANGUAGE_SPEC.md 11 */
+    assert(analyze("blueprint Animal():\n"
+                   "    func init(this, name):\n"
+                   "        this.name = name\n"
+                   "blueprint Dog(Animal):\n"
+                   "    null\n"
+                   "    func speak(this):\n"
+                   "        show(this.name)\n"
+                   "dog = Dog(1)\n"
+                   "dog.speak()\n") == ZY_SEMANTIC_OK);
+    assert(semantic.functions[0].scope->count == 3); /* methods are not names */
+    assert(semantic.count == 3 && semantic.functions[1].arity == 2);
+    assert(same(last(0, "Dog"), ZY_NAME_GLOBAL, 1));
+    finish();
+
+    expect_error("blueprint Dog(d1):\n    null\n", ZY_SEMANTIC_UNKNOWN_NAME, "d1");
+    expect_error("blueprint Dog():\n    func speak(this):\n        show(d2)\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "d2");
+    /* A method is reached through this, not by its bare name. */
+    expect_error("blueprint Dog():\n    func run(this):\n        null\n"
+                 "    func go(this):\n        run(this)\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "run");
+    expect_error("seal Dog = 1\nblueprint Dog():\n    null\n",
+                 ZY_SEMANTIC_SEALED_REASSIGNED, "Dog");
+    expect_error("blueprint Dog():\n    legs = 4\n",
+                 ZY_SEMANTIC_BLUEPRINT_BODY, "legs = 4");
+    expect_error("cycle i within span(0, 5):\n    blueprint Dog():\n        stop\n",
+                 ZY_SEMANTIC_BLUEPRINT_BODY, "stop");
+}
+
 static void test_bad_input_and_depth(void)
 {
     assert(analyze("x = 1\n") == ZY_SEMANTIC_OK);
@@ -391,7 +596,12 @@ int main(void)
     test_give_in_stream();
     test_slots_and_streams();
     test_closures();
+    test_conditions();
+    test_until();
+    test_seal();
+    test_index_and_member();
+    test_blueprint();
     test_bad_input_and_depth();
-    puts("semantic: 6 tests passed");
+    puts("semantic: 11 tests passed");
     return 0;
 }

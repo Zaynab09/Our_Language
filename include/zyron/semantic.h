@@ -18,7 +18,10 @@ typedef enum {
     ZY_SEMANTIC_EMIT_OUTSIDE_FUNC,
     ZY_SEMANTIC_GIVE_IN_STREAM,
     ZY_SEMANTIC_STOP_OUTSIDE_CYCLE,
-    ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE
+    ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE,
+    ZY_SEMANTIC_SEALED_REASSIGNED, /* x = 2 after seal x */
+    ZY_SEMANTIC_SEAL_DECLARED,     /* seal x when x already exists here */
+    ZY_SEMANTIC_BLUEPRINT_BODY     /* only methods and null for now */
 } ZySemanticStatus;
 
 typedef struct {
@@ -26,7 +29,7 @@ typedef struct {
     ZyScope *scope;        /* slots 0..arity-1 are the parameters */
     size_t arity;
     bool is_stream; /* contains emit */
-    ZySpan give;    /* first give, empty when there is none */
+    ZySourceSpan give;    /* first give, empty when there is none */
 } ZySemanticFunction;
 
 typedef struct {
@@ -35,7 +38,7 @@ typedef struct {
     ZySemanticFunction *functions; /* [0] is the module, then source order */
     size_t count;
     size_t capacity;
-    ZySpan error; /* place of the first error */
+    ZySourceSpan error; /* place of the first error */
 } ZySemantic;
 
 typedef enum {
@@ -59,7 +62,7 @@ ZySemanticStatus zy_semantic_analyze(ZySemantic *result,
                                      const char *source, size_t length);
 
 /* For the compiler: where a name used or assigned in this scope lives. */
-ZyNameRef zy_semantic_resolve(ZySemantic *semantic, ZyScope *scope, ZySpan name);
+ZyNameRef zy_semantic_resolve(ZySemantic *semantic, ZyScope *scope, ZySourceSpan name);
 
 /* The entry of a FUNC or MODULE node, or NULL. */
 const ZySemanticFunction *zy_semantic_function(const ZySemantic *semantic,

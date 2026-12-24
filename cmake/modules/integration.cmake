@@ -62,7 +62,6 @@ if(TARGET zy_collections AND TARGET zy_iteration)
                 prototypes/async/async.c prototypes/iteration/iterator.c
                 src/vm/frame.c src/runtime/closure.c
                 prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c
-                prototypes/memory/value_items.c
                 tests/support/alloc.c tests/memory/integration/test_collection_roots.c
         INCLUDE tests prototypes/async prototypes/iteration prototypes/memory
         LINK m

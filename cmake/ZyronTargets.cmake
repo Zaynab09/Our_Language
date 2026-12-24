@@ -2,15 +2,24 @@
 include_guard(GLOBAL)
 
 add_library(zy_options INTERFACE)
+# GCC gives false warnings together with ThreadSanitizer, so they stay warnings.
 target_compile_options(zy_options INTERFACE
     -pedantic-errors -Wall -Wextra -Wconversion -Wshadow
-    $<$<BOOL:${ZYRON_WERROR}>:-Werror>)
+    $<$<AND:$<BOOL:${ZYRON_WERROR}>,$<NOT:$<BOOL:${ZYRON_SANITIZE_THREAD}>>>:-Werror>)
 target_include_directories(zy_options INTERFACE "${PROJECT_SOURCE_DIR}/include")
 if(ZYRON_SANITIZE)
     set(zy_sanitize_flags -fsanitize=address,undefined
         -fno-omit-frame-pointer -fno-sanitize-recover=all)
     target_compile_options(zy_options INTERFACE ${zy_sanitize_flags})
     target_link_options(zy_options INTERFACE ${zy_sanitize_flags})
+endif()
+
+if(ZYRON_SANITIZE_THREAD)
+    if(ZYRON_SANITIZE)
+        message(FATAL_ERROR "ZYRON_SANITIZE and ZYRON_SANITIZE_THREAD cannot be combined")
+    endif()
+    target_compile_options(zy_options INTERFACE -fsanitize=thread -fno-omit-frame-pointer)
+    target_link_options(zy_options INTERFACE -fsanitize=thread)
 endif()
 
 # zy_add_module(<name> IF_EXISTS <file>)
@@ -45,10 +54,18 @@ endfunction()
 # Builds one program with its own main() and registers it in CTest.
 # WRAP lets a test replace functions such as malloc through the GNU linker.
 # The module sources then go to SOURCES, so that they get the same flags.
+# A test with a missing source is skipped, so the other modules still build.
 function(zy_add_test name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;LINK;INCLUDE;DEFINE;WRAP")
     string(REPLACE "." "_" target "test_${name}")
     list(TRANSFORM ARG_SOURCES PREPEND "${PROJECT_SOURCE_DIR}/")
+    foreach(source IN LISTS ARG_SOURCES)
+        if(NOT EXISTS "${source}")
+            file(RELATIVE_PATH source "${PROJECT_SOURCE_DIR}" "${source}")
+            zy_skip(${name} "${source} was not found")
+            return()
+        endif()
+    endforeach()
     list(TRANSFORM ARG_INCLUDE PREPEND "${PROJECT_SOURCE_DIR}/")
     add_executable(${target} ${ARG_SOURCES})
     target_link_libraries(${target} PRIVATE zy_options ${ARG_LINK})

@@ -6,9 +6,11 @@ project(zyron VERSION 0.1.0 LANGUAGES C)
 
 option(ZYRON_WERROR "Treat compiler warnings as errors" ON)
 option(ZYRON_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+option(ZYRON_SANITIZE_THREAD "Build with ThreadSanitizer to find data races" OFF)
 option(ZYRON_REQUIRE_ALL "Fail when a required module is missing or skipped" OFF)
 set(ZYRON_REQUIRED_MODULES
     memory lexer collections value ast classes functions iteration parser async integration
+    concurrency
     CACHE STRING "Modules that ZYRON_REQUIRE_ALL demands")
 
 if(NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" OR MSVC)
@@ -43,6 +45,7 @@ zy_add_module(iteration   IF_EXISTS prototypes/iteration/iterator.c)
 zy_add_module(parser      IF_EXISTS prototypes/parser/descent.c)
 zy_add_module(async       IF_EXISTS prototypes/async/async.c)
 zy_add_module(integration IF_EXISTS prototypes/memory/runtime_roots.c)
+zy_add_module(concurrency IF_EXISTS prototypes/concurrency/concurrency.c)
 zy_expect_module(execution)   # Yusuf: compiler, bytecode, VM
 zy_expect_module(metaclasses) # Ziyodullo: class factory, diagnostics
 

@@ -1,6 +1,7 @@
 # Builds the project and runs CTest in Debug and Release, then prints a summary.
-#   cmake [-DSTRICT=ON] [-DSANITIZE=ON] [-DBUILD_ROOT=<dir>] -P cmake/check.cmake
-# STRICT turns on ZYRON_REQUIRE_ALL, SANITIZE turns on ZYRON_SANITIZE.
+#   cmake [-DSTRICT=ON] [-DSANITIZE=ON|thread] [-DBUILD_ROOT=<dir>] -P cmake/check.cmake
+# STRICT turns on ZYRON_REQUIRE_ALL, SANITIZE turns on
+# ZYRON_SANITIZE, or ZYRON_SANITIZE_THREAD for the value "thread".
 cmake_minimum_required(VERSION 3.21)
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 if(NOT BUILD_ROOT)
@@ -22,10 +23,12 @@ if(STRICT)
 else()
     set(options -DZYRON_REQUIRE_ALL=OFF)
 endif()
-if(SANITIZE)
-    list(APPEND options -DZYRON_SANITIZE=ON)
+if(SANITIZE STREQUAL "thread")
+    list(APPEND options -DZYRON_SANITIZE=OFF -DZYRON_SANITIZE_THREAD=ON)
+elseif(SANITIZE)
+    list(APPEND options -DZYRON_SANITIZE=ON -DZYRON_SANITIZE_THREAD=OFF)
 else()
-    list(APPEND options -DZYRON_SANITIZE=OFF)
+    list(APPEND options -DZYRON_SANITIZE=OFF -DZYRON_SANITIZE_THREAD=OFF)
 endif()
 if(WIN32)
     list(APPEND options -DCMAKE_C_COMPILER=gcc)

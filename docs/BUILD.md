@@ -47,14 +47,25 @@ cmake -P cmake/check.cmake
 docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && apt-get install -y gcc libc6-dev cmake ninja-build && cmake -DBUILD_ROOT=/tmp/build -P /src/cmake/check.cmake"
 ```
 
+### Поиск гонок
+
+ThreadSanitizer находит одновременный доступ к данным без блокировки. Он работает в Linux:
+
+```sh
+setarch -R cmake -DSANITIZE=thread -P cmake/check.cmake
+```
+
+`setarch -R` нужен, если тесты падают с `unexpected memory mapping`. В Docker для него добавьте параметр `--security-opt seccomp=unconfined`.
+
 После обычной сборки один модуль можно проверить отдельно: `ctest --preset debug -R memory`.
 
 | Параметр CMake | По умолчанию | Назначение |
 | --- | --- | --- |
 | `ZYRON_WERROR` | `ON` | Предупреждение компилятора останавливает сборку |
 | `ZYRON_SANITIZE` | `OFF` | AddressSanitizer и UBSan. В MinGW не работает, нужен Linux |
+| `ZYRON_SANITIZE_THREAD` | `OFF` | ThreadSanitizer. Не сочетается с `ZYRON_SANITIZE`, предупреждения не останавливают сборку |
 | `ZYRON_REQUIRE_ALL` | `OFF` | Строгий режим: отсутствие обязательного модуля или пропуск его части останавливает настройку |
-| `ZYRON_REQUIRED_MODULES` | 11 модулей | Список обязательных модулей |
+| `ZYRON_REQUIRED_MODULES` | 12 модулей | Список обязательных модулей |
 | `BUILD_TESTING` | `ON` | Сборка тестов |
 
 ## Модули
@@ -74,6 +85,7 @@ docker run --rm -v "${PWD}:/src:ro" debian:stable-slim sh -c "apt-get update && 
 | `parser` | Zaynab | `parser.pratt`, `parser.descent` | — |
 | `async` | Shohrux | `async.unit` | — |
 | `integration` | Ibrohim, Shohrux | `integration.async_frame`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots` | Модули, которые соединяет тест |
+| `concurrency` | Nozim | `concurrency.sync`, `concurrency.isolation`, `concurrency.race_detected` | `memory` и `async` для `concurrency.isolation` |
 
 Модули `execution` (Yusuf) и `metaclasses` (Ziyodullo) показаны как отсутствующие, пока их кода нет в репозитории. В список обязательных они войдут вместе с кодом.
 

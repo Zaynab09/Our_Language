@@ -84,6 +84,39 @@ static void traversal(ZyHeap *heap, ZyGcObject *owner, const ZyValue *expected, 
     assert(zy_gc_collect(heap, NULL) && zy_heap_count(heap) == 0);
 }
 
+static void table_mutation(ZyHeap *heap, ZyObjectKind kind)
+{
+    ZyValue keys[] = {zy_nil(), zy_whole(7)};
+    ZyGcObject *owner = collection(heap, kind, keys, 2);
+    assert(owner);
+    ZyValue iter, item;
+    assert(zy_iter(heap, zy_from_object(owner), &iter) == ZY_ITER_OK);
+    assert(zy_gc_add_root(heap, &iter.as.object));
+    assert(zy_next(iter, &item) == ZY_ITER_OK && item.tag == ZY_VALUE_NIL);
+
+    /* Numeric equality crosses tags. The original whole key keeps its place. */
+    void *table = zy_gc_collection_data(owner);
+    ZyValue equal_key = zy_real(7.0);
+    if (kind == ZY_OBJ_MAP) {
+        ZyValue replacement = zy_whole(99);
+        assert(zy_map_set(table, &equal_key, &replacement) == ZY_COLL_OK);
+    } else {
+        bool added = true;
+        assert(zy_set_add(table, &equal_key, &added) == ZY_COLL_OK && !added);
+    }
+    assert(zy_next(iter, &item) == ZY_ITER_OK && zy_value_identical(item, keys[1]));
+
+    if (kind == ZY_OBJ_MAP)
+        assert(zy_map_remove(table, &keys[0], NULL) == ZY_COLL_OK);
+    else
+        assert(zy_set_remove(table, &keys[0]) == ZY_COLL_OK);
+    assert(zy_next(iter, &item) == ZY_ITER_ERROR && zy_value_identical(item, keys[1]));
+    assert(zy_gc_collect(heap, NULL) && zy_heap_count(heap) == 1);
+    assert(zy_next(iter, &item) == ZY_ITER_ERROR && zy_value_identical(item, keys[1]));
+    assert(zy_gc_remove_root(heap, &iter.as.object));
+    assert(zy_gc_collect(heap, NULL) && zy_heap_count(heap) == 0);
+}
+
 int main(void)
 {
     ZyHeap *heap = zy_heap_create(zy_default_allocator());
@@ -95,6 +128,8 @@ int main(void)
         assert(zy_text_new(heap, "live", 4, &items[2]) == ZY_VAL_OK);
         traversal(heap, collection(heap, kinds[i], items, 3), items, 3);
     }
+    table_mutation(heap, ZY_OBJ_MAP);
+    table_mutation(heap, ZY_OBJ_SET);
     ZyValue numbers[] = {zy_whole(9), zy_whole(6), zy_whole(3)};
     for (size_t count = 0; count <= 3; count += 3) {
         ZyGcObject *owner = zy_heap_alloc(heap, sizeof(ZySpanObject), NULL, NULL);

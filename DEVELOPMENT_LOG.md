@@ -60,6 +60,7 @@
 | 2026-12-24. Шаг 2: уточнения Zaynab — `ValueError` для дробной степени отрицательного числа, таблица ошибок, тесты сдвигов, `octet` и хеша больших чисел | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 6 из 6 групп. `sanitize` не запускался | [27f23f4](https://github.com/Zaynab09/Our_Language/commit/27f23f4) | — | Zaynab утвердила 18 предложений с уточнениями, они внесены. Ревью кода ожидается |
 | 2026-12-24. Проверка памяти для всего модуля | Пройдена | `bash tests/value/run.sh sanitize` (ASan, UBSan, LeakSanitizer), GCC 16.2.1, Linux: 6 из 6 групп, ошибок и утечек нет | [27f23f4](https://github.com/Zaynab09/Our_Language/commit/27f23f4) | — | Ожидает ревью |
 | 2026-12-24. Проверка совместимости с обновлёнными ветками команды | Пройдена | `bash tests/value/run.sh` в трёх режимах с памятью `5ffa8d0` и коллекциями `72bc3e9`: 6 из 6 групп. Коллекции Ibrohim вместе с Value под ASan и UBSan: без ошибок. Заголовки AST и классов Umed (`c54b8c0`) подключаются вместе с Value без конфликтов имён | — | — | Ожидает ревью |
+| 2026-12-24. Шаг 1: виды `ZY_OBJ_CLASS` и `ZY_OBJ_METHOD`, для языка `callable` | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh` в режимах `release`, `undefined`, `sanitize`: пройдены 6 из 6 групп. Тесты Behruz closure, functions, suspend проходят | [7130bef](https://github.com/Zaynab09/Our_Language/commit/7130bef) | — | Ожидает ревью |
 
 ## Ibrohim
 

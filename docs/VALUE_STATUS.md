@@ -62,7 +62,7 @@ bash tests/value/run.sh sanitize
 - [x] Behruz: `ZyObject` в `ZyCell` и `ZyClosure`.
 - [ ] Behruz: переход на `ZySourceSpan`.
 - [x] Umed: `ZySourceSpan` в AST.
-- [ ] Umed: тип в присваивании и параметрах, `ZyObject` и `ZyValue` в классах и экземплярах.
+- [ ] Umed: тип в присваивании и параметрах, `ZyObject` и `ZyValue` в классах и экземплярах. Виды `ZY_OBJ_CLASS`, `ZY_OBJ_METHOD` и `ZY_OBJ_INSTANCE` готовы.
 - [x] Firuz: правила равенства и хеша, ошибки в `equal` и `hash`.
 - [ ] Yusuf: инструкция проверки типа в VM.
 - [ ] Ziyodullo: перевод `ZyValueStatus` в `fault`, `ZY_VAL_BAD_VALUE` — в `ValueError`.

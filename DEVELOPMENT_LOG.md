@@ -90,9 +90,9 @@
 
 **Зависимости** — Zaynab — поток токенов и перебор; Yahyo — значения, равенство и хеширование; Ibrohim — хранение элементов.
 
-**Статус шагов** — 1: правки к Token API предложены, ожидают согласования с Zaynab; 2: на ревью; 3: контейнеры на C в работе, без подключения к Value, GC, Fault и VM.
+**Статус шагов** — 1: Token API согласован с Zaynab 2026-12-24, общее имя `ZySourceSpan` ожидает ответа Umed; 2: на ревью; 3: контейнеры на C в работе, без подключения к Value, GC, Fault и VM.
 
-**Ожидается** — Zaynab: согласование [Token API](include/lexer/lexer.h) и протокол перебора для `span`, где элементы вычисляются и не имеют адреса; Yahyo: Value, equal и hash, включая ошибки пользовательского сравнения; Ibrohim: подключение GC; Ziyodullo: Fault для неверного индекса и отсутствующего ключа.
+**Ожидается** — Umed и Ziyodullo: переход AST и диагностики на [ZySourceSpan](include/zyron/source_span.h); Zaynab, Yahyo, Ibrohim: перебор `span` через выходной параметр и ZyValue со статусами OK, DONE, ERROR; Yahyo: Value, equal и hash, включая ошибки пользовательского сравнения; Ibrohim: подключение GC; Ziyodullo: Fault для неверного индекса и отсутствующего ключа.
 
 **Проверка** — `bash tests/run.sh all all` из корня репозитория.
 
@@ -100,6 +100,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24. Шаги 1–2: Lexer — 30 ключевых слов, операторы, литералы, комментарии, INDENT/DEDENT, 9 видов ошибок в INVALID. Отличия от предложения Token API: поля `code` и `error`, раздельные WHOLE и REAL, имя `ZySourceSpan`. Escape-последовательности и UTF-8 внутри text не проверяются | На ревью | `bash tests/run.sh lexer all` — `gcc:14` в Docker (Linux), флаги `-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow`; release и ASan/UBSan: PASS. Через CTest не проверялось | `daf6ebc` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает согласования API |
 | 2026-12-24. Шаг 3: list, tuple, vector, map, set, span — динамический массив, хеш-таблица с открытой адресацией и порядком вставки, индексы с нуля, курсоры перебора. Элементы копируются по байтам, ошибки возвращаются кодом. Value, GC, Fault, срезы и VM не подключены | В работе | `bash tests/run.sh collections all` — `gcc:14` в Docker (Linux), флаги `-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow`; release и ASan/UBSan: PASS. Через CTest не проверялось | `c740393` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
+| 2026-12-24. Шаг 1: `ZySourceSpan` вынесен в общий заголовок `include/zyron/source_span.h` по предложению Zaynab; в контракте Lexer записано, что поток всегда заканчивается EOF | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Через CTest не проверялось | `349f760` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Предложено Zaynab в переписке; PR ожидает ревью |
 
 ## Zaynab
 

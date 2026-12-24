@@ -69,13 +69,14 @@
 
 **Зависимости** — Yahyo — заголовок объекта; Umed — время жизни AST; Yusuf, Behruz и Zaynab — корни стека, кадров и генераторов.
 
-**Статус шагов 1–3** — модуль реализован. [Совместные проверки](docs/MEMORY.md#совместные-проверки) прошли с прототипами AST, кадров, замыканий, итератора и планировщика. Общие VM и Value ещё не подключены.
+**Статус шагов 1–3** — модуль реализован. [Совместные проверки](docs/MEMORY.md#совместные-проверки) прошли с прототипами AST, кадров, замыканий, коллекций, итератора и планировщика. Общие VM и Value ещё не подключены.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 · Шаги 1–3. Аллокатор, арена AST, куча, корни и Mark-and-Sweep | Готово к ревью модуля | `bash tests/memory/run.sh` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/run.sh sanitize` — по 12/12. `bash tests/memory/run.sh audit` — 122 598 выделений и столько же освобождений. LeakSanitizer не смог приостановить поток в среде проверки. | [b79113a](https://github.com/Zaynab09/Our_Language/commit/b79113ac29670dded3fa1c6cd9ee322aa2168512) | [#1](https://github.com/Zaynab09/Our_Language/pull/1) | Ожидает ревью |
 | 2026-12-24 · Внешние ссылки C и проверка порога в безопасной точке | Реализовано в модуле, ожидает интеграции с VM | `bash tests/memory/run.sh`, `bash tests/memory/run.sh audit` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/run.sh sanitize` — по 17/17. В аудите 122 620 выделений и 122 620 освобождений. GCC `-fanalyzer` без замечаний. | [09d0624](https://github.com/Zaynab09/Our_Language/commit/09d06241c68144594cafe748b50348d15fae73a7) | [#1](https://github.com/Zaynab09/Our_Language/pull/1) | Ожидает ревью |
 | 2026-12-24 · Корни стека и задач, пять сценариев GC | Интеграция с прототипами, готово к ревью | `bash tests/memory/integration.sh` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/integration.sh sanitize` — все 8 наборов прошли. Для пяти новых сценариев баланс живых блоков после завершения равен нулю. Модульные тесты — 17/17, аудит — 122 620 выделений и освобождений. | [30dd772](https://github.com/Zaynab09/Our_Language/commit/30dd7728a6e19d7419af8c55ca4da53c2148b117) | [#1](https://github.com/Zaynab09/Our_Language/pull/1) | Ожидает ревью |
+| 2026-12-24 · Обход коллекций из [PR #4](https://github.com/Zaynab09/Our_Language/pull/4) и передача списка от задачи итератору | Прототип готов к ревью | `bash tests/memory/integration.sh` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/integration.sh sanitize` — 10/10 наборов в обоих режимах. У всех 8 сценариев коллекций нулевой остаток блоков. Основные тесты — 17/17. | [d30caa1](https://github.com/Zaynab09/Our_Language/commit/d30caa167565f6d2507144f3e9f85f8c4d7944ea) | [#1](https://github.com/Zaynab09/Our_Language/pull/1) | Ожидает ревью |
 
 ## Firuz
 

@@ -27,6 +27,7 @@
 | [value.h](../include/zyron/value.h) | `ZyValue`, `ZyObject`, коды ошибок, создание значений, равенство, хеш, истинность |
 | [operations.h](../include/zyron/operations.h) | Бинарные и унарные операции |
 | [text.h](../include/zyron/text.h) | Объект `text`, склейка, перевод значения в текст для `show` |
+| [conversion.h](../include/zyron/conversion.h) | Явные преобразования `whole(value)` и `real(value)` |
 | [type.h](../include/zyron/type.h) | Имена типов и проверка аннотаций |
 
 `value.h` заменяет временный файл Behruz. Имена `tag`, `as.whole`, `as.object`, `ZY_VALUE_NIL`, `ZY_VALUE_WHOLE` и `ZY_VALUE_OBJECT` сохранены.
@@ -72,6 +73,24 @@
 - `INT64_MIN // -1` — `OVERFLOW`. Проверка выполняется до операции: переполнение знакового числа в C не определено.
 - `real` следует IEEE 754: переполнение даёт бесконечность, `(-8.0) ** 0.5` даёт `NaN`. Деление `real` на ноль — тоже `ZERO_DIVIDE`.
 
+### Явные преобразования
+
+Заголовок: [conversion.h](../include/zyron/conversion.h). Первые четыре строки утвердила Zaynab, остальные новые.
+
+| Вызов | Результат |
+| --- | --- |
+| `whole(3.7)` | `3` |
+| `whole(-3.7)` | `-3` |
+| `whole("123")` | `123` |
+| `whole("abc")` | `ValueError` (`ZY_VAL_BAD_VALUE`) |
+| Число не помещается в `whole` или `real`, в том числе `whole` от бесконечности | `ZY_VAL_OVERFLOW` |
+| `whole(NaN)`, `whole("3.7")`, `whole(" 5 ")`, `whole("")` | `ValueError` |
+| `real("3.7")`, `real("1e5")` | Как литерал языка, со знаком или без |
+| `real("inf")`, `real(".5")`, `real("1.")` | `ValueError` |
+| `whole` и `real` от `nil`, `logic`, `rune`, коллекций | `ZY_VAL_BAD_TYPE` |
+
+`text(value)` — это `zy_value_to_text`, тот же текст, что печатает `show`.
+
 ## 5. Проверка типов
 
 Анализатор вызывает `zy_type_check` (принять, отклонить или проверить при выполнении) и `zy_type_coerce_literal` для литералов. VM вызывает `zy_type_coerce` и сохраняет полученное значение.
@@ -102,7 +121,7 @@ bash tests/value/run.sh sanitize   # нужны библиотеки ASan и UBS
 
 - Равенство, истинность и вывод содержимого коллекций, а также хеш `tuple` и `span`. Функции возвращают `ZY_VAL_UNSUPPORTED`: код Firuz и способ хранить коллекции в куче ещё не слиты.
 - Для ключей `map` и `set` готовы `zy_value_item_equal` и `zy_value_item_hash`. Ключ-`tuple` пока отклоняется.
-- Явные преобразования `whole(value)`, `real(value)`, `text(value)` и параметры типов вроде `vector[whole]`.
+- Параметры типов вроде `vector[whole]`.
 
 ## 7. Что нужно от команды
 

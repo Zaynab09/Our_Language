@@ -55,6 +55,7 @@
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24. Шаги 1–3: `ZyValue`, заголовок объекта, равенство, хеш, истинность, операции, `text`, проверка типов | В работе, для сборки нужен модуль памяти из PR 1 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 4 из 4 групп. Разовая сверка 400 000 случайных операций с Python: 3 991 не сравнивалась (переполнение `real`), в 8 отличается только запись того же числа. С новым `value.h` проходят тесты Behruz (closure, functions, suspend), Shohrux (async_frame) и Ibrohim (runtime_roots, collection_roots). `sanitize` не запускался: в системе нет библиотеки ASan | [1cc67e3](https://github.com/Zaynab09/Our_Language/commit/1cc67e3) | — | Ожидает сдачи |
+| 2026-12-24. Шаг 2: преобразования `whole(value)` и `real(value)` по правилам Zaynab, проверка диапазона | В работе, для сборки нужен модуль памяти из PR 1 | GCC 16.2.1, Linux. `bash tests/value/run.sh release` и `undefined`: пройдены 5 из 5 групп. Разовая сверка 150 000 строк с Python: расхождений нет. `sanitize` не запускался | [0b2c7e7](https://github.com/Zaynab09/Our_Language/commit/0b2c7e7) | — | Правила `whole` одобрены, ревью ожидается |
 
 ## Ibrohim
 

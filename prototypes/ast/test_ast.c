@@ -137,6 +137,7 @@ static void zy_test_module(void)
     assert(statements.count == 2 && statements.items[0] == assign && statements.items[1] == stmt);
     const ZyAstSpec *first = zy_ast_view(statements.items[0]);
     assert(first->as.assign.target == target && first->as.assign.value == value);
+    assert(!first->as.assign.is_sealed);
     const ZyAstSpec *expr = zy_ast_view(first->as.assign.value);
     zy_text(source, expr->span, "10 + 20");
     zy_text(source, expr->as.binary.op, "+");
@@ -291,6 +292,171 @@ static void zy_test_give(void)
     assert(!storage.live);
 }
 
+static const ZyAstNode *zy_block(ZyAstArena *arena, const ZyAstNode *statement)
+{
+    return zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BLOCK, .span = zy_ast_view(statement)->span,
+        .as.children = {&statement, 1}
+    });
+}
+
+static const ZyAstNode *zy_null_block(ZyAstArena *arena, size_t begin)
+{
+    return zy_block(arena, zy_leaf(arena, ZY_AST_NULL, begin, begin + 4));
+}
+
+static void zy_test_branches(void)
+{
+    const char source[] = "when a:\n    null\nmaybe b:\n    null\nmaybe c:\n    null\n"
+                          "else:\n    until done:\n        null\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *a = zy_leaf(arena, ZY_AST_NAME, 5, 6);
+    const ZyAstNode *body = zy_null_block(arena, 12);
+    const ZyAstNode *b = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = zy_span(17, 34),
+        .as.when = {.condition = zy_leaf(arena, ZY_AST_NAME, 23, 24),
+                    .body = zy_null_block(arena, 30)}
+    });
+    const ZyAstNode *c = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = zy_span(35, 52),
+        .as.when = {.condition = zy_leaf(arena, ZY_AST_NAME, 41, 42),
+                    .body = zy_null_block(arena, 48)}
+    });
+    const ZyAstNode *done = zy_leaf(arena, ZY_AST_NAME, 69, 73);
+    const ZyAstNode *noop = zy_leaf(arena, ZY_AST_NULL, 83, 87);
+    const ZyAstNode *loop = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_UNTIL, .span = zy_span(63, 87),
+        .as.until = {done, zy_block(arena, noop)}
+    });
+    const ZyAstNode *branches[] = {b, c};
+    const ZyAstNode *when = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = zy_span(0, 87),
+        .as.when = {.condition = a, .body = body, .maybe = {branches, 2},
+                    .else_body = zy_block(arena, loop)}
+    });
+    branches[0] = NULL;
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = zy_span(0, sizeof(source) - 1),
+        .as.children = {&when, 1}
+    });
+    const ZyAstSpec *test = zy_ast_view(zy_ast_view(module)->as.children.items[0]);
+    assert(test->as.when.condition == a && test->as.when.body == body);
+    ZyAstList saved = test->as.when.maybe;
+    assert(saved.count == 2 && saved.items[0] == b && saved.items[1] == c);
+    zy_text(source, zy_ast_view(saved.items[0])->span, "maybe b:\n    null");
+    zy_text(source, zy_ast_view(zy_ast_view(c)->as.when.condition)->span, "c");
+    assert(!zy_ast_view(b)->as.when.maybe.count && !zy_ast_view(b)->as.when.else_body);
+    assert(zy_ast_view(test->as.when.else_body)->as.children.items[0] == loop);
+    assert(zy_ast_view(loop)->as.until.condition == done);
+    assert(zy_ast_view(zy_ast_view(loop)->as.until.body)->as.children.items[0] == noop);
+    zy_text(source, zy_ast_view(noop)->span, "null");
+
+    storage.fail = true;
+    const ZyAstNode *out = when;
+    assert(zy_ast_make(arena, test, &out) == ZY_AST_OOM && !out);
+    assert(zy_ast_view(when)->as.when.maybe.items[0] == b);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_nested_when(void)
+{
+    const char source[] = "when a:\n    when b:\n        null\n    else:\n        null\n"
+                          "else:\n    null\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *inner = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = zy_span(12, 55),
+        .as.when = {.condition = zy_leaf(arena, ZY_AST_NAME, 17, 18),
+                    .body = zy_null_block(arena, 28), .else_body = zy_null_block(arena, 51)}
+    });
+    const ZyAstNode *outer = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = zy_span(0, 70),
+        .as.when = {.condition = zy_leaf(arena, ZY_AST_NAME, 5, 6),
+                    .body = zy_block(arena, inner), .else_body = zy_null_block(arena, 66)}
+    });
+    const ZyAstSpec *test = zy_ast_view(outer);
+    assert(!test->as.when.maybe.items && test->as.when.maybe.count == 0);
+    assert(zy_ast_view(test->as.when.body)->as.children.items[0] == inner);
+    ZySpan first = zy_ast_view(zy_ast_view(inner)->as.when.else_body)->span;
+    ZySpan second = zy_ast_view(test->as.when.else_body)->span;
+    assert(first.begin == 51 && second.begin == 66);
+    zy_text(source, first, "null");
+    zy_text(source, second, "null");
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_postfix_and_seal(void)
+{
+    const char source[] = "seal result = f(x)[0].name\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *result = zy_leaf(arena, ZY_AST_NAME, 5, 11);
+    const ZyAstNode *f = zy_leaf(arena, ZY_AST_NAME, 14, 15);
+    const ZyAstNode *x = zy_leaf(arena, ZY_AST_NAME, 16, 17);
+    const ZyAstNode *call = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_CALL, .span = zy_span(14, 18), .as.call = {f, {&x, 1}}
+    });
+    const ZyAstNode *zero = zy_leaf(arena, ZY_AST_LITERAL, 19, 20);
+    const ZyAstNode *index = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_INDEX, .span = zy_span(14, 21), .as.index = {call, zero}
+    });
+    const ZyAstNode *member = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MEMBER, .span = zy_span(14, 26), .as.member = {index, zy_span(22, 26)}
+    });
+    const ZyAstNode *assign = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_ASSIGN, .span = zy_span(0, 26),
+        .as.assign = {.target = result, .value = member, .is_sealed = true}
+    });
+    const ZyAstSpec *binding = zy_ast_view(assign);
+    assert(binding->as.assign.is_sealed && binding->as.assign.target == result);
+    zy_text(source, zy_ast_view(binding->as.assign.target)->span, "result");
+    const ZyAstSpec *field = zy_ast_view(binding->as.assign.value);
+    assert(field->kind == ZY_AST_MEMBER && field->as.member.object == index);
+    zy_text(source, field->as.member.name, "name");
+    const ZyAstSpec *access = zy_ast_view(field->as.member.object);
+    zy_text(source, access->span, "f(x)[0]");
+    assert(access->as.index.object == call && access->as.index.index == zero);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_assignment_targets(void)
+{
+    const char source[] = "items[0] = 1\nuser.name = x\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *items = zy_leaf(arena, ZY_AST_NAME, 0, 5);
+    const ZyAstNode *zero = zy_leaf(arena, ZY_AST_LITERAL, 6, 7);
+    const ZyAstNode *index = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_INDEX, .span = zy_span(0, 8), .as.index = {items, zero}
+    });
+    const ZyAstNode *user = zy_leaf(arena, ZY_AST_NAME, 13, 17);
+    const ZyAstNode *member = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MEMBER, .span = zy_span(13, 22), .as.member = {user, zy_span(18, 22)}
+    });
+    ZyAstSpec writes[] = {
+        {.kind = ZY_AST_ASSIGN, .span = zy_span(0, 12),
+         .as.assign = {index, zy_leaf(arena, ZY_AST_LITERAL, 11, 12)}},
+        {.kind = ZY_AST_ASSIGN, .span = zy_span(13, 26),
+         .as.assign = {member, zy_leaf(arena, ZY_AST_NAME, 25, 26)}}
+    };
+    for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); ++i) {
+        const ZyAstNode *assignment = zy_build(arena, writes[i]);
+        const ZyAstSpec *read = zy_ast_view(assignment);
+        assert(!read->as.assign.is_sealed && read->as.assign.target == writes[i].as.assign.target);
+        zy_text(source, zy_ast_view(read->as.assign.target)->span, i ? "user.name" : "items[0]");
+        /* seal protects the binding, not writes through an object. */
+        writes[i].as.assign.is_sealed = true;
+        const ZyAstNode *out = assignment;
+        assert(zy_ast_make(arena, &writes[i], &out) == ZY_AST_BAD_INPUT && !out);
+    }
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
 static void zy_test_membership(void)
 {
     const char source[] = "x not   within items";
@@ -326,6 +492,16 @@ static void zy_test_bad_input(void)
     const ZyAstNode *give = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_GIVE, .span = all, .as.single.expr = literal
     });
+    const ZyAstNode *noop = zy_leaf(arena, ZY_AST_NULL, 6, 10);
+    const ZyAstNode *simple = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = all, .as.when = {.condition = name, .body = block}
+    });
+    const ZyAstNode *with_else = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {NULL, 0}, block}
+    });
+    const ZyAstNode *with_maybe = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {&simple, 1}, NULL}
+    });
     /* A top-level give is a context error for the semantic analyzer. */
     const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_MODULE, .span = all, .as.children = {&give, 1}
@@ -338,6 +514,29 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_LITERAL, .span = zy_span(6, 2)},
         {.kind = ZY_AST_STOP, .span = zy_span(8, 7)},
         {.kind = ZY_AST_SKIP, .span = zy_span(2, 2)},
+        {.kind = ZY_AST_NULL, .span = zy_span(0, 0)},
+        {.kind = ZY_AST_EXPR_STMT, .span = all, .as.single.expr = noop},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {.body = block}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {.condition = noop, .body = block}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {.condition = name, .body = noop}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {NULL, 0}, literal}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {NULL, 1}, NULL}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {&simple, SIZE_MAX}, NULL}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {&block, 1}, NULL}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {&with_else, 1}, NULL}},
+        {.kind = ZY_AST_WHEN, .span = all, .as.when = {name, block, {&with_maybe, 1}, NULL}},
+        {.kind = ZY_AST_UNTIL, .span = all, .as.until = {NULL, block}},
+        {.kind = ZY_AST_UNTIL, .span = all, .as.until = {noop, block}},
+        {.kind = ZY_AST_UNTIL, .span = all, .as.until = {name, give}},
+        {.kind = ZY_AST_INDEX, .span = all, .as.index = {NULL, literal}},
+        {.kind = ZY_AST_INDEX, .span = all, .as.index = {name, NULL}},
+        {.kind = ZY_AST_INDEX, .span = all, .as.index = {name, noop}},
+        {.kind = ZY_AST_INDEX, .span = all, .as.index = {foreign, literal}},
+        {.kind = ZY_AST_INDEX, .span = zy_span(0, 3), .as.index = {name, literal}},
+        {.kind = ZY_AST_MEMBER, .span = all, .as.member = {block, op}},
+        {.kind = ZY_AST_MEMBER, .span = all, .as.member = {name, zy_span(4, 4)}},
+        {.kind = ZY_AST_MEMBER, .span = all, .as.member = {name, zy_span(8, 11)}},
+        {.kind = ZY_AST_MEMBER, .span = all, .as.member = {name, {8, 2, 3}}},
         {.kind = ZY_AST_UNARY, .span = all, .as.unary = {op, NULL}},
         {.kind = ZY_AST_UNARY, .span = all, .as.unary = {zy_span(3, 3), name}},
         {.kind = ZY_AST_BINARY, .span = all, .as.binary = {op, name, NULL, 0}},
@@ -411,9 +610,14 @@ int main(void)
     zy_test_lists();
     zy_test_nested_blocks();
     zy_test_give();
+    zy_test_branches();
+    zy_test_nested_when();
+    zy_test_postfix_and_seal();
+    zy_test_assignment_targets();
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
-    puts("OK: AST structure, spans, copied lists, nested blocks, give, not within, bad input, OOM");
+    puts("OK: AST structure, spans, copied lists, nested blocks, give, when, until, null, "
+         "index, member, seal, not within, bad input, OOM");
     return 0;
 }

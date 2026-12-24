@@ -1,6 +1,5 @@
 #include "ast.h"
 
-#include <stdbool.h>
 #include <string.h>
 
 struct ZyAstNode {
@@ -10,7 +9,8 @@ struct ZyAstNode {
 };
 
 typedef enum {
-    ZY_CHILD_EXPR, ZY_CHILD_STMT, ZY_CHILD_NAME, ZY_CHILD_BLOCK
+    ZY_CHILD_EXPR, ZY_CHILD_STMT, ZY_CHILD_NAME, ZY_CHILD_BLOCK,
+    ZY_CHILD_TARGET, ZY_CHILD_MAYBE
 } ZyChildRole;
 
 static bool zy_contains(ZySpan parent, ZySpan part)
@@ -34,16 +34,23 @@ static bool zy_child(const ZyAstArena *arena, ZySpan parent,
     switch (role) {
     case ZY_CHILD_EXPR:
         return kind == ZY_AST_NAME || kind == ZY_AST_LITERAL ||
-               kind == ZY_AST_UNARY || kind == ZY_AST_BINARY || kind == ZY_AST_CALL;
+               kind == ZY_AST_UNARY || kind == ZY_AST_BINARY || kind == ZY_AST_CALL ||
+               kind == ZY_AST_INDEX || kind == ZY_AST_MEMBER;
     case ZY_CHILD_STMT:
         return kind == ZY_AST_ASSIGN || kind == ZY_AST_EXPR_STMT ||
                kind == ZY_AST_CYCLE || kind == ZY_AST_FUNC || kind == ZY_AST_EMIT ||
                kind == ZY_AST_STOP || kind == ZY_AST_SKIP || kind == ZY_AST_USE ||
-               kind == ZY_AST_GIVE;
+               kind == ZY_AST_GIVE || kind == ZY_AST_WHEN || kind == ZY_AST_UNTIL ||
+               kind == ZY_AST_NULL;
     case ZY_CHILD_NAME:
         return kind == ZY_AST_NAME;
     case ZY_CHILD_BLOCK:
         return kind == ZY_AST_BLOCK;
+    case ZY_CHILD_TARGET:
+        return kind == ZY_AST_NAME || kind == ZY_AST_INDEX || kind == ZY_AST_MEMBER;
+    case ZY_CHILD_MAYBE:
+        return kind == ZY_AST_WHEN && child->spec.as.when.maybe.count == 0 &&
+               !child->spec.as.when.else_body;
     }
     return false;
 }
@@ -63,6 +70,7 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     case ZY_AST_LITERAL:
     case ZY_AST_STOP:
     case ZY_AST_SKIP:
+    case ZY_AST_NULL:
         return true;
     case ZY_AST_UNARY:
         return zy_token_span(span, spec->as.unary.op) &&
@@ -73,13 +81,33 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
                 spec->as.binary.code == ZY_AST_OP_NOT_WITHIN) &&
                zy_child(arena, span, spec->as.binary.left, ZY_CHILD_EXPR) &&
                zy_child(arena, span, spec->as.binary.right, ZY_CHILD_EXPR);
+    case ZY_AST_INDEX:
+        return zy_child(arena, span, spec->as.index.object, ZY_CHILD_EXPR) &&
+               zy_child(arena, span, spec->as.index.index, ZY_CHILD_EXPR);
+    case ZY_AST_MEMBER:
+        return zy_child(arena, span, spec->as.member.object, ZY_CHILD_EXPR) &&
+               zy_token_span(span, spec->as.member.name);
     case ZY_AST_ASSIGN:
-        return zy_child(arena, span, spec->as.assign.target, ZY_CHILD_NAME) &&
+        return zy_child(arena, span, spec->as.assign.target,
+                        spec->as.assign.is_sealed ? ZY_CHILD_NAME : ZY_CHILD_TARGET) &&
                zy_child(arena, span, spec->as.assign.value, ZY_CHILD_EXPR);
     case ZY_AST_EXPR_STMT:
     case ZY_AST_EMIT:
     case ZY_AST_GIVE:
         return zy_child(arena, span, spec->as.single.expr, ZY_CHILD_EXPR);
+    case ZY_AST_WHEN:
+        if (!zy_child(arena, span, spec->as.when.condition, ZY_CHILD_EXPR) ||
+            !zy_child(arena, span, spec->as.when.body, ZY_CHILD_BLOCK) ||
+            (spec->as.when.else_body &&
+             !zy_child(arena, span, spec->as.when.else_body, ZY_CHILD_BLOCK))) {
+            return false;
+        }
+        *list = &spec->as.when.maybe;
+        role = ZY_CHILD_MAYBE;
+        break;
+    case ZY_AST_UNTIL:
+        return zy_child(arena, span, spec->as.until.condition, ZY_CHILD_EXPR) &&
+               zy_child(arena, span, spec->as.until.body, ZY_CHILD_BLOCK);
     case ZY_AST_CYCLE:
         return zy_token_span(span, spec->as.cycle.name) &&
                zy_child(arena, span, spec->as.cycle.source, ZY_CHILD_EXPR) &&

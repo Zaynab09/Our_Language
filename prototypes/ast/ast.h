@@ -1,6 +1,7 @@
 #ifndef ZY_AST_H
 #define ZY_AST_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -31,7 +32,8 @@ typedef enum {
     ZY_AST_NAME, ZY_AST_LITERAL, ZY_AST_UNARY, ZY_AST_BINARY,
     ZY_AST_CALL, ZY_AST_ASSIGN, ZY_AST_EXPR_STMT, ZY_AST_BLOCK,
     ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
-    ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE
+    ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE,
+    ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER
 } ZyAstKind;
 
 /* A single token is identified by its exact span. The parser marks the
@@ -41,9 +43,10 @@ typedef enum {
     ZY_AST_OP_NOT_WITHIN
 } ZyAstBinaryOp;
 
-/* NAME, LITERAL, STOP and SKIP only use kind and span. In the MVP,
- * assignment targets and parameters are names. Bodies are blocks of
- * statements. Each child and token lies inside its parent's span.
+/* NAME, LITERAL, STOP, SKIP and ZY_AST_NULL only use kind and span.
+ * The null statement does nothing. The value nil is a LITERAL.
+ * Parameters are NAME nodes and bodies are BLOCKs. Each child and
+ * token lies inside its parent's span.
  * Only a block or module can have an empty span. The parser supplies the
  * file's actual [0, source_length) as the MODULE span. Containment then
  * checks the entire tree against the source without traversing it again. */
@@ -58,9 +61,23 @@ typedef struct {
             ZyAstBinaryOp code;
         } binary;
         struct { const ZyAstNode *callee; ZyAstList args; } call;
-        struct { const ZyAstNode *target, *value; } assign;
+        struct { const ZyAstNode *object, *index; } index;
+        struct { const ZyAstNode *object; ZySpan name; } member;  /* name excludes '.' */
+        struct {
+            const ZyAstNode *target, *value;       /* NAME, INDEX or MEMBER = expr */
+            bool is_sealed;                       /* seal binds a NAME only */
+        } assign;
         struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT, GIVE */
         ZyAstList children;                       /* BLOCK, MODULE */
+        struct {
+            const ZyAstNode *condition, *body;
+            /* Each maybe is a WHEN with only condition and body, in source
+             * order. Its span starts at maybe. Nested tests go in body. */
+            ZyAstList maybe;
+            const ZyAstNode *else_body;           /* optional BLOCK */
+        } when;
+        /* Test the original condition before each iteration, looping while false. */
+        struct { const ZyAstNode *condition, *body; } until;
         struct { ZySpan name; const ZyAstNode *source, *body; } cycle;
         struct { ZySpan name; ZyAstList params; const ZyAstNode *body; } func;
         ZySpan module_name;                       /* USE */
@@ -69,8 +86,10 @@ typedef struct {
 
 typedef enum { ZY_AST_OK, ZY_AST_OOM, ZY_AST_BAD_INPUT } ZyAstStatus;
 
-/* Pass live children previously built in this arena. The spec and its
- * arrays are copied on success. An empty list may use NULL. Malformed
+/* Start with a zero-initialized spec so optional fields are absent and
+ * ordinary assignments have is_sealed == false. Pass live children
+ * previously built in this arena. The spec and its arrays are copied
+ * on success. An empty list may use NULL. Malformed
  * fields or impossible list sizes give BAD_INPUT, allocation failure gives
  * OOM. In both cases a valid out slot receives NULL and the parser must
  * abandon the module. Keep the arena and source alive through analysis,

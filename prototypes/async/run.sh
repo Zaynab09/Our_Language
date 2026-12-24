@@ -4,28 +4,31 @@ cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 
-frames=7266e88b5145e3db9e50b7da92baeecd0742f0e5
-memory=807641a51055bb7c88bfdaf374813d1160886614
-values=6367f173a516ce7a61bc91e13d6786efc5e1b7d3
-ast=0f6d8d20e867a73d6c19c710c1390b9c1d768805
+frames=74d179223470ad50cb122af0a1eb6a7b36c3b49b
+memory=5ffa8d08585f1dc5647619f39306ace838c65d4e
+values=d2ccc180d3bcb73600b68e50a82f2ee465cfbcb8
+ast=c54b8c01f87bb8334eab1f58971d206586b15966
+collections=72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d
 iteration=98278d4f2680645c6307f67c8f10d767061081b2
 extract() {
     git archive "$@" | tar -x -C "$out"
 }
 # Compile all modules against one version of value.h, including conversion support.
-extract "$frames" include/zyron src/vm src/runtime src/compiler tests ':!include/zyron/value.h'
+extract "$frames" include/zyron src/vm src/runtime src/compiler tests
 extract "$memory" include/memory src/memory tests/memory prototypes/memory
 extract "$values" include/zyron src/runtime tests/value
+extract "$collections" include/collections src/collections
 cc=${CC:-cc}
 async=prototypes/async
 flags=(-std=c17 -Wall -Wextra -Werror -pedantic -I"$out/include" -I"$async" -I"$out/prototypes/memory")
 mem=("$out"/src/memory/*.c)
 vm=("$out"/src/vm/*.c)
-values_src=("$out"/src/runtime/{conversion,number,operations,text,type,value}.c)
+values_src=("$out"/src/runtime/{collection,conversion,number,operations,show,text,type,value}.c "$out"/src/collections/*.c)
 roots="$out/prototypes/memory/runtime_roots.c"
 build_test() {
     local name=$1
     shift
+    echo "Testing $name"
     "$cc" "${flags[@]}" "$@" -lm -o "$out/$name.exe"
     "$out/$name.exe"
 }
@@ -35,18 +38,34 @@ integration=("$async/async.c" "$async/async_frame.c" "$async/test_async_frame.c"
              "$roots" "${vm[@]}" "${mem[@]}" "${values_src[@]}")
 build_test integration "${integration[@]}"
 if [[ ${1:-} == --all ]]; then
-    extract "$ast" prototypes/ast
+    extract "$ast" prototypes/ast prototypes/classes include/zyron/source_span.h
+    extract "$collections" include/lexer src/lexer
     extract "$iteration" prototypes/iteration
+    sanitize=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie)
+    ast_src=("$out"/prototypes/ast/{ast,test_ast}.c)
+    classes_src=("$out"/prototypes/classes/{classes,test_classes}.c "${mem[@]}")
+    shared_ast=(-DZY_AST_WITH_MEMORY -DZY_AST_WITH_LEXER "${ast_src[@]}" "$out/src/lexer/lexer.c" "${mem[@]}")
+    build_test ast "${ast_src[@]}"
+    build_test ast_shared "${shared_ast[@]}"
+    build_test classes "${classes_src[@]}"
     build_test memory "${mem[@]}" "$out"/tests/memory/*.c
     build_test values "${values_src[@]}" "${mem[@]}" "$out"/tests/value/*.c
-    build_test roots -I"$out/prototypes/iteration" "$out/prototypes/iteration/iterator.c" \
-        "$async/async.c" "$roots" "$out/tests/memory/tracker.c" \
-        "$out/tests/memory/integration/test_runtime_roots.c" \
-        "${vm[@]}" "${mem[@]}" "$out/src/runtime/closure.c"
+
+    # Only the external GC fixture uses a positional three-field ZyFunction.
+    "$cc" "${flags[@]}" -I"$out/prototypes/iteration" -Wno-error=missing-field-initializers \
+        -c "$out/tests/memory/integration/test_runtime_roots.c" -o "$out/roots.o"
+    build_test roots "$out/prototypes/iteration/iterator.c" "$async/async.c" "$roots" \
+        "$out/tests/memory/tracker.c" "$out/roots.o" "${vm[@]}" "${mem[@]}" "$out/src/runtime/closure.c"
+
+    # Six new AST kinds are pending in the upstream semantic analyzer.
+    "$cc" "${flags[@]}" -I"$out/prototypes/ast" -Wno-error=switch \
+        -c "$out/src/compiler/semantic.c" -o "$out/semantic.o"
     for test in "$out"/tests/test_*.c; do
         build_test "$(basename "$test" .c)" -I"$out/prototypes/ast" "$test" \
-            "${vm[@]}" "${mem[@]}" "$out"/src/{runtime,compiler}/*.c "$out/prototypes/ast/ast.c"
+            "${vm[@]}" "${mem[@]}" "$out/src/runtime/closure.c" "$out/src/compiler/symtable.c" \
+            "$out/semantic.o" "$out/prototypes/ast/ast.c"
     done
-    build_test sanitized -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -fno-omit-frame-pointer -no-pie "${integration[@]}"
+    build_test sanitized "${sanitize[@]}" "${integration[@]}"
+    build_test sanitized_ast "${sanitize[@]}" "${shared_ast[@]}"
+    build_test sanitized_classes "${sanitize[@]}" "${classes_src[@]}"
 fi

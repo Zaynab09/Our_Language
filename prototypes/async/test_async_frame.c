@@ -11,7 +11,7 @@
 
 static ZyCallStack calls;
 static ZyValue stack[16];
-static const ZyFunction fn = {"work", 0, 1};
+static const ZyFunction fn = {.name = "work", .local_count = 1};
 static const int answer = 42;
 static const char fault[] = "read failed";
 static bool fail_alloc;
@@ -234,6 +234,62 @@ static void test_value(ZyAsyncStack *vm, bool error)
     collect(vm->heap, 0);
 }
 
+static const ZyHandler handler = {.start = 2, .end = 3, .target = 8};
+static const ZyFunction guarded = {
+    .name = "guarded", .local_count = 1, .handlers = &handler, .handler_count = 1
+};
+
+static ZyValueStep catch_error(ZyAsyncStack *vm, void *context, ZySignal signal,
+                               ZyValue input)
+{
+    ZyCallFrame *call = zy_call_current(vm->calls);
+    if (!call->ip) {
+        call->ip = 3;
+        vm->stack[vm->top++] = zy_whole(100); /* temporary discarded on unwind */
+        return (ZyValueStep){.action = ZY_AWAIT, .target = context};
+    }
+    if (call->function == &fn) {
+        assert(call->ip == 3 && signal == ZY_ERROR && zy_is_text(input));
+        return (ZyValueStep){ZY_THROW, NULL, input};
+    }
+    assert(call->ip == 8 && signal == ZY_START && input.tag == ZY_VALUE_NIL);
+    assert(vm->top == call->base + 2);
+    collect(vm->heap, 1);
+    const ZyText *text = zy_text_view(vm->stack[vm->top - 1]);
+    assert(text->length == 6 && !memcmp(text->bytes, "failed", 6));
+    return (ZyValueStep){ZY_RETURN, NULL, zy_whole(42)};
+}
+
+static void test_handler_boundary(ZyAsyncStack *vm, bool handled)
+{
+    ZyEventLoop loop = {0};
+    ZyValueTask source = {0}, sink = {0};
+    enter(vm);
+    if (handled) {
+        zy_call_current(vm->calls)->function = &guarded;
+    }
+    assert(zy_async_value(&loop, &sink, vm, catch_error, &source.gc.task));
+    enter(vm);
+    assert(zy_async_value(&loop, &source, vm, send_text, &sink));
+
+    /* An unrelated caller has a matching handler in both scenarios. */
+    enter(vm);
+    calls.frames[0].function = &guarded;
+    calls.frames[0].ip = 3;
+    assert(zy_run(&loop));
+    assert(calls.count == 1 && calls.frames[0].ip == 3 && vm->top == 2);
+    vm->top = zy_call_leave(&calls);
+    assert(source.gc.task.state == ZY_FAILED);
+    if (handled) {
+        assert(sink.gc.task.state == ZY_DONE && sink.value.tag == ZY_VALUE_WHOLE);
+        assert(sink.value.as.whole == 42);
+    } else {
+        assert(sink.gc.task.state == ZY_FAILED && zy_is_text(sink.value));
+    }
+    assert(zy_async_detach(&source) && zy_async_detach(&sink));
+    collect(vm->heap, 0);
+}
+
 static void test_value_edges(ZyAsyncStack *vm)
 {
     ZyEventLoop loop = {0};
@@ -283,9 +339,11 @@ int main(void)
     test_cancel(&vm);
     test_value(&vm, false);
     test_value(&vm, true);
+    test_handler_boundary(&vm, true);
+    test_handler_boundary(&vm, false);
     test_value_edges(&vm);
     test_failures(&vm);
     zy_heap_destroy(heap);
-    puts("async + frames + values + GC: 7 test groups passed");
+    puts("async + frames + values + GC: 9 test groups passed");
     return 0;
 }

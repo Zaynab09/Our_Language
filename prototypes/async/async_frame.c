@@ -136,7 +136,24 @@ static ZyStep zy_execute_value(ZyAsyncFrame *frame, ZyResult input)
 {
     ZyValueTask *owner = frame->context;
     ZyValue value = input.payload ? *(const ZyValue *)input.payload : zy_nil();
-    ZyValueStep step = owner->execute(frame->vm, owner->context, input.signal, value);
+    ZyAsyncStack *vm = frame->vm;
+    if (input.signal == ZY_ERROR) {
+        /* The resumed call is the only frame owned by this coroutine. */
+        size_t first = vm->calls->count - 1;
+        size_t old_top = vm->top;
+        if (zy_call_unwind(vm->calls, first, &vm->top)) {
+            if (vm->top > old_top || vm->top < frame->start + 1 ||
+                vm->top >= vm->capacity) {
+                vm->top = old_top;
+                return zy_frame_failure(frame, "async: invalid handler stack depth");
+            }
+            vm->stack[vm->top++] = value;
+            /* Dispatch at the handler ip. Do not deliver the same error twice. */
+            input.signal = ZY_START;
+            value = zy_nil();
+        }
+    }
+    ZyValueStep step = owner->execute(vm, owner->context, input.signal, value);
     if (step.action == ZY_RETURN || step.action == ZY_THROW) {
         owner->value = step.value;
         return (ZyStep){step.action, NULL, &owner->value};

@@ -25,9 +25,11 @@ extract_revision() {
 }
 
 extract_revision 0f6d8d20e867a73d6c19c710c1390b9c1d768805 prototypes/ast
-extract_revision 8955a1c0fa465888bdeaf09dd01645b04c3c45b0 include/zyron src tests
+extract_revision b91a0952993f917bf01fa0b0a4f57bd2076085de include/zyron src tests
 extract_revision c79b466713b17f769883aec96280f54346503ea4 prototypes/async
 extract_revision 425d074aef10ec0d55be91223ee693e93566773e prototypes/iteration
+extract_revision a9746b7d20b54a2193853ca5f0fb0fe976c04fb8 \
+    include/collections src/collections tests/collections tests/support
 
 ast="$out/prototypes/ast"
 async="$out/prototypes/async"
@@ -55,3 +57,13 @@ run_suite iteration "$iteration/iterator.c" "$iteration/test_iterator.c"
 run_suite roots "${runtime[@]}" "$async/async.c" "$iteration/iterator.c" \
     prototypes/memory/runtime_roots.c tests/memory/tracker.c \
     tests/memory/integration/test_runtime_roots.c
+
+# Firuz's allocation tracker covers both the native buffers and GC handles.
+flags+=(-I"$out/tests" -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc
+        -fno-builtin-free -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free)
+collections=("$out/src/collections/"*.c "$out/tests/support/alloc.c")
+run_suite collections "${collections[@]}" "$out/tests/collections/"*.c
+run_suite collection-roots "${collections[@]}" "$async/async.c" "$iteration/iterator.c" \
+    "$out/src/runtime/closure.c" \
+    prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c \
+    tests/memory/integration/test_collection_roots.c

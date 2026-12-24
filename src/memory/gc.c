@@ -75,6 +75,11 @@ typedef struct {
     bool valid;
 } ZyMarkState;
 
+void zy_gc_abort_trace(void *context) {
+    ZyMarkState *state = context;
+    state->valid = false;
+}
+
 /* Link each object at most once. Marking needs neither recursion nor malloc. */
 static void zy_mark(ZyGcObject *object, void *context) {
     ZyMarkState *state = context;

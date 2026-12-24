@@ -19,8 +19,13 @@ bool zy_gc_retain(ZyHeap *heap, ZyGcObject *object);
 bool zy_gc_release(ZyHeap *heap, ZyGcObject *object);
 size_t zy_gc_external_refcount(const ZyGcObject *object);
 
+/* Only inside a ZyTrace callback, using the exact context passed by GC.
+ * Report an incomplete traversal, then return from the callback. */
+void zy_gc_abort_trace(void *context);
+
 /* Explicit stop-the-world mark-and-sweep. reclaimed is optional.
- * Invalid heap, reentry or a foreign object returns false without sweeping. */
+ * Invalid heap, reentry, foreign object or aborted trace skips sweeping
+ * and returns false. */
 bool zy_gc_collect(ZyHeap *heap, size_t *reclaimed);
 
 /* Call after publishing all roots. Collect if successful payload allocations

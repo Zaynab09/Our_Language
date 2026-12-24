@@ -24,6 +24,6 @@ if [ ! -f src/memory/heap.c ]; then
         tar -x -C "$memory"
 fi
 
-"${CC:-gcc}" "${flags[@]}" -Iinclude -I"$memory/include" src/runtime/{value,number,operations,text,type}.c \
+"${CC:-gcc}" "${flags[@]}" -Iinclude -I"$memory/include" src/runtime/{value,number,operations,text,type,conversion}.c \
     "$memory"/src/memory/*.c tests/value/*.c -lm -o "$out/value-tests.exe"
 "$out/value-tests.exe"

@@ -48,16 +48,17 @@ static bool valid_utf8(const char *bytes, size_t length)
 /* Allocates an unfilled text. The caller writes the bytes before returning. */
 static ZyText *allocate(ZyHeap *heap, size_t length, ZyValue *out)
 {
-    if (length > SIZE_MAX - sizeof(ZyText)) {
+    if (length >= SIZE_MAX - sizeof(ZyText)) {
         return NULL;
     }
-    ZyGcObject *object = zy_heap_alloc(heap, sizeof(ZyText) + length, NULL, NULL);
+    ZyGcObject *object = zy_heap_alloc(heap, sizeof(ZyText) + length + 1, NULL, NULL);
     if (object == NULL) {
         return NULL;
     }
     ZyText *text = zy_gc_data(object);
     text->header.kind = ZY_OBJ_TEXT;
     text->length = length;
+    text->bytes[length] = '\0';
     *out = zy_from_object(object);
     return text;
 }

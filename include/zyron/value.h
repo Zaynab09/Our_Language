@@ -46,7 +46,8 @@ typedef enum {
     ZY_VAL_BAD_SHIFT,   /* shift count outside 0..63 */
     ZY_VAL_UNHASHABLE,
     ZY_VAL_BAD_TEXT,    /* bytes are not valid UTF-8 */
-    ZY_VAL_UNSUPPORTED  /* collection contents are not connected yet */
+    ZY_VAL_UNSUPPORTED, /* collection contents are not connected yet */
+    ZY_VAL_BAD_VALUE    /* right type, but the content cannot be converted */
 } ZyValueStatus;
 
 static inline ZyValue zy_nil(void)

@@ -33,7 +33,8 @@ int main(void)
     test_operations();
     test_text();
     test_type();
+    test_conversion();
     zy_heap_destroy(heap);
-    puts("value: 4 test groups passed");
+    puts("value: 5 test groups passed");
     return 0;
 }

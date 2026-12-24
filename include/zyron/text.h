@@ -5,7 +5,8 @@
 
 #include <stddef.h>
 
-/* Immutable valid UTF-8. length counts bytes; there is no final zero. */
+/* Immutable valid UTF-8. length counts bytes. A zero byte follows them
+ * for C functions, but the text itself may contain zero bytes too. */
 typedef struct {
     ZyObject header;
     size_t length;

@@ -73,7 +73,8 @@
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-24 · Шаги 1–3. Аллокатор, арена AST, куча, корни и Mark-and-Sweep | Готово к ревью модуля | `bash tests/memory/run.sh` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/run.sh sanitize` — по 12/12. `bash tests/memory/run.sh audit` — 122 598 выделений и столько же освобождений. LeakSanitizer не смог приостановить поток в среде проверки. | [b79113a](https://github.com/Zaynab09/Our_Language/commit/b79113ac29670dded3fa1c6cd9ee322aa2168512) | — | Ожидает ревью |
+| 2026-12-24 · Шаги 1–3. Аллокатор, арена AST, куча, корни и Mark-and-Sweep | Готово к ревью модуля | `bash tests/memory/run.sh` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/run.sh sanitize` — по 12/12. `bash tests/memory/run.sh audit` — 122 598 выделений и столько же освобождений. LeakSanitizer не смог приостановить поток в среде проверки. | [b79113a](https://github.com/Zaynab09/Our_Language/commit/b79113ac29670dded3fa1c6cd9ee322aa2168512) | [#1](https://github.com/Zaynab09/Our_Language/pull/1) | Ожидает ревью |
+| 2026-12-24 · Внешние ссылки C и проверка порога в безопасной точке | Реализовано в модуле, ожидает интеграции с VM | `bash tests/memory/run.sh`, `bash tests/memory/run.sh audit` и `ASAN_OPTIONS=detect_leaks=0 bash tests/memory/run.sh sanitize` — по 17/17. В аудите 122 620 выделений и 122 620 освобождений. GCC `-fanalyzer` без замечаний. | [09d0624](https://github.com/Zaynab09/Our_Language/commit/09d06241c68144594cafe748b50348d15fae73a7) | [#1](https://github.com/Zaynab09/Our_Language/pull/1) | Ожидает ревью |
 
 ## Firuz
 

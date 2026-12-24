@@ -71,25 +71,35 @@ static Header *header_at(const Table *table, size_t n) {
     return (Header *)(void *)entry_at(table, n);
 }
 
-/* *found is the live entry holding key, or NULL. */
-static ZyCollStatus lookup(const Table *table, const void *key, uint64_t *hash,
-                           unsigned char **found) {
-    uint64_t raw;
-    if (!table->key.hash(key, &raw)) return ZY_COLL_UNHASHABLE;
-    *hash = zy_mix(raw);
+/* *found is the live entry holding key, or NULL. hash is already mixed. */
+static ZyCollStatus find(const Table *table, const void *key, uint64_t hash, void *context,
+                         unsigned char **found) {
     *found = NULL;
     if (table->index_size == 0) return ZY_COLL_OK;
     size_t mask = table->index_size - 1;
-    for (size_t slot = (size_t)*hash & mask; table->index[slot] != 0; slot = (slot + 1) & mask) {
+    for (size_t slot = (size_t)hash & mask; table->index[slot] != 0; slot = (slot + 1) & mask) {
         size_t n = table->index[slot] - 1;
         const Header *header = header_at(table, n);
-        if (header->live && header->hash == *hash
-            && table->key.equal(entry_at(table, n) + KEY_OFFSET, key)) {
+        if (!header->live || header->hash != hash) continue;
+        bool same;
+        ZyCollStatus status = table->key.equal(entry_at(table, n) + KEY_OFFSET, key,
+                                               context, &same);
+        if (status != ZY_COLL_OK) return status;
+        if (same) {
             *found = entry_at(table, n);
             break;
         }
     }
     return ZY_COLL_OK;
+}
+
+static ZyCollStatus lookup(const Table *table, const void *key, uint64_t *hash,
+                           unsigned char **found) {
+    uint64_t raw;
+    ZyCollStatus status = table->key.hash(key, NULL, &raw);
+    if (status != ZY_COLL_OK) return status;
+    *hash = zy_mix(raw);
+    return find(table, key, *hash, NULL, found);
 }
 
 /* Takes the first slot on the probe path that no live entry owns. Reusing dead
@@ -219,6 +229,29 @@ static ZyCollStatus table_next(const Table *table, ZyCollCursor *cursor,
     return ZY_COLL_DONE;
 }
 
+/* value_equal is NULL for sets. */
+static ZyCollStatus table_equal(const Table *a, const Table *b, ZyItemEqual value_equal,
+                                void *context, bool *out) {
+    if (a->key.size != b->key.size || a->key.equal != b->key.equal
+        || a->key.hash != b->key.hash || a->value_size != b->value_size)
+        return ZY_COLL_BAD_ARGUMENT;
+    bool same = a->length == b->length;
+    for (size_t i = a->first; same && i < a->used; i++) {
+        const Header *header = header_at(a, i);
+        if (!header->live) continue;
+        const unsigned char *entry = entry_at(a, i);
+        unsigned char *other;
+        ZyCollStatus status = find(b, entry + KEY_OFFSET, header->hash, context, &other);
+        if (status != ZY_COLL_OK) return status;
+        same = other != NULL;
+        if (!same || value_equal == NULL) continue;
+        status = value_equal(entry + a->value_offset, other + b->value_offset, context, &same);
+        if (status != ZY_COLL_OK) return status;
+    }
+    *out = same;
+    return ZY_COLL_OK;
+}
+
 /* ---- map ---- */
 
 ZyCollStatus zy_map_new(ZyItemType key, size_t value_size, ZyMap **out) {
@@ -264,6 +297,12 @@ ZyCollStatus zy_map_remove(ZyMap *map, const void *key, void *removed) {
     return table_remove(&map->table, key, removed);
 }
 
+ZyCollStatus zy_map_equal(const ZyMap *a, const ZyMap *b, ZyItemEqual value_equal,
+                          void *context, bool *out) {
+    if (a == NULL || b == NULL || value_equal == NULL || out == NULL) return ZY_COLL_BAD_ARGUMENT;
+    return table_equal(&a->table, &b->table, value_equal, context, out);
+}
+
 ZyCollStatus zy_map_next(const ZyMap *map, ZyCollCursor *cursor,
                          const void **key, const void **value) {
     if (map == NULL || cursor == NULL) return ZY_COLL_BAD_ARGUMENT;
@@ -307,6 +346,11 @@ ZyCollStatus zy_set_contains(const ZySet *set, const void *item, bool *out) {
 ZyCollStatus zy_set_remove(ZySet *set, const void *item) {
     if (set == NULL || item == NULL) return ZY_COLL_BAD_ARGUMENT;
     return table_remove(&set->table, item, NULL);
+}
+
+ZyCollStatus zy_set_equal(const ZySet *a, const ZySet *b, void *context, bool *out) {
+    if (a == NULL || b == NULL || out == NULL) return ZY_COLL_BAD_ARGUMENT;
+    return table_equal(&a->table, &b->table, NULL, context, out);
 }
 
 ZyCollStatus zy_set_next(const ZySet *set, ZyCollCursor *cursor, const void **out) {

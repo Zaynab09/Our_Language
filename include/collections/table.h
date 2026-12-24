@@ -18,6 +18,10 @@ ZyCollStatus zy_map_set(ZyMap *map, const void *key, const void *value);
 ZyCollStatus zy_map_get(const ZyMap *map, const void *key, const void **value); /* or NO_KEY */
 ZyCollStatus zy_map_contains(const ZyMap *map, const void *key, bool *out);
 ZyCollStatus zy_map_remove(ZyMap *map, const void *key, void *removed); /* optional copy */
+/* Same keys with equal values, in any order. BAD_ARGUMENT when the key types or
+ * value sizes differ. context is also passed to the equal of the keys. */
+ZyCollStatus zy_map_equal(const ZyMap *a, const ZyMap *b, ZyItemEqual value_equal,
+                          void *context, bool *out);
 /* key and value are each optional. */
 ZyCollStatus zy_map_next(const ZyMap *map, ZyCollCursor *cursor,
                          const void **key, const void **value);
@@ -30,6 +34,8 @@ size_t zy_set_length(const ZySet *set);
 ZyCollStatus zy_set_add(ZySet *set, const void *item, bool *added);
 ZyCollStatus zy_set_contains(const ZySet *set, const void *item, bool *out);
 ZyCollStatus zy_set_remove(ZySet *set, const void *item); /* or NO_KEY */
+/* Same items in any order. BAD_ARGUMENT when the item types differ. */
+ZyCollStatus zy_set_equal(const ZySet *a, const ZySet *b, void *context, bool *out);
 ZyCollStatus zy_set_next(const ZySet *set, ZyCollCursor *cursor, const void **out);
 
 #endif

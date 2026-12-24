@@ -35,6 +35,20 @@ static ZyCollStatus next_item(const unsigned char *data, size_t length, size_t s
     return ZY_COLL_OK;
 }
 
+static ZyCollStatus items_equal(const ZyItemType *type, const unsigned char *a, size_t a_length,
+                                const ZyItemType *other, const unsigned char *b, size_t b_length,
+                                void *context, bool *out) {
+    if (type->equal == NULL || other->equal == NULL || type->size != other->size)
+        return ZY_COLL_BAD_ARGUMENT;
+    bool same = a_length == b_length;
+    for (size_t i = 0; same && i < a_length; i++) {
+        ZyCollStatus status = type->equal(a + i * type->size, b + i * type->size, context, &same);
+        if (status != ZY_COLL_OK) return status;
+    }
+    *out = same;
+    return ZY_COLL_OK;
+}
+
 /* ---- list ---- */
 
 ZyCollStatus zy_list_new(ZyItemType type, ZyList **out) {
@@ -124,10 +138,18 @@ ZyCollStatus zy_list_contains(const ZyList *list, const void *item, bool *out) {
     if (list == NULL || item == NULL || out == NULL || list->type.equal == NULL)
         return ZY_COLL_BAD_ARGUMENT;
     bool found = false;
-    for (size_t i = 0; i < list->length && !found; i++)
-        found = list->type.equal(list->data + i * list->type.size, item);
+    for (size_t i = 0; i < list->length && !found; i++) {
+        ZyCollStatus status = list->type.equal(list->data + i * list->type.size, item,
+                                               NULL, &found);
+        if (status != ZY_COLL_OK) return status;
+    }
     *out = found;
     return ZY_COLL_OK;
+}
+
+ZyCollStatus zy_list_equal(const ZyList *a, const ZyList *b, void *context, bool *out) {
+    if (a == NULL || b == NULL || out == NULL) return ZY_COLL_BAD_ARGUMENT;
+    return items_equal(&a->type, a->data, a->length, &b->type, b->data, b->length, context, out);
 }
 
 ZyCollStatus zy_list_next(const ZyList *list, ZyCollCursor *cursor, const void **out) {
@@ -156,6 +178,10 @@ static ZyCollStatus fixed_get(const Fixed *fixed, size_t index, const void **out
     return ZY_COLL_OK;
 }
 
+static ZyCollStatus fixed_equal(const Fixed *a, const Fixed *b, void *context, bool *out) {
+    return items_equal(&a->type, a->data, a->length, &b->type, b->data, b->length, context, out);
+}
+
 ZyCollStatus zy_tuple_new(ZyItemType type, const void *items, size_t count, ZyTuple **out) {
     if (out == NULL) return ZY_COLL_BAD_ARGUMENT;
     void *block = NULL;
@@ -172,27 +198,20 @@ ZyCollStatus zy_tuple_get(const ZyTuple *tuple, size_t index, const void **out) 
     return fixed_get(&tuple->fixed, index, out);
 }
 
-ZyCollStatus zy_tuple_equal(const ZyTuple *a, const ZyTuple *b, bool *out) {
+ZyCollStatus zy_tuple_equal(const ZyTuple *a, const ZyTuple *b, void *context, bool *out) {
     if (a == NULL || b == NULL || out == NULL) return ZY_COLL_BAD_ARGUMENT;
-    const Fixed *x = &a->fixed, *y = &b->fixed;
-    if (x->type.equal == NULL || y->type.equal == NULL || x->type.size != y->type.size)
-        return ZY_COLL_BAD_ARGUMENT;
-    bool same = x->length == y->length;
-    for (size_t i = 0; same && i < x->length; i++)
-        same = x->type.equal(x->data + i * x->type.size, y->data + i * y->type.size);
-    *out = same;
-    return ZY_COLL_OK;
+    return fixed_equal(&a->fixed, &b->fixed, context, out);
 }
 
-ZyCollStatus zy_tuple_hash(const ZyTuple *tuple, uint64_t *out) {
+ZyCollStatus zy_tuple_hash(const ZyTuple *tuple, void *context, uint64_t *out) {
     if (tuple == NULL || out == NULL) return ZY_COLL_BAD_ARGUMENT;
     const Fixed *fixed = &tuple->fixed;
     if (fixed->type.hash == NULL) return ZY_COLL_UNHASHABLE;
     uint64_t hash = zy_mix((uint64_t)fixed->length + 1);
     for (size_t i = 0; i < fixed->length; i++) {
         uint64_t item;
-        if (!fixed->type.hash(fixed->data + i * fixed->type.size, &item))
-            return ZY_COLL_UNHASHABLE;
+        ZyCollStatus status = fixed->type.hash(fixed->data + i * fixed->type.size, context, &item);
+        if (status != ZY_COLL_OK) return status;
         hash = zy_mix(hash * UINT64_C(0x100000001b3) + item);
     }
     *out = hash;
@@ -229,6 +248,11 @@ ZyCollStatus zy_vector_set(ZyVector *vector, size_t index, const void *item) {
     if (index >= f->length) return ZY_COLL_INDEX;
     memmove(f->data + index * f->type.size, item, f->type.size);
     return ZY_COLL_OK;
+}
+
+ZyCollStatus zy_vector_equal(const ZyVector *a, const ZyVector *b, void *context, bool *out) {
+    if (a == NULL || b == NULL || out == NULL) return ZY_COLL_BAD_ARGUMENT;
+    return fixed_equal(&a->fixed, &b->fixed, context, out);
 }
 
 ZyCollStatus zy_vector_next(const ZyVector *vector, ZyCollCursor *cursor, const void **out) {

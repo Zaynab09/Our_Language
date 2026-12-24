@@ -177,14 +177,14 @@ static void tuples_and_vectors(void) {
     ZY_CHECK(zy_tuple_get(a, 3, &p) == ZY_COLL_INDEX);
     ZY_CHECK(zy_tuple_get(empty, 0, &p) == ZY_COLL_INDEX);
     bool same = false;
-    ZY_CHECK(zy_tuple_equal(a, b, &same) == ZY_COLL_OK && same);
-    ZY_CHECK(zy_tuple_equal(a, c, &same) == ZY_COLL_OK && !same);
-    ZY_CHECK(zy_tuple_equal(a, empty, &same) == ZY_COLL_OK && !same);
+    ZY_CHECK(zy_tuple_equal(a, b, NULL, &same) == ZY_COLL_OK && same);
+    ZY_CHECK(zy_tuple_equal(a, c, NULL, &same) == ZY_COLL_OK && !same);
+    ZY_CHECK(zy_tuple_equal(a, empty, NULL, &same) == ZY_COLL_OK && !same);
     uint64_t ha = 0, hb = 0, hc = 0;
-    ZY_CHECK(zy_tuple_hash(a, &ha) == ZY_COLL_OK && zy_tuple_hash(b, &hb) == ZY_COLL_OK);
-    ZY_CHECK(zy_tuple_hash(c, &hc) == ZY_COLL_OK);
+    ZY_CHECK(zy_tuple_hash(a, NULL, &ha) == ZY_COLL_OK && zy_tuple_hash(b, NULL, &hb) == ZY_COLL_OK);
+    ZY_CHECK(zy_tuple_hash(c, NULL, &hc) == ZY_COLL_OK);
     ZY_CHECK(ha == hb && ha != hc);
-    ZY_CHECK(zy_tuple_hash(u, &ha) == ZY_COLL_UNHASHABLE && ha == hb);
+    ZY_CHECK(zy_tuple_hash(u, NULL, &ha) == ZY_COLL_UNHASHABLE && ha == hb);
     ZyCollCursor cursor = {0};
     for (int i = 1; i <= 3; i++)
         ZY_CHECK(zy_tuple_next(a, &cursor, &p) == ZY_COLL_OK && *(const int *)p == i);
@@ -193,8 +193,8 @@ static void tuples_and_vectors(void) {
     ZyItemType plain = {sizeof(int), NULL, NULL};
     ZyTuple *q = NULL;
     ZY_CHECK(zy_tuple_new(plain, items, 3, &q) == ZY_COLL_OK);
-    ZY_CHECK(zy_tuple_equal(q, q, &same) == ZY_COLL_BAD_ARGUMENT);
-    ZY_CHECK(zy_tuple_hash(q, &ha) == ZY_COLL_UNHASHABLE);
+    ZY_CHECK(zy_tuple_equal(q, q, NULL, &same) == ZY_COLL_BAD_ARGUMENT);
+    ZY_CHECK(zy_tuple_hash(q, NULL, &ha) == ZY_COLL_UNHASHABLE);
 
     ZyVector *v = NULL, *none = NULL;
     ZY_CHECK(zy_vector_new(INT_TYPE, items, 3, &v) == ZY_COLL_OK);

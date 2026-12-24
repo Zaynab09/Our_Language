@@ -7,15 +7,18 @@
 size_t __sanitizer_get_current_allocated_bytes(void);
 #endif
 
-static bool str_equal(const void *a, const void *b) {
-    return strcmp(*(const char *const *)a, *(const char *const *)b) == 0;
+static ZyCollStatus str_equal(const void *a, const void *b, void *context, bool *out) {
+    (void)context;
+    *out = strcmp(*(const char *const *)a, *(const char *const *)b) == 0;
+    return ZY_COLL_OK;
 }
-static bool str_hash(const void *item, uint64_t *out) {
+static ZyCollStatus str_hash(const void *item, void *context, uint64_t *out) {
+    (void)context;
     uint64_t h = 1469598103934665603u;
     for (const char *s = *(const char *const *)item; *s != '\0'; s++)
         h = (h ^ (unsigned char)*s) * 1099511628211u;
     *out = h;
-    return true;
+    return ZY_COLL_OK;
 }
 
 static ZyMap *int_map(ZyItemType type) {
@@ -217,20 +220,26 @@ static void sets(void) {
 
 /* Items larger than one max_align_t unit must stay aligned. */
 typedef struct { long double a; char c; } Wide;
-static bool wide_equal(const void *a, const void *b) {
-    return ((const Wide *)a)->c == ((const Wide *)b)->c;
+static ZyCollStatus wide_equal(const void *a, const void *b, void *context, bool *out) {
+    (void)context;
+    *out = ((const Wide *)a)->c == ((const Wide *)b)->c;
+    return ZY_COLL_OK;
 }
-static bool wide_hash(const void *item, uint64_t *out) {
+static ZyCollStatus wide_hash(const void *item, void *context, uint64_t *out) {
+    (void)context;
     *out = (unsigned char)((const Wide *)item)->c;
-    return true;
+    return ZY_COLL_OK;
 }
 
-static bool byte_equal(const void *a, const void *b) {
-    return *(const unsigned char *)a == *(const unsigned char *)b;
+static ZyCollStatus byte_equal(const void *a, const void *b, void *context, bool *out) {
+    (void)context;
+    *out = *(const unsigned char *)a == *(const unsigned char *)b;
+    return ZY_COLL_OK;
 }
-static bool byte_hash(const void *item, uint64_t *out) {
+static ZyCollStatus byte_hash(const void *item, void *context, uint64_t *out) {
+    (void)context;
     *out = *(const unsigned char *)item;
-    return true;
+    return ZY_COLL_OK;
 }
 
 static void alignment(void) {

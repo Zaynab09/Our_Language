@@ -20,6 +20,11 @@ ZyCollStatus zy_list_insert(ZyList *list, size_t index, const void *item);
 ZyCollStatus zy_list_remove(ZyList *list, size_t index, void *removed);
 /* BAD_ARGUMENT when the type has no equal. */
 ZyCollStatus zy_list_contains(const ZyList *list, const void *item, bool *out);
+/* Same length and pairwise equal items, by the equal of a. BAD_ARGUMENT when a
+ * or b has no equal or their item sizes differ. The same holds for tuple and
+ * vector. A container is not assumed equal to itself: an item may differ from
+ * itself (NaN), and a list that holds itself needs a depth limit in context. */
+ZyCollStatus zy_list_equal(const ZyList *a, const ZyList *b, void *context, bool *out);
 /* OK with *out set, DONE at the end (repeatable), or CHANGED. */
 ZyCollStatus zy_list_next(const ZyList *list, ZyCollCursor *cursor, const void **out);
 
@@ -29,10 +34,9 @@ ZyCollStatus zy_tuple_new(ZyItemType type, const void *items, size_t count, ZyTu
 void zy_tuple_free(ZyTuple *tuple);
 size_t zy_tuple_length(const ZyTuple *tuple);
 ZyCollStatus zy_tuple_get(const ZyTuple *tuple, size_t index, const void **out);
-/* Same length and pairwise equal items; BAD_ARGUMENT without equal. */
-ZyCollStatus zy_tuple_equal(const ZyTuple *a, const ZyTuple *b, bool *out);
+ZyCollStatus zy_tuple_equal(const ZyTuple *a, const ZyTuple *b, void *context, bool *out);
 /* Depends on the order; UNHASHABLE if any item is, or if the type has no hash. */
-ZyCollStatus zy_tuple_hash(const ZyTuple *tuple, uint64_t *out);
+ZyCollStatus zy_tuple_hash(const ZyTuple *tuple, void *context, uint64_t *out);
 ZyCollStatus zy_tuple_next(const ZyTuple *tuple, ZyCollCursor *cursor, const void **out);
 
 /* vector: fixed length, replaceable items. items as for tuple. */
@@ -42,6 +46,7 @@ void zy_vector_free(ZyVector *vector);
 size_t zy_vector_length(const ZyVector *vector);
 ZyCollStatus zy_vector_get(const ZyVector *vector, size_t index, const void **out);
 ZyCollStatus zy_vector_set(ZyVector *vector, size_t index, const void *item);
+ZyCollStatus zy_vector_equal(const ZyVector *a, const ZyVector *b, void *context, bool *out);
 ZyCollStatus zy_vector_next(const ZyVector *vector, ZyCollCursor *cursor, const void **out);
 
 #endif

@@ -18,6 +18,8 @@ extract "$frames" include/zyron src/vm src/runtime src/compiler tests
 extract "$memory" include/memory src/memory tests/memory prototypes/memory
 extract "$values" include/zyron src/runtime tests/value
 extract "$collections" include/collections src/collections
+fault=ac8e1829e31df27595ca489f0eef8f2d8244506b
+extract "$fault" modules/metaclasses/include modules/metaclasses/src
 cc=${CC:-cc}
 async=prototypes/async
 flags=(-std=c17 -Wall -Wextra -Werror -pedantic -I"$out/include" -I"$async" -I"$out/prototypes/memory")
@@ -37,6 +39,8 @@ build_test async "$async/async.c" "$async/test_async.c"
 integration=("$async/async.c" "$async/async_frame.c"
              "$roots" "${vm[@]}" "${mem[@]}" "${values_src[@]}")
 build_test integration "$async/test_async_frame.c" "${integration[@]}"
+fault_src=(-I"$out/modules/metaclasses/include" "$out"/modules/metaclasses/src/{diagnostic,value_diagnostic,fault}.c "$async/test_async_fault.c")
+build_test async_fault "${fault_src[@]}" "${integration[@]}"
 build_test stress "$async/test_stress.c" "${integration[@]}"
 if [[ ${1:-} == --all ]]; then
     extract "$ast" prototypes/ast prototypes/classes include/zyron/source_span.h
@@ -67,6 +71,7 @@ if [[ ${1:-} == --all ]]; then
             "$out/semantic.o" "$out/prototypes/ast/ast.c"
     done
     build_test sanitized "${sanitize[@]}" "$async/test_async_frame.c" "${integration[@]}"
+    build_test sanitized_fault "${sanitize[@]}" "${fault_src[@]}" "${integration[@]}"
     build_test sanitized_stress "${sanitize[@]}" "$async/test_stress.c" "${integration[@]}"
     build_test sanitized_ast "${sanitize[@]}" "${shared_ast[@]}"
     build_test sanitized_classes "${sanitize[@]}" "${classes_src[@]}"

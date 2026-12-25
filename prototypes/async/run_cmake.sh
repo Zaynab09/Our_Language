@@ -14,7 +14,13 @@ extract 72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d include/collections include/lex
 extract c54b8c01f87bb8334eab1f58971d206586b15966 prototypes/ast prototypes/classes
 extract 93ada065b89571b7548c47477d1bf0dbbceebc94 include/zyron src/vm src/compiler src/runtime/closure.c tests
 extract 98278d4f2680645c6307f67c8f10d767061081b2 prototypes/iteration prototypes/parser
+extract ac8e1829e31df27595ca489f0eef8f2d8244506b modules/metaclasses/include modules/metaclasses/src
 cp -R prototypes/async "$out/prototypes/"
 echo 'zy_add_test(async.stress SOURCES prototypes/async/test_stress.c LINK zy_async_frame)' >> "$out/CMakeLists.txt"
+cat >> "$out/CMakeLists.txt" <<'CMAKE'
+zy_add_test(async.fault SOURCES prototypes/async/test_async_fault.c
+    modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c
+    modules/metaclasses/src/fault.c INCLUDE modules/metaclasses/include LINK zy_async_frame)
+CMAKE
 cd "$out"
 cmake -DSTRICT=ON -P cmake/check.cmake

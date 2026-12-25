@@ -10,7 +10,7 @@ index 1b4b6dc..7218ece 100644
 +    ZY_AST_ATTEMPT, ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER,
      ZY_AST_BLUEPRINT
  } ZyAstKind;
- 
+
 @@ -74,10 +74,11 @@ typedef struct {
              ZyAstList maybe;
              const ZyAstNode *else_body;           /* optional BLOCK */
@@ -176,7 +176,7 @@ index b02f479..599f901 100644
 +    return full;
 +}
 +#endif
- 
+
  static ZyBytecode *compile_file(FILE *file, const char *path, ZyExecError *error)
  {
      struct stat info;
@@ -192,7 +192,7 @@ index ef8227a..e4bf967 100644
 +++ b/parser/main.c
 @@ -3,11 +3,17 @@
  #include "loader.h"
- 
+
  #include <errno.h>
 +#include <signal.h>
  #include <limits.h>
@@ -205,11 +205,11 @@ index ef8227a..e4bf967 100644
 +#include <io.h>
 +#include <fcntl.h>
 +#endif
- 
+
  static int usage(FILE *stream)
  {
 @@ -32,8 +38,16 @@ static bool save(const char *source, const char *dest, ZyBytecode *module, ZyExe
- 
+
      struct stat in, out;
      if (stat(source, &in) != 0) return zy_exec_error(error, 0, "%s: %s", source, strerror(errno));
 +#ifdef _WIN32
@@ -248,7 +248,7 @@ index ef8227a..e4bf967 100644
      if (!ok) unlink(temp);
      return ok;
  }
- 
+
  int main(int argc, char **argv)
  {
 +    /* Report closed output pipes as IOError so ensure blocks can run. */
@@ -279,12 +279,12 @@ index 45f2f79..843bb92 100644
 +++ b/parser/semantic.c
 @@ -5,7 +5,7 @@
  #include <string.h>
- 
+
  /* LANGUAGE_SPEC.md, section 14 */
 -static const char *const builtins[] = {"show", "iter",  "next", "span", "input",
 +static const char *const builtins[] = {"cancel", "read_async", "write_async", "show", "iter",  "next", "span", "input",
                                         "len",  "type", "whole", "real", "text"};
- 
+
  static const char *name_text(ZySemantic *semantic, ZySourceSpan span)
 @@ -106,6 +106,10 @@ static ZySemanticStatus declare_all(ZySemantic *semantic, ZyScope *scope,
          } else if (spec->kind == ZY_AST_UNTIL) {
@@ -387,13 +387,13 @@ index f7eb50b..dd1879b 100644
  #include "memory/gc.h"
 +#include "async.h"
 +#include <string.h>
- 
+
  #include <stdlib.h>
- 
+
 @@ -10,7 +21,43 @@
- 
+
  static const ZyFunction builtin_show = {.name = "show"};
- 
+
 -typedef struct {
 +typedef struct Job Job;
 +typedef struct VM VM;
@@ -441,7 +441,7 @@ index f7eb50b..dd1879b 100644
      size_t ip;
 -} VM;
 +};
- 
+
  static void trace_stack(const void *source, ZyVisit visit, void *context)
  {
      const VM *vm = source;
@@ -460,7 +460,7 @@ index f7eb50b..dd1879b 100644
 @@ -76,6 +132,47 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
      return true;
  }
- 
+
 +static ZyStep resume_job(void *ptr, ZyResult input);
 +
 +static bool spawn(VM *vm, const ZyChunk *chunk, size_t slot, size_t argc)
@@ -514,7 +514,7 @@ index f7eb50b..dd1879b 100644
 +        if (chunk->code[0] == ZY_BC_ASYNC) return spawn(vm, chunk, slot, argc);
 +        return enter(vm, chunk, argc);
      }
- 
+
      for (size_t i = slot + 1; i < vm->top; i++) {
 @@ -98,7 +197,7 @@ static bool call(VM *vm, size_t argc)
              return zy_exec_error(vm->error, vm->ip, "IOError: show failed");
@@ -528,7 +528,7 @@ index f7eb50b..dd1879b 100644
 @@ -120,12 +219,187 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
      return true;
  }
- 
+
 +/* Only the oldest request per stream may consume bytes. No stdio read-ahead. */
 +static ZyStep resume_io(void *ptr, ZyResult input)
 +{
@@ -824,7 +824,7 @@ index f7eb50b..dd1879b 100644
 @@ -246,6 +594,55 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
      }
  }
- 
+
 +static ZyStep resume_job(void *ptr, ZyResult input)
 +{
 +    Job *j = ptr;

@@ -1,8 +1,8 @@
 # Асинхронность ZYRON
 
-Самостоятельный прототип для обсуждения с Zaynab и авторами VM и кадров.
+Планировщик, адаптеры кадров и экспериментальная сборка языка.
 Пример из [README](../../README.md) с `read_result` воспроизводит функция
-`zy_read` в [тестах](test_async.c). Файлы .zy пока не исполняются.
+`zy_read` в [тестах](test_async.c). Для файлов .zy используйте отдельную [сборку с компилятором и VM](language/README.md).
 
 ## Запуск из корня репозитория
 
@@ -18,7 +18,7 @@ tcc -Wall -o test_async.exe prototypes/async/async.c prototypes/async/test_async
 .\test_async.exe
 ```
 
-Ожидается `async: 4 test groups passed`. Общая сборка ожидает CMake от Nozim.
+Ожидается `async: 4 test groups passed`. Команды полной проверки на Linux приведены ниже.
 
 ## Кадры функций и сборка мусора
 
@@ -27,6 +27,11 @@ tcc -Wall -o test_async.exe prototypes/async/async.c prototypes/async/test_async
 ```sh
 bash prototypes/async/run.sh
 bash prototypes/async/run.sh --all
+bash prototypes/async/run_vm.sh
+bash prototypes/async/run_cmake.sh
+bash prototypes/async/language/build.sh
+bash prototypes/async/language/test.sh
+python3 prototypes/async/language/test_streams.py build/zyron-async
 ```
 
 Первая команда проверяет очередь и интеграцию с кадрами и GC. Вторая дополнительно
@@ -35,16 +40,23 @@ bash prototypes/async/run.sh --all
 CI использует второй вариант. Скрипт извлекает зависимости во временную папку
 через git archive. Если коммиты отсутствуют локально, выполните `git fetch origin`.
 
-- [Кадры функций](https://github.com/Zaynab09/Our_Language/blob/74d179223470ad50cb122af0a1eb6a7b36c3b49b/docs/FUNCTIONS_API.md)
-- [Куча и GC](https://github.com/Zaynab09/Our_Language/blob/5ffa8d08585f1dc5647619f39306ace838c65d4e/docs/MEMORY.md)
-- [ZyValue](https://github.com/Zaynab09/Our_Language/blob/d2ccc180d3bcb73600b68e50a82f2ee465cfbcb8/docs/VALUE_API.md) задаёт единый заголовок для кадров и корутин. Тесты проверяют преобразование текста в whole после await.
-- [ZyGcTask](https://github.com/Zaynab09/Our_Language/blob/5ffa8d08585f1dc5647619f39306ace838c65d4e/prototypes/memory/runtime_roots.h) отслеживает кадр и результат. Тесты этого адаптера используют итератор из `98278d4`.
-- AST и классы из `c54b8c0` проверяются вместе с памятью. Лексер и коллекции взяты из `72bc3e9`.
+- [Кадры функций](https://github.com/Zaynab09/Our_Language/blob/93ada065b89571b7548c47477d1bf0dbbceebc94/docs/FUNCTIONS_API.md)
+- [Куча и GC](https://github.com/Zaynab09/Our_Language/blob/f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb/docs/MEMORY.md)
+- [ZyValue](https://github.com/Zaynab09/Our_Language/blob/f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb/docs/VALUE_API.md) задаёт единый заголовок для кадров и корутин. Тесты проверяют преобразование текста в whole после await.
+- [ZyGcTask](https://github.com/Zaynab09/Our_Language/blob/f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb/prototypes/memory/runtime_roots.h) отслеживает кадр и результат. Тесты этого адаптера используют итератор из `98278d4`.
+- AST и классы из `c54b8c0` проверяются вместе с памятью. Лексер и коллекции взяты из `f38d413`.
 
-В сборке зависимостей два исключения из `-Werror`. Внешний тест корней GC
-использует старый позиционный инициализатор ZyFunction. В semantic.c пока нет
-ветвей для шести новых видов AST. Оба предупреждения видны в журнале CI.
-Для остальных файлов действует строгая проверка.
+В полном клоне форка для получения зависимостей выполните
+`git fetch --no-tags https://github.com/Zaynab09/Our_Language.git "+refs/heads/feature/*:refs/remotes/team/feature/*"`.
+Скрипт run_vm.sh проверяет три сценария запуска модуля на исходной VM.
+Скрипт run_cmake.sh собирает совместимые версии модулей во временном каталоге,
+добавляет async.stress и запускает строгий CTest в Debug и Release.
+Экспериментальная сборка .zy применяет отдельный патч во временном каталоге.
+Она не меняет исходники компилятора и VM других участников.
+
+При отмене и при переходе в ожидание планировщик очищает предыдущий вход
+задачи вместе с его слотом ZyValue. Два теста test_consumed_value проверяют
+освобождение объекта после пробуждения и до второго await.
 
 ### Задачи с результатом ZyValue
 
@@ -120,7 +132,8 @@ ZY_THROW. Внешние кадры не участвуют в поиске. О�
 
 ## Ограничения
 
-Исполнение инструкций пока моделирует функция обратного вызова. Нужны общая VM,
-объект fault и компиляция блоков rescue и ensure. Отмена снимает
+В адаптере кадров исполнение инструкций моделирует функция обратного вызова.
+Отмена снимает
 корень без повторного запуска тела корутины. Приостановить можно только верхний
-вызов. Цикл работает в одном потоке без таймеров и внешнего ввода-вывода.
+вызов. Экспериментальная VM отдельно поддерживает ensure, отмену и асинхронные
+потоки ввода и вывода. В этой сборке пока нет rescue и полноценного объекта fault.

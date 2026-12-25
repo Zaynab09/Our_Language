@@ -20,7 +20,7 @@ static ZyStep wait_vm(ZyAsyncFrame *frame, ZyResult input)
     return (ZyStep){ZY_RETURN, NULL, job};
 }
 
-static void check_vm(bool invalid, bool cancel)
+static void check_vm(const char *output, bool invalid, bool cancel)
 {
     static const ZyFunction fn = {.name = "wait_vm"};
     static ZyCallStack calls;
@@ -31,7 +31,7 @@ static void check_vm(bool invalid, bool cancel)
                      .size = sizeof code, .capacity = sizeof code};
     ZyBytecode module = {.heap = zy_heap_create(zy_default_allocator()),
                          .chunks = &chunk, .chunk_count = 1};
-    ZyVmJob job = {.module = &module, .out = tmpfile()};
+    ZyVmJob job = {.module = &module, .out = fopen(output, "w+b")};
     assert(module.heap && job.out);
     ZyAsyncStack vm = {module.heap, &calls, stack, 1, 8};
     ZyAsyncFrame frame = {0};
@@ -55,10 +55,11 @@ static void check_vm(bool invalid, bool cancel)
     zy_heap_destroy(module.heap);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    check_vm(false, false);
-    check_vm(true, false);
-    check_vm(false, true);
+    assert(argc == 2);
+    check_vm(argv[1], false, false);
+    check_vm(argv[1], true, false);
+    check_vm(argv[1], false, true);
     puts("async + VM: 3 cases passed");
 }

@@ -42,4 +42,8 @@ show(await read_async())
         result = subprocess.run([binary, mode, path], input=line + b"\r\nend",
                                 capture_output=True, timeout=15, check=True)
         assert result.stdout == line + b"endnil\n", result.stdout[-30:]
+        # Remove only the CR in CRLF. Preserve a standalone CR at EOF.
+        result = subprocess.run([binary, mode, path], input=b"\r\nend\r",
+                                capture_output=True, timeout=15, check=True)
+        assert result.stdout == b"end\rnil\n", result.stdout
 print("PASS stream cancellation, FIFO, UTF-8, CRLF, EOF and bytecode")

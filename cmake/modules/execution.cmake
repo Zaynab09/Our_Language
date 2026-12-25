@@ -9,22 +9,16 @@ foreach(dep IN LISTS zy_execution_deps)
     endif()
 endforeach()
 
-# Until the common build registers Ziyodullo's standalone library, compile
-# just its production VM adapter against the shared classes and Value API.
-if(TARGET zyron_metaclasses)
-    list(PREPEND zy_execution_deps zyron_metaclasses)
-elseif(EXISTS "${PROJECT_SOURCE_DIR}/modules/metaclasses/src/umed_adapter.c")
-    zy_add_library(zy_execution_adapter
-        SOURCES modules/metaclasses/src/class_factory.c modules/metaclasses/src/umed_adapter.c
-                modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c
-                modules/metaclasses/src/fault.c
-        LINK zy_classes zy_value)
-    target_include_directories(zy_execution_adapter PUBLIC "${PROJECT_SOURCE_DIR}/modules/metaclasses/include")
-    list(PREPEND zy_execution_deps zy_execution_adapter)
-else()
-    zy_skip(execution "needs metaclass adapter")
-    return()
-endif()
+# The common build registers these libraries after execution so that it can
+# also link the scheduler's VM tests. CMake resolves the targets at generation.
+foreach(source IN ITEMS modules/metaclasses/src/async_rescue.c
+                        prototypes/async/async_frame.c prototypes/memory/runtime_roots.c)
+    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/${source}")
+        zy_skip(execution "needs ${source}")
+        return()
+    endif()
+endforeach()
+list(PREPEND zy_execution_deps zyron_metaclasses zy_async_frame)
 
 zy_add_library(zy_execution
     SOURCES src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c
@@ -50,7 +44,9 @@ if(UNIX)
     if(BUILD_TESTING)
         add_test(NAME execution.cli COMMAND sh "${PROJECT_SOURCE_DIR}/tests/execution/test_cli.sh"
                  "$<TARGET_FILE:zyron>")
-        set_tests_properties(execution.cli PROPERTIES TIMEOUT 60)
+        add_test(NAME execution.programs COMMAND sh "${PROJECT_SOURCE_DIR}/tests/execution/test_programs.sh"
+                 "$<TARGET_FILE:zyron>")
+        set_tests_properties(execution.cli execution.programs PROPERTIES TIMEOUT 60)
     endif()
 else()
     zy_skip(execution.cli "needs POSIX file APIs")

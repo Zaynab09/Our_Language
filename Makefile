@@ -4,7 +4,8 @@ DEPS := build/deps
 OBJ := $(BUILD)/obj
 INCLUDES := -DZY_AST_WITH_MEMORY -Iinclude -I$(DEPS)/include \
             -I$(DEPS)/prototypes/ast -I$(DEPS)/prototypes/parser \
-            -I$(DEPS)/prototypes/classes -I$(DEPS)/modules/metaclasses/include
+            -I$(DEPS)/prototypes/classes -I$(DEPS)/modules/metaclasses/include \
+            -I$(DEPS)/prototypes/async -Iprototypes/memory
 WARNINGS := -std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow
 CFLAGS ?= -O2
 SANITIZE ?= address,undefined
@@ -15,9 +16,11 @@ SAN_FLAGS := -O1 -g -fsanitize=$(SANITIZE) -fno-omit-frame-pointer \
 team := $(addprefix $(DEPS)/,prototypes/ast/ast.c prototypes/parser/pratt.c \
         prototypes/parser/descent.c src/compiler/semantic.c src/compiler/symtable.c \
         src/vm/frame.c src/vm/suspend.c src/runtime/closure.c)
+async := $(DEPS)/prototypes/async/async.c $(DEPS)/prototypes/async/async_frame.c \
+         prototypes/memory/runtime_roots.c
 classes := $(DEPS)/prototypes/classes/classes.c \
            $(addprefix $(DEPS)/modules/metaclasses/src/,class_factory.c umed_adapter.c \
-             diagnostic.c value_diagnostic.c fault.c)
+             diagnostic.c value_diagnostic.c fault.c async_rescue.c)
 value := src/runtime/value.c src/runtime/collection.c src/runtime/conversion.c \
          src/runtime/number.c src/runtime/operations.c src/runtime/show.c \
          src/runtime/text.c src/runtime/type.c
@@ -33,7 +36,7 @@ units := test_execution test_file test_validator test_metaclasses
 tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test)
 programs := $(addprefix $(BUILD)/,zyron test_parser_semantic $(units))
 objects = $(patsubst %.c,$(OBJ)/%.o,$(1))
-core := $(call objects,$(shared) $(classes) $(execution))
+core := $(call objects,$(shared) $(classes) $(async) $(execution))
 
 .PHONY: all test sanitize
 .DELETE_ON_ERROR:
@@ -46,6 +49,7 @@ test: $(programs)
 	$(BUILD)/test_validator
 	$(BUILD)/test_metaclasses
 	sh tests/execution/test_cli.sh $(BUILD)/zyron
+	sh tests/execution/test_programs.sh $(BUILD)/zyron
 	@echo "PASS  execution, bytecode, validator and CLI"
 
 sanitize:
@@ -62,7 +66,7 @@ $(DEPS)/.ready: tools/execution-deps.sh tools/execution-parser.patch
 	sh $<
 
 # Declare generated sources even when the checkout has no build directory yet.
-$(team) $(classes) $(parser_test): | $(DEPS)/.ready
+$(team) $(classes) $(filter $(DEPS)/%,$(async)) $(parser_test): | $(DEPS)/.ready
 
 # Tests use assert even when the caller selects release flags.
 $(call objects,$(tests)): private_flags := -UNDEBUG
@@ -76,4 +80,4 @@ $(OBJ)/%.o: %.c Makefile $(DEPS)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(INCLUDES) $(WARNINGS) $(CFLAGS) $(private_flags) -MMD -MP -c $< -o $@
 
--include $(patsubst %.c,$(OBJ)/%.d,$(shared) $(classes) $(execution) $(cli) $(tests))
+-include $(patsubst %.c,$(OBJ)/%.d,$(shared) $(classes) $(async) $(execution) $(cli) $(tests))

@@ -1,0 +1,20 @@
+func make_reader(value):
+    func read():
+        give value
+    func fail():
+        trigger "rejected"
+
+    attempt:
+        attempt:
+            fail()
+        ensure:
+            show("inner")
+    rescue:
+        show("caught")
+        give read
+    ensure:
+        value = value + 1
+        show("outer")
+
+reader = make_reader(41)
+show(reader())

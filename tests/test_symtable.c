@@ -2,6 +2,8 @@
 #include "zyron/symtable.h"
 
 #include <assert.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 
 static void test_declare_and_find(void)
@@ -235,6 +237,23 @@ static void test_seal_is_per_scope(void)
     zy_scope_free(global);
 }
 
+static void test_capacity_limits(void)
+{
+    assert(zy_next_capacity(0, 8, sizeof(ZySymbol)) == 8);
+    assert(zy_next_capacity(8, 8, sizeof(ZySymbol)) == 16);
+
+    /* The size in bytes must fit in size_t. */
+    assert(zy_next_capacity(4, 4, SIZE_MAX / 8) == 8);
+    assert(zy_next_capacity(4, 4, SIZE_MAX / 8 + 1) == 0);
+    assert(zy_next_capacity(SIZE_MAX / 2 + 1, 4, 1) == 0);
+    assert(zy_next_capacity(SIZE_MAX, 4, 1) == 0);
+
+    /* Slots are int, so the number of items must fit in int as well. */
+    size_t half = INT_MAX / 2;
+    assert(zy_next_capacity(half, 4, 1) == half * 2);
+    assert(zy_next_capacity(half + 1, 4, 1) == 0);
+}
+
 int main(void)
 {
     test_declare_and_find();
@@ -246,7 +265,8 @@ int main(void)
     test_many_captures();
     test_nested_assignment_is_local();
     test_seal_is_per_scope();
+    test_capacity_limits();
     zy_scope_free(NULL);
-    puts("symtable: 9 tests passed");
+    puts("symtable: 10 tests passed");
     return 0;
 }

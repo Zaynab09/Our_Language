@@ -31,6 +31,9 @@ typedef struct ZyScope {
     size_t capture_capacity;
 } ZyScope;
 
+/* The next capacity of a full array: first, then twice as much. Returns 0 when
+ * the size in bytes would overflow size_t or an index would not fit in int. */
+size_t zy_next_capacity(size_t capacity, size_t first, size_t item_size);
 /* The parent is not owned: it must outlive the new scope. */
 ZyScope *zy_scope_new(ZyScope *parent);
 /* Plain assignment: returns the slot, ZY_SCOPE_SEALED, or -1 when out of memory. */

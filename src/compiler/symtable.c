@@ -1,7 +1,19 @@
 #include "zyron/symtable.h"
 
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+size_t zy_next_capacity(size_t capacity, size_t first, size_t item_size)
+{
+    if (capacity == 0) {
+        return first;
+    }
+    return capacity > INT_MAX / 2 || capacity > SIZE_MAX / 2 / item_size
+               ? 0
+               : capacity * 2;
+}
 
 ZyScope *zy_scope_new(ZyScope *parent)
 {
@@ -43,7 +55,11 @@ int zy_scope_resolve(ZyScope *scope, const char *name, ZyScope **owner)
 static int add_symbol(ZyScope *scope, const char *name, bool sealed)
 {
     if (scope->count == scope->capacity) {
-        size_t capacity = scope->capacity == 0 ? 8 : scope->capacity * 2;
+        size_t capacity =
+            zy_next_capacity(scope->capacity, 8, sizeof(*scope->symbols));
+        if (capacity == 0) {
+            return -1;
+        }
         ZySymbol *symbols = realloc(scope->symbols, capacity * sizeof(*symbols));
         if (symbols == NULL) {
             return -1;
@@ -94,7 +110,10 @@ static int add_capture(ZyScope *scope, int index, bool from_local)
 
     if (scope->capture_count == scope->capture_capacity) {
         size_t capacity =
-            scope->capture_capacity == 0 ? 4 : scope->capture_capacity * 2;
+            zy_next_capacity(scope->capture_capacity, 4, sizeof(*scope->captures));
+        if (capacity == 0) {
+            return ZY_SCOPE_NO_MEMORY;
+        }
         ZyCapture *captures =
             realloc(scope->captures, capacity * sizeof(*captures));
         if (captures == NULL) {

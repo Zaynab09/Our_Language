@@ -1,5 +1,6 @@
 #include "zyron/semantic.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -142,7 +143,11 @@ static ZySemanticStatus analyze_function(ZySemantic *semantic, ZyScope *parent,
 {
     const ZyAstSpec *spec = zy_ast_view(node);
     if (semantic->count == semantic->capacity) {
-        size_t capacity = semantic->capacity == 0 ? 8 : semantic->capacity * 2;
+        size_t capacity = zy_next_capacity(semantic->capacity, 8,
+                                           sizeof(*semantic->functions));
+        if (capacity == 0) {
+            return fail(semantic, ZY_SEMANTIC_NO_MEMORY, spec->span);
+        }
         ZySemanticFunction *functions =
             realloc(semantic->functions, capacity * sizeof(*functions));
         if (functions == NULL) {
@@ -181,6 +186,13 @@ static ZySemanticStatus analyze_function(ZySemantic *semantic, ZyScope *parent,
                : status;
 }
 
+static bool takes_this(ZySemantic *semantic, const ZyAstSpec *method)
+{
+    ZyAstList params = method->as.func.params;
+    return params.count > 0 &&
+           strcmp(name_text(semantic, zy_ast_view(params.items[0])->span), "this") == 0;
+}
+
 /* Methods belong to the class, so their names are not declared in the scope. */
 static ZySemanticStatus visit_blueprint(ZySemantic *semantic, size_t function,
                                         const ZyAstSpec *spec, int depth)
@@ -190,6 +202,9 @@ static ZySemanticStatus visit_blueprint(ZySemantic *semantic, size_t function,
     ZyAstList body = statements_of(spec->as.blueprint.body);
     for (size_t i = 0; i < body.count && status == ZY_SEMANTIC_OK; i++) {
         const ZyAstSpec *item = zy_ast_view(body.items[i]);
+        if (item->kind == ZY_AST_FUNC && !takes_this(semantic, item)) {
+            return fail(semantic, ZY_SEMANTIC_METHOD_THIS, item->as.func.name);
+        }
         /* shortcut: no class fields, add them when section 11 defines them. */
         status = item->kind == ZY_AST_FUNC || item->kind == ZY_AST_NULL
                      ? visit(semantic, function, body.items[i], false, depth)
@@ -311,6 +326,9 @@ ZySemanticStatus zy_semantic_analyze(ZySemantic *result,
                                      const ZyAstNode *module,
                                      const char *source, size_t length)
 {
+    if (source == NULL && length == 0) {
+        source = "";
+    }
     *result = (ZySemantic){.source = source};
     const ZyAstSpec *spec = zy_ast_view(module);
     /* The factory keeps every span inside the module, so this covers them all. */
@@ -318,7 +336,8 @@ ZySemanticStatus zy_semantic_analyze(ZySemantic *result,
         source == NULL) {
         return ZY_SEMANTIC_BAD_INPUT;
     }
-    result->name = malloc(length + 1); /* no name is longer than the source */
+    /* No name is longer than the source. */
+    result->name = length < SIZE_MAX ? malloc(length + 1) : NULL;
     if (result->name == NULL) {
         return fail(result, ZY_SEMANTIC_NO_MEMORY, spec->span);
     }

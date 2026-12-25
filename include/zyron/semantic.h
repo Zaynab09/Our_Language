@@ -21,7 +21,8 @@ typedef enum {
     ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE,
     ZY_SEMANTIC_SEALED_REASSIGNED, /* x = 2 after seal x */
     ZY_SEMANTIC_SEAL_DECLARED,     /* seal x when x already exists here */
-    ZY_SEMANTIC_BLUEPRINT_BODY     /* only methods and null for now */
+    ZY_SEMANTIC_BLUEPRINT_BODY,    /* only methods and null for now */
+    ZY_SEMANTIC_METHOD_THIS        /* the first parameter must be this */
 } ZySemanticStatus;
 
 typedef struct {
@@ -55,7 +56,7 @@ typedef struct {
     int index;
 } ZyNameRef;
 
-/* Stops at the first error. The source and the AST arena must outlive the
+/* Stops at the first error. An empty source may be NULL. The source and the AST arena must outlive the
  * result. Call zy_semantic_free afterwards, also when this fails. */
 ZySemanticStatus zy_semantic_analyze(ZySemantic *result,
                                      const ZyAstNode *module,

@@ -560,6 +560,42 @@ static void test_blueprint(void)
                  ZY_SEMANTIC_BLUEPRINT_BODY, "stop");
 }
 
+static void test_method_this(void)
+{
+    /* The place is the name of the method. */
+    expect_error("blueprint Dog():\n    func run():\n        null\n",
+                 ZY_SEMANTIC_METHOD_THIS, "run");
+    expect_error("blueprint Dog():\n    func run(name):\n        null\n",
+                 ZY_SEMANTIC_METHOD_THIS, "run");
+    expect_error("blueprint Dog():\n    func run(name, this):\n        null\n",
+                 ZY_SEMANTIC_METHOD_THIS, "run");
+    expect_error("blueprint Dog():\n    func run(thisx):\n        null\n",
+                 ZY_SEMANTIC_METHOD_THIS, "run");
+    /* Every method is checked, not only the first one. */
+    expect_error("blueprint Dog():\n    func go(this):\n        null\n"
+                 "    func run(th):\n        null\n",
+                 ZY_SEMANTIC_METHOD_THIS, "run");
+    /* A function inside a method is not a method. */
+    expect_ok("blueprint Dog():\n    func run(this):\n"
+              "        func help(n):\n            give n\n"
+              "        give help(this)\n");
+}
+
+static void test_empty_source(void)
+{
+    assert(analyze("") == ZY_SEMANTIC_OK);
+    const ZyAstNode *module = semantic.functions[0].node;
+    const char *const sources[] = {"", NULL};
+    for (size_t i = 0; i < 2; i++) {
+        ZySemantic other;
+        assert(zy_semantic_analyze(&other, module, sources[i], 0) == ZY_SEMANTIC_OK);
+        assert(other.source != NULL && other.count == 1);
+        assert(other.functions[0].scope->count == 0);
+        zy_semantic_free(&other);
+    }
+    finish();
+}
+
 static void test_bad_input_and_depth(void)
 {
     assert(analyze("x = 1\n") == ZY_SEMANTIC_OK);
@@ -571,6 +607,9 @@ static void test_bad_input_and_depth(void)
     assert(zy_semantic_analyze(&other, assign, src, 5) == ZY_SEMANTIC_BAD_INPUT);
     zy_semantic_free(&other);
     assert(zy_semantic_analyze(&other, module, src, 3) == ZY_SEMANTIC_BAD_INPUT);
+    zy_semantic_free(&other);
+    /* Without a source only an empty module is valid. */
+    assert(zy_semantic_analyze(&other, module, NULL, 6) == ZY_SEMANTIC_BAD_INPUT);
     zy_semantic_free(&other);
     finish();
 
@@ -601,7 +640,9 @@ int main(void)
     test_seal();
     test_index_and_member();
     test_blueprint();
+    test_method_this();
+    test_empty_source();
     test_bad_input_and_depth();
-    puts("semantic: 11 tests passed");
+    puts("semantic: 13 tests passed");
     return 0;
 }

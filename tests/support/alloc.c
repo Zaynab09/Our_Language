@@ -41,8 +41,9 @@ void *__wrap_calloc(size_t count, size_t size) {
 }
 
 void *__wrap_realloc(void *old, size_t size) {
+    bool fresh = old == NULL; /* old is invalid after a successful realloc */
     void *ptr = refuse() ? NULL : __real_realloc(old, size);
-    if (ptr != NULL && old == NULL) live++;
+    if (ptr != NULL && fresh) live++;
     return ptr;
 }
 

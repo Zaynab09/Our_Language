@@ -1,0 +1,21 @@
+async func tick():
+    give 1
+
+async func worker():
+    attempt:
+        show("started")
+        await tick()
+        show("unexpected")
+    ensure:
+        show("cleanup")
+
+t = worker()
+await tick()
+show(cancel(t))
+attempt:
+    await t
+    show("unexpected")
+rescue:
+    show("caught")
+ensure:
+    show("done")

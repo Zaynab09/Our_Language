@@ -1,0 +1,15 @@
+async func fail():
+    trigger "original_fault"
+
+async func tick():
+    give 1
+
+async func work():
+    attempt:
+        await fail()
+    ensure:
+        await tick()
+        show("cleanup")
+        trigger "cleanup_fault"
+
+await work()

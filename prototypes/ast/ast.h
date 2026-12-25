@@ -28,7 +28,7 @@ typedef enum {
     ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
     ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE,
     ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER,
-    ZY_AST_BLUEPRINT
+    ZY_AST_BLUEPRINT, ZY_AST_LIST
 } ZyAstKind;
 
 /* A single token is identified by its exact span. The parser marks the
@@ -66,9 +66,16 @@ typedef struct {
             const ZyAstNode *target, *value;       /* NAME, INDEX or MEMBER = expr */
             bool is_sealed;
             ZySourceSpan type_name;               /* annotations and seal require a NAME */
+            /* For INDEX and MEMBER updates use the full arithmetic assignment
+             * token, including '='. Leave {0} for ordinary assignment. Evaluate
+             * target once, then combine the old value with the original RHS.
+             * Simple names keep the parser's existing ASSIGN + BINARY form. */
+            ZySourceSpan compound_op;
         } assign;
         struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT, GIVE */
-        ZyAstList children;                       /* BLOCK, MODULE */
+        /* BLOCK and MODULE hold statements. LIST holds zero or more
+         * expressions in source order. Its span includes both brackets. */
+        ZyAstList children;
         struct {
             const ZyAstNode *condition, *body;
             /* Each maybe is a WHEN with only condition and body, in source

@@ -246,6 +246,69 @@ static void zy_test_lists(void)
     assert(!storage.live);
 }
 
+static void zy_test_list_literals(void)
+{
+    const char source[] = "[[], f(x), [1, y]][0]";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *empty = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_LIST, .span = zy_span(1, 3)
+    });
+    assert(!zy_ast_view(empty)->as.children.items && !zy_ast_view(empty)->as.children.count);
+    const ZyAstNode *f = zy_leaf(arena, ZY_AST_NAME, 5, 6);
+    const ZyAstNode *x = zy_leaf(arena, ZY_AST_NAME, 7, 8);
+    const ZyAstNode *call = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_CALL, .span = zy_span(5, 9), .as.call = {f, {&x, 1}}
+    });
+    const ZyAstNode *pair[] = {
+        zy_leaf(arena, ZY_AST_LITERAL, 12, 13), zy_leaf(arena, ZY_AST_NAME, 15, 16)
+    };
+    const ZyAstNode *nested = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_LIST, .span = zy_span(11, 17), .as.children = {pair, 2}
+    });
+    const ZyAstNode *items[] = {empty, call, nested};
+    ZyAstSpec list = {.kind = ZY_AST_LIST, .span = zy_span(0, 18), .as.children = {items, 3}};
+    const ZyAstNode *outer = zy_build(arena, list);
+    const ZyAstNode *index = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_INDEX, .span = zy_span(0, 21),
+        .as.index = {outer, zy_leaf(arena, ZY_AST_LITERAL, 19, 20)}
+    });
+    assert(zy_ast_view(index)->as.index.object == outer);
+    ZyAstList saved = zy_ast_view(outer)->as.children;
+    assert(saved.count == 3 && saved.items != items);
+    items[1] = NULL;
+    pair[0] = NULL;
+    assert(saved.items[0] == empty && saved.items[1] == call && saved.items[2] == nested);
+    zy_text(source, zy_ast_view(saved.items[0])->span, "[]");
+    zy_text(source, zy_ast_view(saved.items[1])->span, "f(x)");
+    ZyAstList inner = zy_ast_view(saved.items[2])->as.children;
+    assert(inner.count == 2);
+    zy_text(source, zy_ast_view(inner.items[0])->span, "1");
+    zy_text(source, zy_ast_view(inner.items[1])->span, "y");
+
+    const ZyAstNode *out = outer;
+    ZyAstSpec as_statement = {
+        .kind = ZY_AST_BLOCK, .span = list.span, .as.children = {&outer, 1}
+    };
+    assert(zy_ast_make(arena, &as_statement, &out) == ZY_AST_BAD_INPUT && !out);
+    ZyAstSpec as_target = {
+        .kind = ZY_AST_ASSIGN, .span = zy_span(0, 21),
+        .as.assign = {.target = outer, .value = zy_ast_view(index)->as.index.index}
+    };
+    assert(zy_ast_make(arena, &as_target, &out) == ZY_AST_BAD_INPUT && !out);
+    assert(zy_ast_make(arena, &list, &out) == ZY_AST_BAD_INPUT && !out);
+    items[1] = empty; /* overlapping spans */
+    assert(zy_ast_make(arena, &list, &out) == ZY_AST_BAD_INPUT && !out);
+    items[0] = call; /* reversed order */
+    assert(zy_ast_make(arena, &list, &out) == ZY_AST_BAD_INPUT && !out);
+    list.as.children = saved;
+    storage.fail = true;
+    assert(zy_ast_make(arena, &list, &out) == ZY_AST_OOM && !out);
+    assert(zy_ast_view(outer)->as.children.items[1] == call);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
 static void zy_test_nested_blocks(void)
 {
     const char source[] = "use m\nfunc f(a, b):\n    cycle i within a:\n"
@@ -696,6 +759,7 @@ static void zy_test_assignment_targets(void)
         const ZyAstNode *assignment = zy_build(arena, writes[i]);
         const ZyAstSpec *read = zy_ast_view(assignment);
         assert(!read->as.assign.is_sealed && read->as.assign.target == writes[i].as.assign.target);
+        assert(!read->as.assign.compound_op.end);
         zy_text(source, zy_ast_view(read->as.assign.target)->span, i ? "user.name" : "items[0]");
         /* seal protects the binding, not writes through an object. */
         writes[i].as.assign.is_sealed = true;
@@ -706,6 +770,94 @@ static void zy_test_assignment_targets(void)
         writes[i].as.assign.type_name = zy_span(end + 1, end + 2);
         assert(zy_ast_make(arena, &writes[i], &out) == ZY_AST_BAD_INPUT && !out);
     }
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_compound_target(bool indexed)
+{
+    const char *const ops[] = {"+=", "-=", "*=", "/=", "//=", "%=", "**="};
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    /* The call occurs in the subscript of a[f()] or the receiver of g().id. */
+    size_t start = indexed ? 2 : 0;
+    const ZyAstNode *callee = zy_leaf(arena, ZY_AST_NAME, start, start + 1);
+    const ZyAstNode *call = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_CALL, .span = zy_span(start, start + 3), .as.call.callee = callee
+    });
+    const ZyAstNode *target;
+    if (indexed) {
+        target = zy_build(arena, (ZyAstSpec){
+            .kind = ZY_AST_INDEX, .span = zy_span(0, 6),
+            .as.index = {zy_leaf(arena, ZY_AST_NAME, 0, 1), call}
+        });
+    } else {
+        target = zy_build(arena, (ZyAstSpec){
+            .kind = ZY_AST_MEMBER, .span = zy_span(0, 6), .as.member = {call, zy_span(4, 6)}
+        });
+    }
+
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+        char source[32];
+        int n = snprintf(source, sizeof(source), indexed ? "a[f()] %s 1" : "g().id%s1", ops[i]);
+        assert(n > 0 && (size_t)n < sizeof(source));
+        size_t begin = indexed ? 7 : 6;
+        ZySourceSpan op = zy_span(begin, begin + strlen(ops[i]));
+#ifdef ZY_AST_WITH_LEXER
+        ZyTokenStream *tokens = NULL;
+        assert(zy_tokens_open((ZySource){source, (size_t)n, 7}, &tokens) == ZY_LEX_READY);
+        ZyToken token;
+        do {
+            token = zy_tokens_advance(tokens);
+            assert(token.kind != ZY_T_EOF && token.kind != ZY_T_INVALID);
+        } while (token.span.begin < begin);
+        assert(token.kind == ZY_T_OPERATOR && token.span.begin == begin);
+        op = token.span;
+        zy_tokens_close(tokens);
+#endif
+        const ZyAstNode *one = zy_leaf(arena, ZY_AST_LITERAL, (size_t)n - 1, (size_t)n);
+        ZyAstSpec spec = {.kind = ZY_AST_ASSIGN, .span = zy_span(0, (size_t)n),
+                          .as.assign = {.target = target, .value = one, .compound_op = op}};
+        const ZyAstSpec *update = zy_ast_view(zy_build(arena, spec));
+        const ZyAstSpec *lhs = zy_ast_view(update->as.assign.target);
+        assert((indexed ? lhs->as.index.index : lhs->as.member.object) == call);
+        assert(update->as.assign.value == one);
+        zy_text(source, lhs->span, indexed ? "a[f()]" : "g().id");
+        zy_text(source, update->as.assign.compound_op, ops[i]);
+        zy_text(source, zy_ast_view(update->as.assign.value)->span, "1");
+    }
+
+    const ZyAstNode *one = zy_leaf(arena, ZY_AST_LITERAL, 10, 11);
+    ZyAstSpec update = {.kind = ZY_AST_ASSIGN, .span = zy_span(0, 11),
+                        .as.assign = {.target = target, .value = one, .compound_op = zy_span(7, 9)}};
+    const ZyAstNode *out = target;
+    update.as.assign.is_sealed = true;
+    assert(zy_ast_make(arena, &update, &out) == ZY_AST_BAD_INPUT && !out);
+    update.as.assign.is_sealed = false;
+    update.as.assign.type_name = zy_span(7, 8);
+    assert(zy_ast_make(arena, &update, &out) == ZY_AST_BAD_INPUT && !out);
+    update.as.assign.type_name = (ZySourceSpan){0};
+    update.as.assign.target = callee;
+    assert(zy_ast_make(arena, &update, &out) == ZY_AST_BAD_INPUT && !out);
+    update.as.assign.target = target;
+    ZySourceSpan invalid[] = {
+        {8, 7, 9}, zy_span(7, 7), zy_span(9, 7), zy_span(7, 8),
+        zy_span(6, 10), zy_span(5, 7), zy_span(9, 11)
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        update.as.assign.compound_op = invalid[i];
+        assert(zy_ast_make(arena, &update, &out) == ZY_AST_BAD_INPUT && !out);
+    }
+    /* Expanding to target = target + 1 would run f() or g() twice. */
+    update.as.assign.compound_op = zy_span(7, 9);
+    update.as.assign.value = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BINARY, .span = zy_span(0, 11),
+        .as.binary = {.op = zy_span(7, 8), .left = target, .right = one}
+    });
+    assert(zy_ast_make(arena, &update, &out) == ZY_AST_BAD_INPUT && !out);
+    update.as.assign.value = one;
+    storage.fail = true;
+    assert(zy_ast_make(arena, &update, &out) == ZY_AST_OOM && !out);
     zy_arena_destroy(arena);
     assert(!storage.live);
 }
@@ -734,6 +886,7 @@ static void zy_test_bad_input(void)
     ZyAstArena *arena = zy_test_arena(&storage);
     ZyAstArena *other = zy_test_arena(&storage);
     const ZyAstNode *foreign = zy_leaf(other, ZY_AST_NAME, 0, 1);
+    const ZyAstNode *foreign_item = zy_leaf(other, ZY_AST_LITERAL, 4, 5);
     const ZyAstNode *name = zy_leaf(arena, ZY_AST_NAME, 0, 1);
     const ZyAstNode *literal = zy_leaf(arena, ZY_AST_LITERAL, 4, 5);
     const ZyAstNode *block = zy_build(arena, (ZyAstSpec){
@@ -810,6 +963,13 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_CALL, .span = all, .as.call = {name, {args, 2}}},
         {.kind = ZY_AST_CALL, .span = all, .as.call = {name, {&foreign, 1}}},
         {.kind = ZY_AST_CALL, .span = all, .as.call = {name, {args, SIZE_MAX}}},
+        {.kind = ZY_AST_LIST, .span = zy_span(0, 1)},
+        {.kind = ZY_AST_LIST, .span = all, .as.children = {NULL, 1}},
+        {.kind = ZY_AST_LIST, .span = all, .as.children = {&literal, SIZE_MAX}},
+        {.kind = ZY_AST_LIST, .span = all, .as.children = {&name, 1}},
+        {.kind = ZY_AST_LIST, .span = zy_span(0, 5), .as.children = {&literal, 1}},
+        {.kind = ZY_AST_LIST, .span = zy_span(0, 12), .as.children = {&stop, 1}},
+        {.kind = ZY_AST_LIST, .span = all, .as.children = {&foreign_item, 1}},
         {.kind = ZY_AST_BLOCK, .span = all, .as.children = {&name, 1}},
         {.kind = ZY_AST_MODULE, .span = all, .as.children = {&block, 1}},
         {.kind = ZY_AST_MODULE, .span = all, .as.children = {&stop, 1}},
@@ -870,6 +1030,7 @@ int main(void)
 #endif
     zy_test_module();
     zy_test_lists();
+    zy_test_list_literals();
     zy_test_nested_blocks();
     zy_test_give();
     zy_test_blueprint();
@@ -878,10 +1039,13 @@ int main(void)
     zy_test_annotations();
     zy_test_postfix_and_seal();
     zy_test_assignment_targets();
+    zy_test_compound_target(true);
+    zy_test_compound_target(false);
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
     puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, when, until, null, "
-         "index, member, seal, type annotations, not within, bad input, OOM");
+         "index, member, seal, type annotations, list literals, compound assignments, "
+         "not within, bad input, OOM");
     return 0;
 }

@@ -123,6 +123,19 @@ static const ZyAstNode *expression_from(ZySourceSpan first)
 
 static const ZyAstNode *expression(void)
 {
+    if (take('[')) {
+        size_t begin = pos - 1;
+        const ZyAstNode *items[8];
+        size_t count = 0;
+        while (!take(']')) {
+            assert(count < 8);
+            items[count++] = expression();
+            take(',');
+        }
+        return make((ZyAstSpec){.kind = ZY_AST_LIST,
+                                .span = since(begin),
+                                .as.children = {items, count}});
+    }
     return expression_from(word());
 }
 
@@ -528,6 +541,20 @@ static void test_index_and_member(void)
     finish();
 }
 
+static void test_list(void)
+{
+    expect_ok("a = 1\nx = []\nx = [a, 2, [a + 1]]\ncycle i within [1, a]:\n    show([i])\n");
+    expect_error("x = [1, d1]\n", ZY_SEMANTIC_UNKNOWN_NAME, "d1");
+    expect_error("show([1, [d2]])\n", ZY_SEMANTIC_UNKNOWN_NAME, "d2");
+
+    assert(analyze("func outer(a):\n"
+                   "    func inner():\n"
+                   "        give [a]\n"
+                   "    give inner\n") == ZY_SEMANTIC_OK);
+    assert(same(last(2, "a"), ZY_NAME_CAPTURE, 0));
+    finish();
+}
+
 static void test_blueprint(void)
 {
     /* LANGUAGE_SPEC.md 11 */
@@ -639,10 +666,11 @@ int main(void)
     test_until();
     test_seal();
     test_index_and_member();
+    test_list();
     test_blueprint();
     test_method_this();
     test_empty_source();
     test_bad_input_and_depth();
-    puts("semantic: 13 tests passed");
+    puts("semantic: 14 tests passed");
     return 0;
 }

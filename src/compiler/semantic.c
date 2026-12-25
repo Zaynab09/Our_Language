@@ -263,6 +263,7 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
             return status;
         }
         return visit(semantic, function, spec->as.assign.value, in_cycle, depth + 1);
+    case ZY_AST_LIST:
     case ZY_AST_BLOCK:
     case ZY_AST_MODULE:
         return visit_all(semantic, function, spec->as.children, in_cycle, depth + 1);

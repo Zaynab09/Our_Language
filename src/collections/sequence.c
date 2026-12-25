@@ -38,7 +38,9 @@ static ZyCollStatus next_item(const unsigned char *data, size_t length, size_t s
 static ZyCollStatus items_equal(const ZyItemType *type, const unsigned char *a, size_t a_length,
                                 const ZyItemType *other, const unsigned char *b, size_t b_length,
                                 void *context, bool *out) {
-    if (type->equal == NULL || other->equal == NULL || type->size != other->size)
+    /* As for map and set: with another hash, equal tuples could hash differently. */
+    if (type->equal == NULL || type->size != other->size || type->equal != other->equal
+        || type->hash != other->hash)
         return ZY_COLL_BAD_ARGUMENT;
     bool same = a_length == b_length;
     for (size_t i = 0; same && i < a_length; i++) {

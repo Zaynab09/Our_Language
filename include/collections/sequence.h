@@ -20,8 +20,8 @@ ZyCollStatus zy_list_insert(ZyList *list, size_t index, const void *item);
 ZyCollStatus zy_list_remove(ZyList *list, size_t index, void *removed);
 /* BAD_ARGUMENT when the type has no equal. */
 ZyCollStatus zy_list_contains(const ZyList *list, const void *item, bool *out);
-/* Same length and pairwise equal items, by the equal of a. BAD_ARGUMENT when a
- * or b has no equal or their item sizes differ. The same holds for tuple and
+/* Same length and pairwise equal items. BAD_ARGUMENT when the item types differ
+ * in size, equal or hash, or have no equal. The same holds for tuple and
  * vector. A container is not assumed equal to itself: an item may differ from
  * itself (NaN), and a list that holds itself needs a depth limit in context. */
 ZyCollStatus zy_list_equal(const ZyList *a, const ZyList *b, void *context, bool *out);

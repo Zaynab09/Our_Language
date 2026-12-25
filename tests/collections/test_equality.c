@@ -202,11 +202,95 @@ static void nested(void) {
     }
 }
 
+/* Map keys that are tuples: the item is a ZyTuple pointer. */
+static ZyCollStatus tuple_equal(const void *a, const void *b, void *context, bool *out) {
+    return zy_tuple_equal(*(ZyTuple *const *)a, *(ZyTuple *const *)b, context, out);
+}
+static ZyCollStatus tuple_hash(const void *item, void *context, uint64_t *out) {
+    return zy_tuple_hash(*(ZyTuple *const *)item, context, out);
+}
+static ZyTuple *pair_of(ZyItemType type, int first, int second) {
+    ZyTuple *tuple = NULL;
+    ZY_CHECK(zy_tuple_new(type, (int[]){first, second}, 2, &tuple) == ZY_COLL_OK);
+    return tuple;
+}
+
+/* A key is found through any equal tuple, not only through the stored one. */
+static void tuple_keys(ZyItemType type) {
+    enum { COUNT = 40 };
+    ZyItemType key_type = {sizeof(ZyTuple *), tuple_equal, tuple_hash};
+    ZyItemType foreign_type = {sizeof(int), int_equal,
+                               type.hash == int_hash ? same_hash : int_hash};
+    ZyTuple *keys[COUNT];
+    ZyMap *map = NULL;
+    ZY_CHECK(zy_map_new(key_type, sizeof(int), &map) == ZY_COLL_OK);
+    for (int i = 0; i < COUNT; i++) {
+        keys[i] = pair_of(type, i, i + 1);
+        ZY_CHECK(zy_map_set(map, &keys[i], &i) == ZY_COLL_OK);
+    }
+    for (int i = 0; i < COUNT; i++) {
+        ZyTuple *twin = pair_of(type, i, i + 1), *swapped = pair_of(type, i + 1, i);
+        ZyTuple *foreign = pair_of(foreign_type, i, i + 1); /* same numbers, other hash */
+        uint64_t hash = 0, twin_hash = 1;
+        bool same = false;
+        const void *value = NULL, *key = NULL;
+        int changed = 100 + i, removed = 0;
+        ZY_CHECK(zy_tuple_equal(keys[i], twin, NULL, &same) == ZY_COLL_OK && same);
+        ZY_CHECK(zy_tuple_hash(keys[i], NULL, &hash) == ZY_COLL_OK);
+        ZY_CHECK(zy_tuple_hash(twin, NULL, &twin_hash) == ZY_COLL_OK && hash == twin_hash);
+        ZY_CHECK(zy_tuple_equal(keys[i], foreign, NULL, &same) == ZY_COLL_BAD_ARGUMENT);
+        ZY_CHECK(zy_map_get(map, &swapped, &value) == ZY_COLL_NO_KEY);
+        ZY_CHECK(zy_map_get(map, &twin, &value) == ZY_COLL_OK && *(const int *)value == i);
+        ZY_CHECK(zy_map_set(map, &twin, &changed) == ZY_COLL_OK);
+        ZY_CHECK(zy_map_length(map) == (size_t)(COUNT - i)); /* replaced, not added */
+        ZyCollCursor cursor = {0};
+        ZY_CHECK(zy_map_next(map, &cursor, &key, &value) == ZY_COLL_OK);
+        ZY_CHECK(*(ZyTuple *const *)key == keys[i] && *(const int *)value == changed);
+        ZY_CHECK(zy_map_remove(map, &twin, &removed) == ZY_COLL_OK && removed == changed);
+        ZY_CHECK(zy_map_get(map, &keys[i], &value) == ZY_COLL_NO_KEY);
+        zy_tuple_free(twin);
+        zy_tuple_free(swapped);
+        zy_tuple_free(foreign);
+    }
+    ZY_CHECK(zy_map_length(map) == 0);
+    for (int i = 0; i < COUNT; i++) zy_tuple_free(keys[i]);
+    zy_map_free(map);
+}
+
+/* Item types that hash or compare differently must not give equal containers:
+ * equal tuples would then have different hashes. */
+static void foreign_items(void) {
+    static const int items[] = {1, 2};
+    const ZyItemType others[] = {
+        COLLIDING, {sizeof(int), int_equal, NULL}, {sizeof(int), faulty_equal, int_hash}};
+    for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
+        ZyTuple *t = pair_of(INT_TYPE, 1, 2), *u = pair_of(others[i], 1, 2);
+        ZyList *a = list_of(INT_TYPE, items, 2), *b = list_of(others[i], items, 2);
+        ZyVector *v = NULL, *w = NULL;
+        ZY_CHECK(zy_vector_new(INT_TYPE, items, 2, &v) == ZY_COLL_OK);
+        ZY_CHECK(zy_vector_new(others[i], items, 2, &w) == ZY_COLL_OK);
+        bool same = false;
+        ZY_CHECK(zy_tuple_equal(t, u, NULL, &same) == ZY_COLL_BAD_ARGUMENT && !same);
+        ZY_CHECK(zy_tuple_equal(u, t, NULL, &same) == ZY_COLL_BAD_ARGUMENT && !same);
+        ZY_CHECK(zy_list_equal(a, b, NULL, &same) == ZY_COLL_BAD_ARGUMENT && !same);
+        ZY_CHECK(zy_vector_equal(v, w, NULL, &same) == ZY_COLL_BAD_ARGUMENT && !same);
+        zy_tuple_free(t);
+        zy_tuple_free(u);
+        zy_list_free(a);
+        zy_list_free(b);
+        zy_vector_free(v);
+        zy_vector_free(w);
+    }
+}
+
 void test_equality(void) {
     sequences();
     tables(INT_TYPE);
     tables(COLLIDING);
     callback_failures();
     nested();
+    tuple_keys(INT_TYPE);
+    tuple_keys(COLLIDING);
+    foreign_items();
     ZY_CHECK(zy_test_live_blocks() == 0);
 }

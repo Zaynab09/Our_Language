@@ -3,17 +3,11 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
-extract() {
-    local ref=$1
-    shift
-    git archive "bundle/feature/$ref" -- "$@" | tar -xf - -C "$out"
-}
-extract collections include/collections src/collections
-extract memory-gc include/memory src/memory prototypes/memory/collection_roots.{c,h}
-extract value-object include/zyron src/runtime
-extract classes prototypes/classes/classes.{c,h}
-
-extract functions-closures include/zyron/{frame,suspend}.h src/vm/{frame,suspend}.c
+source prototypes/test_dependencies.sh
+extract "$develop" include/collections src/collections include/memory src/memory prototypes/memory/collection_roots.{c,h}
+extract "$value" include/zyron src/runtime
+extract "$classes" prototypes/classes/classes.{c,h}
+extract "$functions" include/zyron/{frame,suspend}.h src/vm/{frame,suspend}.c
 stream=(src/runtime/generator.c "$out"/src/vm/{frame,suspend}.c)
 
 mode=${1:-full}

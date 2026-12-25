@@ -129,22 +129,11 @@
 | 2026-12-24 · Runtime Iterator Protocol | Добавлены iter/next для list, tuple, vector, map (ключи), set и ленивого span. Независимые GC-объекты итераторов трассируют источник до DONE или ERROR. | Строгий C17 и ASan/UBSan с обнаружением утечек прошли для ядра на list, tuple, vector, span и регрессии генератора. Проверены nil, пустой ввод, изменение list, повторный DONE/ERROR и освобождение источника после GC. Сквозной тест шести типов с адаптером Memory и классом Umed добавлен. Его сборка блокируется в `zy_value_item_type()`: Firuz `e6d25ed` предоставляет bool-callback, Yahyo `93a8bc3` ожидает ZyCollStatus и context; также отсутствует ZY_COLL_ERROR. Ibrohim `ab78838` проверял Collections `72bc3e9`, этот объект отсутствует локально. | См. историю раздела | — | Ожидает совместимой версии Collections |
 | 2026-12-24 · Сквозная проверка Iterator Runtime | Подтверждена совместимость Collections `72bc3e9`, Value `93a8bc3`, Memory `ab78838` и Classes `c54b8c0`. Блокер сборки закрыт. | `prototypes/iteration/run_tests.sh full` прошёл в строгом C17 и под ASan + UBSan с `ASAN_OPTIONS=detect_leaks=1`. Проверены шесть типов, порядок ключей map и элементов set, nil, пустые коллекции, независимые курсоры и сохранение объектов при GC. Замена значения map и повторное добавление в set сохраняют курсор. После удаления ключа или элемента курсор возвращает ERROR, а GC освобождает источник. | См. историю раздела | — | Ожидает ревью |
 | 2026-12-25 · Generator Runtime и Suspend/Resume | Объект stream использует кадры Behruz из `93ada06`. Первый next запускает тело, emit сохраняет кадр, iter возвращает тот же stream. Исполнение тела проверено тестовым callback. Подключение интерпретатора предстоит. | `prototypes/iteration/run_tests.sh full` прошёл в строгом C17 и отдельно с `-fsanitize=address` (detect_leaks=1), `-fsanitize=undefined -fno-sanitize-recover=all` и `-fsanitize=leak`. Для ASan и LSan использован `-no-pie`, проверка утечек выполнена вне ptrace. Проверены повторный вход, IP, локальные и временные значения через GC, новый base, DONE/ERROR, нехватка памяти и пределы стеков. | См. историю раздела | — | Ожидает ревью |
+| 2026-12-25 · Повторное ревью Parser и Iterator | Семь арифметических составных присваиваний простому имени строят ASSIGN с BINARY (§6.4). Parser передаёт параметры в AST, первый `this` у метода проверяет Semantic. | В свежем одно-веточном клоне прошли Pratt, Recursive Descent, Parser + Semantic, курсоры шести коллекций, генератор и stream с GC. | Рабочая копия | — | Ожидает ревью |
 
-Проверить ядро итератора и генератор можно командой `prototypes/iteration/run_tests.sh core`. Команда `prototypes/iteration/run_tests.sh full` дополнительно собирает и запускает сквозной тест с локальными bundle-ссылками. Зависимости собираются во временном каталоге.
+Из корня клона выполните `bash prototypes/parser/run_tests.sh` и `bash prototypes/iteration/run_tests.sh full`. Для проверки ядра итератора используйте режим `core`. Скрипты извлекают опубликованные SHA из `prototypes/test_dependencies.sh` во временный каталог. В неполном клоне недостающие объекты загружаются из `origin`. Lexer, Collections и Memory взяты из принятого develop `ea818a4`, AST и Classes — `c54b8c0`, Value — `a025641`, Semantic и Frames — `23e3e1a`.
 
-Для повторения тестов Pratt Parser из корня репозитория:
-
-```sh
-gcc -std=c17 -pedantic-errors -Wall -Wextra -Werror -O2 prototypes/parser/pratt.c prototypes/parser/test_pratt.c -o /tmp/zy-pratt
-/tmp/zy-pratt
-```
-
-Проверка структуры программы и диагностики из корня репозитория:
-
-```sh
-gcc -std=c17 -pedantic-errors -Wall -Wextra -Werror -O2 prototypes/parser/{pratt,descent,test_descent}.c -o /tmp/zy-descent
-/tmp/zy-descent
-```
+Для Umed остаются два расширения AST API: выражение литерала списка с упорядоченными дочерними выражениями (включая пустой список) и представление составного присваивания с оператором и одной целью INDEX или MEMBER. Для `a[f()] += 1` нужно вычислить адрес цели один раз. При добавлении узлов потребуются обработчики Semantic и Codegen.
 
 ## Behruz
 

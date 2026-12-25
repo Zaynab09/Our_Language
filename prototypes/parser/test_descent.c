@@ -121,9 +121,32 @@ static void blueprint(void)
     test_reset(&arena);
 }
 
+static void compound_assignments(void)
+{
+    const char *ops[] = {"+", "-", "*", "/", "//", "%", "**"};
+    ZyAstArena arena = {.limit = 512};
+    for (size_t i = 0; i < sizeof ops / sizeof *ops; i++) {
+        char text[32];
+        snprintf(text, sizeof text, "x %s= 2 + 3", ops[i]);
+        ZyParseResult r = zy_parse_program(source(text), &arena);
+        assert(!r.error);
+        const ZyAstSpec *module = view(r.root, ZY_AST_MODULE);
+        const ZyAstSpec *assign = view(module->as.children.items[0], ZY_AST_ASSIGN);
+        const ZyAstSpec *binary = view(assign->as.assign.value, ZY_AST_BINARY);
+        check_span(view(assign->as.assign.target, ZY_AST_NAME)->span, 0, 1);
+        check_span(view(binary->as.binary.left, ZY_AST_NAME)->span, 0, 1);
+        check_span(binary->as.binary.op, 2, 2 + strlen(ops[i]));
+        view(binary->as.binary.right, ZY_AST_BINARY);
+        test_reset(&arena);
+    }
+}
+
 static void errors(void)
 {
     const struct { const char *text, *error; size_t begin, end; } cases[] = {
+        {"a[f()] += 1", "compound assignment requires a simple name", 7, 9},
+        {"a.x *= 2", "compound assignment requires a simple name", 4, 6},
+        {"x +=", "expected operand", 4, 4},
         {"when x:\nx", "expected indent", 8, 9}, {"until x\n", "expected colon", 7, 8},
         {"func f(a,):", "expected parameter name", 9, 10},
         {"x = (2 + )", "expected operand", 9, 10}, {"f(1", "expected )", 1, 2},
@@ -152,6 +175,7 @@ int main(void)
     example();
     nested();
     blueprint();
+    compound_assignments();
     errors();
     puts("Parser integration tests passed");
 }

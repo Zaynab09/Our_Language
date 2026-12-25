@@ -83,7 +83,8 @@ static bool name_list(Parser *p, NodeList *names, bool params)
     if (peek(p).code != ZY_D_RPAREN) {
         for (;;) {
             ZyToken t = peek(p);
-            bool receiver = params && names->count == 0 && t.code == ZY_KW_THIS;
+            /* Semantic checks the receiver in the context of its blueprint. */
+            bool receiver = params && t.code == ZY_KW_THIS;
             if (t.kind != ZY_T_NAME && !receiver) {
                 zy_parser_fail(p, params ? "expected parameter name" : "expected base name");
                 return false;
@@ -128,8 +129,19 @@ done:
     return result;
 }
 
+static bool arithmetic_assignment(ZyTokenCode code)
+{
+    switch (code) {
+    case ZY_OP_PLUS_ASSIGN: case ZY_OP_MINUS_ASSIGN: case ZY_OP_STAR_ASSIGN:
+    case ZY_OP_SLASH_ASSIGN: case ZY_OP_FLOOR_ASSIGN: case ZY_OP_PERCENT_ASSIGN:
+    case ZY_OP_POWER_ASSIGN: return true;
+    default: return false;
+    }
+}
+
 static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
 {
+    ZySourceSpan binary_op = {0};
     if (sealed) {
         if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected sealed name");
         spec.as.assign.target = zy_parser_make(p, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span});
@@ -138,7 +150,9 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
     } else {
         Node *lhs = zy_parser_expression(p, 0, 0);
         if (!lhs) return NULL;
-        if (peek(p).code != ZY_OP_ASSIGN) {
+        ZyToken op = peek(p);
+        bool compound = arithmetic_assignment(op.code);
+        if (op.code != ZY_OP_ASSIGN && !compound) {
             spec.kind = ZY_AST_EXPR_STMT;
             spec.as.single.expr = lhs;
         } else {
@@ -148,6 +162,12 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
                 p->result.span = zy_ast_view(lhs)->span;
                 return NULL;
             }
+            if (compound) {
+                if (kind != ZY_AST_NAME)
+                    return zy_parser_fail(p, "compound assignment requires a simple name");
+                binary_op = op.span;
+                binary_op.end--; /* Exclude the trailing '=' from the binary operator. */
+            }
             zy_parser_advance(p);
             spec.as.assign.target = lhs;
         }
@@ -155,6 +175,15 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
     if (spec.kind == ZY_AST_ASSIGN) {
         spec.as.assign.value = zy_parser_expression(p, 0, 0);
         if (!spec.as.assign.value) return NULL;
+        if (binary_op.end) {
+            ZyAstSpec binary = {.kind = ZY_AST_BINARY, .span = spec.span};
+            binary.span.end = p->end;
+            binary.as.binary.op = binary_op;
+            binary.as.binary.left = spec.as.assign.target;
+            binary.as.binary.right = spec.as.assign.value;
+            spec.as.assign.value = zy_parser_make(p, binary);
+            if (!spec.as.assign.value) return NULL;
+        }
     }
     spec.span.end = p->end;
     return layout(p, ZY_T_NEWLINE, "expected newline") ? zy_parser_make(p, spec) : NULL;

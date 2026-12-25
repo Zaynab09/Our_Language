@@ -1,0 +1,361 @@
+diff --git a/include/ast.h b/include/ast.h
+index 1b4b6dc..4e45a2d 100644
+--- a/include/ast.h
++++ b/include/ast.h
+@@ -77,7 +77,7 @@ typedef struct {
+         /* Test the original condition before each iteration, looping while false. */
+         struct { const ZyAstNode *condition, *body; } until;
+         struct { ZySourceSpan name; const ZyAstNode *source, *body; } cycle;
+-        struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; } func;
++        struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; bool is_async; } func;
+         /* Ordered base NAMEs and a BLOCK. Methods are FUNCs with an explicit
+          * first NAME parameter for this. Its uses are NAME expressions. */
+         struct { ZySourceSpan name; ZyAstList bases; const ZyAstNode *body; } blueprint;
+diff --git a/include/zyron/opcodes.def b/include/zyron/opcodes.def
+index bfc82fd..8213532 100644
+--- a/include/zyron/opcodes.def
++++ b/include/zyron/opcodes.def
+@@ -41,3 +41,5 @@ ZY_OP(JUMP_IF_FALSE, 0x31, 4, 1, 0)
+ ZY_OP(CALL,          0x40, 4, 1, 1)
+ ZY_OP(RETURN,        0x41, 0, 1, 0)
+ ZY_OP(HALT,          0x42, 0, 0, 0)
++ZY_OP(ASYNC,         0x43, 0, 0, 0)
++ZY_OP(AWAIT,         0x44, 0, 1, 1)
+diff --git a/parser/codegen.c b/parser/codegen.c
+index 75414d6..013d97b 100644
+--- a/parser/codegen.c
++++ b/parser/codegen.c
+@@ -347,6 +347,12 @@ static bool generate(Compiler *c, const ZyAstNode *node)
+     case ZY_AST_NAME:
+         return load_name(c, spec->span);
+     case ZY_AST_UNARY:
++        if (matches(c, spec->as.unary.op, "await")) {
++            if (c->chunk != c->module->chunks &&
++                !zy_ast_view(c->function->node)->as.func.is_async)
++                return zy_exec_error(c->error, spec->span.begin, "SyntaxError: await in synchronous function");
++            return generate(c, spec->as.unary.operand) && emit(c, ZY_BC_AWAIT, 0);
++        }
+         if (is_min_whole(c, spec)) return constant(c, ZY_BC_LOAD_CONST, zy_whole(INT64_MIN));
+         return generate(c, spec->as.unary.operand) && operation(c, spec->as.unary.op, 1);
+     case ZY_AST_BINARY:
+@@ -418,6 +424,7 @@ static bool compile_chunk(Compiler *c, size_t index)
+     copy[length] = '\0';
+     c->chunk->fn = (ZyFunction){.name = copy, .arity = fn->arity, .local_count = fn->scope->count};
+     if (!index) return generate(c, fn->node) && emit(c, ZY_BC_HALT, 0);
++    if (spec->as.func.is_async && !emit(c, ZY_BC_ASYNC, 0)) return false;
+     /* CALL leaves the arguments in local slots. Check all of them before
+      * the first statement, even when the body never reads a parameter. */
+     for (size_t slot = 0; slot < fn->arity; slot++) {
+diff --git a/parser/descent.c b/parser/descent.c
+index 29320cc..fd53f55 100644
+--- a/parser/descent.c
++++ b/parser/descent.c
+@@ -195,6 +195,12 @@ static Node *statement(Parser *p, unsigned depth)
+     ZyAstSpec spec = {.span = t.span};
+     switch (t.code) {
+     case ZY_KW_BLUEPRINT: spec.kind = ZY_AST_BLUEPRINT; break;
++    case ZY_KW_ASYNC:
++        zy_parser_advance(p);
++        if (peek(p).code != ZY_KW_FUNC) return zy_parser_fail(p, "expected func after async");
++        spec.as.func.is_async = true;
++        spec.kind = ZY_AST_FUNC;
++        break;
+     case ZY_KW_FUNC: spec.kind = ZY_AST_FUNC; break;
+     case ZY_KW_WHEN: spec.kind = ZY_AST_WHEN; break;
+     case ZY_KW_UNTIL: spec.kind = ZY_AST_UNTIL; break;
+diff --git a/parser/pratt.c b/parser/pratt.c
+index b141f48..03ffbd1 100644
+--- a/parser/pratt.c
++++ b/parser/pratt.c
+@@ -113,7 +113,7 @@ static Node *prefix(Parser *p, int min_bp, unsigned depth)
+         Node *inside = zy_parser_expression(p, 0, depth + 1);
+         return inside && close_delimiter(p, t, ZY_D_RPAREN, "expected )") ? inside : NULL;
+     } else if (t.code == ZY_OP_PLUS || t.code == ZY_OP_MINUS || t.code == ZY_OP_BIT_NOT ||
+-               (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {
++               t.code == ZY_KW_AWAIT || (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {
+         zy_parser_advance(p);
+         spec.kind = ZY_AST_UNARY;
+         spec.as.unary.op = t.span;
+diff --git a/parser/semantic.c b/parser/semantic.c
+index 45f2f79..3fd35c8 100644
+--- a/parser/semantic.c
++++ b/parser/semantic.c
+@@ -263,7 +263,6 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
+             return status;
+         }
+         return visit(semantic, function, spec->as.assign.value, in_cycle, depth + 1);
+-    case ZY_AST_LIST:
+     case ZY_AST_BLOCK:
+     case ZY_AST_MODULE:
+         return visit_all(semantic, function, spec->as.children, in_cycle, depth + 1);
+diff --git a/src/bytecode/validator.c b/src/bytecode/validator.c
+index 4e304a1..2c5b6c1 100644
+--- a/src/bytecode/validator.c
++++ b/src/bytecode/validator.c
+@@ -38,6 +38,10 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction
+     size_t locals = module->chunks[index].fn.local_count;
+     size_t arg = ins.argument;
+     switch (ins.op) {
++    case ZY_BC_AWAIT:
++        return index == 0 || module->chunks[index].code[0] == ZY_BC_ASYNC;
++    case ZY_BC_ASYNC:
++        return index != 0 && ins.next == 1;
+     case ZY_BC_LOAD_CONST:
+         return arg < module->constant_count;
+     case ZY_BC_CHECK_TYPE:
+diff --git a/src/vm/vm.c b/src/vm/vm.c
+index f7eb50b..c70f102 100644
+--- a/src/vm/vm.c
++++ b/src/vm/vm.c
+@@ -1,6 +1,8 @@
+ #include "zyron/bytecode.h"
+ #include "zyron/closure.h"
+ #include "memory/gc.h"
++#include "async.h"
++#include <string.h>
+ 
+ #include <stdlib.h>
+ 
+@@ -10,7 +12,26 @@
+ 
+ static const ZyFunction builtin_show = {.name = "show"};
+ 
+-typedef struct {
++typedef struct Job Job;
++typedef struct VM VM;
++struct Job {
++    ZyTask task;
++    VM *vm;
++    ZyGcObject *handle;
++    ZyValue result;
++    ZyExecError failure;
++    bool observed;
++    Job *next;
++};
++
++struct VM {
++    VM *root;
++    Job *jobs, *owner;
++    ZyTask *pending;
++    ZyEventLoop loop;
++    ZyImport importer;
++    void *context;
++    size_t live;
+     ZyBytecode *module;
+     ZyCallStack calls;
+     ZyValue *stack;
+@@ -21,11 +42,18 @@ typedef struct {
+     FILE *out;
+     ZyExecError *error;
+     size_t ip;
+-} VM;
++};
+ 
+ static void trace_stack(const void *source, ZyVisit visit, void *context)
+ {
+     const VM *vm = source;
++    if (vm == vm->root) {
++        for (Job *j = vm->jobs; j; j = j->next) {
++            if (j->handle) visit(j->handle, context);
++            if (j->result.tag == ZY_VALUE_OBJECT) visit(j->result.as.object, context);
++            if (j->vm && j->vm != vm) trace_stack(j->vm, visit, context);
++        }
++    }
+     if (vm->show) visit(vm->show, context);
+     for (size_t i = 0; i < ZY_EXEC_MAX_MODULES; i++) {
+         if (vm->imports[i]) visit(vm->imports[i], context);
+@@ -76,6 +104,47 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
+     return true;
+ }
+ 
++static ZyStep resume_job(void *ptr, ZyResult input);
++
++static bool spawn(VM *vm, const ZyChunk *chunk, size_t slot, size_t argc)
++{
++    VM *root = vm->root;
++    if (root->live >= 512)
++        return zy_exec_error(vm->error, vm->ip, "TaskError: too many active tasks");
++    Job *j = calloc(1, sizeof *j);
++    VM *child = calloc(1, sizeof *child);
++    if (!j || !child) goto oom;
++    child->stack = malloc((argc + 1) * sizeof *child->stack);
++    if (!child->stack) goto oom;
++    child->capacity = child->top = argc + 1;
++    memcpy(child->stack, vm->stack + slot, child->top * sizeof *child->stack);
++    child->root = root;
++    child->module = vm->module;
++    child->out = vm->out;
++    child->owner = j;
++    child->error = vm->error;
++    if (!enter(child, chunk, argc)) goto fail;
++    child->error = &j->failure;
++    j->vm = child;
++    j->handle = zy_heap_alloc(vm->module->heap, sizeof(ZyObject), NULL, NULL);
++    if (!j->handle) goto oom;
++    ((ZyObject *)zy_gc_data(j->handle))->kind = ZY_OBJ_TASK;
++    if (!zy_async(&root->loop, &j->task, (ZyCoroutine){resume_job, j})) goto fail;
++    j->next = root->jobs;
++    root->jobs = j;
++    root->live++;
++    vm->stack[slot] = zy_from_object(j->handle);
++    vm->top = slot + 1;
++    return true;
++oom:
++    value_error(vm, ZY_VAL_OOM);
++fail:
++    if (child) free(child->stack);
++    free(child);
++    free(j);
++    return false;
++}
++
+ static bool call(VM *vm, size_t argc)
+ {
+     size_t slot = vm->top - argc - 1;
+@@ -85,7 +154,9 @@ static bool call(VM *vm, size_t argc)
+     }
+     const ZyClosure *closure = zy_gc_data(value.as.object);
+     if (closure->function != &builtin_show) {
+-        return enter(vm, (const ZyChunk *)closure->function, argc);
++        const ZyChunk *chunk = (const ZyChunk *)closure->function;
++        if (chunk->code[0] == ZY_BC_ASYNC) return spawn(vm, chunk, slot, argc);
++        return enter(vm, chunk, argc);
+     }
+ 
+     for (size_t i = slot + 1; i < vm->top; i++) {
+@@ -123,9 +194,6 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
+ static bool execute(VM *vm, ZyImport import_module, void *context)
+ {
+     ZyBytecode *module = vm->module;
+-    vm->top = 1; /* module has a callee slot too */
+-    if (!enter(vm, &module->chunks[0], 0)) return false;
+-    vm->stack[0] = zy_nil();
+     for (;;) {
+         ZyCallFrame *frame = zy_call_current(&vm->calls);
+         vm->ip = frame->ip;
+@@ -141,6 +209,21 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+         frame->ip = ins.next;
+         size_t arg = ins.argument;
+         switch (ins.op) {
++        case ZY_BC_ASYNC:
++            break;
++        case ZY_BC_AWAIT: {
++            ZyValue v = vm->stack[vm->top - 1];
++            if (v.tag == ZY_VALUE_OBJECT) {
++                for (Job *j = vm->root->jobs; j; j = j->next) {
++                    if (j->handle == v.as.object) {
++                        j->observed = true;
++                        vm->pending = &j->task;
++                        return true;
++                    }
++                }
++            }
++            return zy_exec_error(vm->error, vm->ip, "TypeError: await requires a task");
++        }
+         case ZY_BC_LOAD_CONST:
+             vm->stack[vm->top++] = module->constants[arg];
+             break;
+@@ -160,12 +243,13 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+         }
+         case ZY_BC_LOAD:
+         case ZY_BC_LOAD_GLOBAL: {
+-            size_t slot = (ins.op == ZY_BC_LOAD ? frame->base : vm->calls.frames[0].base) + arg;
+-            if (!vm->initialized[slot]) {
++            VM *source = ins.op == ZY_BC_LOAD ? vm : vm->root;
++            size_t slot = (ins.op == ZY_BC_LOAD ? frame->base : source->calls.frames[0].base) + arg;
++            if (!source->initialized[slot]) {
+                 return zy_exec_error(vm->error, vm->ip, "NameError: uninitialized slot %zu in %.100s",
+                                      arg, frame->function->name);
+             }
+-            vm->stack[vm->top++] = vm->stack[slot];
++            vm->stack[vm->top++] = source->stack[slot];
+             break;
+         }
+         case ZY_BC_STORE: {
+@@ -232,6 +316,10 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+             size_t slot = zy_call_leave(&vm->calls);
+             vm->stack[slot] = vm->stack[vm->top - 1];
+             vm->top = slot + 1;
++            if (!vm->calls.count) {
++                vm->owner->result = vm->stack[slot];
++                return true;
++            }
+             break;
+         }
+         case ZY_BC_HALT:
+@@ -246,6 +334,33 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+     }
+ }
+ 
++static ZyStep resume_job(void *ptr, ZyResult input)
++{
++    Job *j = ptr;
++    VM *vm = j->vm;
++    VM *root = vm->root;
++    bool ok = true;
++    if (vm->pending) {
++        vm->pending = NULL;
++        if (input.signal == ZY_VALUE) vm->stack[vm->top - 1] = *(const ZyValue *)input.payload;
++        else if (input.signal == ZY_ERROR) {
++            j->failure = *(const ZyExecError *)input.payload;
++            ok = false;
++        } else ok = zy_exec_error(vm->error, vm->ip,
++            input.signal == ZY_CYCLE ? "TaskError: await cycle" : "TaskError: cancelled or invalid wait");
++    }
++    if (ok) ok = execute(vm, root->importer, root->context);
++    if (vm->pending) return zy_await(vm->pending);
++    if (vm != root) {
++        root->live--;
++        free(vm->stack);
++        free(vm);
++        j->vm = NULL;
++    }
++    if (!ok) return (ZyStep){ZY_THROW, NULL, &j->failure};
++    return (ZyStep){ZY_RETURN, NULL, &j->result};
++}
++
+ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
+                void *context, ZyExecError *error)
+ {
+@@ -258,9 +373,39 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
+     }
+     vm->module = module;
+     vm->out = out;
+-    vm->error = error;
+-    bool ok = execute(vm, import_module, context);
++    Job main_job = {.vm = vm};
++    vm->root = vm;
++    vm->jobs = vm->owner = &main_job;
++    vm->importer = import_module;
++    vm->context = context;
++    vm->error = &main_job.failure;
++    vm->top = 1;
++    bool ok = enter(vm, &module->chunks[0], 0);
++    if (ok) {
++        vm->stack[0] = zy_nil();
++        ok = zy_async(&vm->loop, &main_job.task, (ZyCoroutine){resume_job, &main_job})
++            && zy_run(&vm->loop) && main_job.task.state == ZY_DONE;
++    }
++    if (ok) {
++        for (Job *j = vm->jobs; j; j = j->next) {
++            if (!j->observed && j->task.state == ZY_FAILED) {
++                main_job.failure = j->failure;
++                ok = false;
++                break;
++            }
++        }
++    }
++    if (!ok && error) *error = main_job.failure;
+     zy_gc_remove_root(module->heap, vm);
++    while (vm->jobs != &main_job) {
++        Job *j = vm->jobs;
++        vm->jobs = j->next;
++        if (j->vm) {
++            free(j->vm->stack);
++            free(j->vm);
++        }
++        free(j);
++    }
+     free(vm->stack);
+     free(vm);
+     return ok;

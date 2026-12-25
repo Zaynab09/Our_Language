@@ -1,0 +1,103 @@
+#include "zyron/text.h"
+
+#include <assert.h>
+#include <string.h>
+
+/* Rejects overlong forms, surrogates and code points above U+10FFFF. */
+static bool valid_utf8(const char *bytes, size_t length)
+{
+    const unsigned char *s = (const unsigned char *)bytes;
+    for (size_t i = 0; i < length;) {
+        unsigned char lead = s[i++];
+        if (lead < 0x80) {
+            continue;
+        }
+        size_t tail;
+        unsigned char low = 0x80;
+        unsigned char high = 0xBF;
+        if (lead >= 0xC2 && lead <= 0xDF) {
+            tail = 1;
+        } else if (lead >= 0xE0 && lead <= 0xEF) {
+            tail = 2;
+            low = lead == 0xE0 ? 0xA0 : low;
+            high = lead == 0xED ? 0x9F : high;
+        } else if (lead >= 0xF0 && lead <= 0xF4) {
+            tail = 3;
+            low = lead == 0xF0 ? 0x90 : low;
+            high = lead == 0xF4 ? 0x8F : high;
+        } else {
+            return false;
+        }
+        for (; tail > 0; tail--, i++) {
+            if (i == length || s[i] < low || s[i] > high) {
+                return false;
+            }
+            low = 0x80;
+            high = 0xBF;
+        }
+    }
+    return true;
+}
+
+/* Allocates an unfilled text. The caller writes the bytes before returning. */
+static ZyText *allocate(ZyHeap *heap, size_t length, ZyValue *out)
+{
+    if (length >= SIZE_MAX - sizeof(ZyText)) {
+        return NULL;
+    }
+    ZyGcObject *object = zy_heap_alloc(heap, sizeof(ZyText) + length + 1, NULL, NULL);
+    if (object == NULL) {
+        return NULL;
+    }
+    ZyText *text = zy_gc_data(object);
+    text->header.kind = ZY_OBJ_TEXT;
+    text->length = length;
+    text->bytes[length] = '\0';
+    *out = zy_from_object(object);
+    return text;
+}
+
+ZyValueStatus zy_text_new(ZyHeap *heap, const char *bytes, size_t length, ZyValue *out)
+{
+    if (!valid_utf8(bytes, length)) {
+        return ZY_VAL_BAD_TEXT;
+    }
+    ZyText *text = allocate(heap, length, out);
+    if (text == NULL) {
+        return ZY_VAL_OOM;
+    }
+    if (length > 0) {
+        memcpy(text->bytes, bytes, length);
+    }
+    return ZY_VAL_OK;
+}
+
+bool zy_is_text(ZyValue value)
+{
+    return value.tag == ZY_VALUE_OBJECT && zy_object_kind(value) == ZY_OBJ_TEXT;
+}
+
+const ZyText *zy_text_view(ZyValue value)
+{
+    assert(zy_is_text(value));
+    return zy_gc_data(value.as.object);
+}
+
+ZyValueStatus zy_text_concat(ZyHeap *heap, ZyValue a, ZyValue b, ZyValue *out)
+{
+    if (!zy_is_text(a) || !zy_is_text(b)) {
+        return ZY_VAL_BAD_TYPE;
+    }
+    const ZyText *left = zy_text_view(a);
+    const ZyText *right = zy_text_view(b);
+    if (left->length > SIZE_MAX - right->length) {
+        return ZY_VAL_OOM;
+    }
+    ZyText *text = allocate(heap, left->length + right->length, out);
+    if (text == NULL) {
+        return ZY_VAL_OOM;
+    }
+    memcpy(text->bytes, left->bytes, left->length);
+    memcpy(text->bytes + left->length, right->bytes, right->length);
+    return ZY_VAL_OK;
+}

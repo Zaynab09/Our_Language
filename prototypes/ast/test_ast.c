@@ -175,7 +175,8 @@ static void zy_test_module(void)
     };
     const ZyAstNode *value = zy_build(arena, sum);
     const ZyAstNode *assign = zy_build(arena, (ZyAstSpec){
-        .kind = ZY_AST_ASSIGN, .span = zy_span(0, 11), .as.assign = {target, value}
+        .kind = ZY_AST_ASSIGN, .span = zy_span(0, 11),
+        .as.assign = {.target = target, .value = value}
     });
     const ZyAstNode *show = zy_leaf(arena, ZY_AST_NAME, 12, 16);
     const ZyAstNode *x = zy_leaf(arena, ZY_AST_NAME, 17, 18);
@@ -344,7 +345,7 @@ static void zy_test_nested_blocks(void)
     });
     const ZyAstNode *func = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_FUNC, .span = zy_span(6, 83),
-        .as.func = {zy_span(11, 12), {params, 2}, body}
+        .as.func = {.name = zy_span(11, 12), .params = {params, 2}, .body = body}
     });
     const ZyAstNode *top[] = {use, func};
     const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
@@ -358,6 +359,7 @@ static void zy_test_nested_blocks(void)
     zy_text(source, zy_ast_view(statements.items[0])->as.module_name, "m");
     const ZyAstSpec *fn = zy_ast_view(statements.items[1]);
     zy_text(source, fn->as.func.name, "f");
+    assert(!fn->as.func.is_async);
     assert(fn->as.func.params.count == 2 && fn->as.func.body == body);
     zy_text(source, zy_ast_view(fn->as.func.params.items[0])->span, "a");
     zy_text(source, zy_ast_view(fn->as.func.params.items[1])->span, "b");
@@ -396,7 +398,7 @@ static void zy_test_give(void)
     });
     const ZyAstNode *func = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_FUNC, .span = zy_span(0, 30),
-        .as.func = {zy_span(5, 8), {params, 2}, body}
+        .as.func = {.name = zy_span(5, 8), .params = {params, 2}, .body = body}
     });
 
     ZyAstList statements = zy_ast_view(zy_ast_view(func)->as.func.body)->as.children;
@@ -425,6 +427,63 @@ static const ZyAstNode *zy_block(ZyAstArena *arena, const ZyAstNode *statement)
 static const ZyAstNode *zy_null_block(ZyAstArena *arena, size_t begin)
 {
     return zy_block(arena, zy_leaf(arena, ZY_AST_NULL, begin, begin + 4));
+}
+
+static void zy_test_async_func(void)
+{
+    const char source[] = "async func load(x: whole):\n    give await f() + x";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *param = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_NAME, .span = zy_span(16, 17), .as.name.type_name = zy_span(19, 24)
+    });
+    const ZyAstNode *call = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_CALL, .span = zy_span(42, 45),
+        .as.call.callee = zy_leaf(arena, ZY_AST_NAME, 42, 43)
+    });
+    const ZyAstNode *awaited = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_UNARY, .span = zy_span(36, 45), .as.unary = {zy_span(36, 41), call}
+    });
+    const ZyAstNode *sum = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_BINARY, .span = zy_span(36, 49),
+        .as.binary = {.op = zy_span(46, 47), .left = awaited,
+                      .right = zy_leaf(arena, ZY_AST_NAME, 48, 49)}
+    });
+    const ZyAstNode *give = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_GIVE, .span = zy_span(31, 49), .as.single.expr = sum
+    });
+    ZyAstSpec spec = {
+        .kind = ZY_AST_FUNC, .span = zy_span(0, sizeof(source) - 1),
+        .as.func = {.name = zy_span(11, 15), .params = {&param, 1},
+                    .body = zy_block(arena, give), .is_async = true}
+    };
+    const ZyAstNode *node = NULL;
+    assert(zy_ast_make(arena, &spec, &node) == ZY_AST_OK);
+    spec.as.func.is_async = false;
+    const ZyAstSpec *fn = zy_ast_view(node);
+    assert(fn->kind == ZY_AST_FUNC && fn->as.func.is_async);
+    zy_text(source, fn->span, source);
+    zy_text(source, fn->as.func.name, "load");
+    assert(fn->as.func.params.count == 1 && fn->as.func.params.items[0] == param);
+    zy_text(source, zy_ast_view(fn->as.func.params.items[0])->as.name.type_name, "whole");
+    assert(zy_ast_view(fn->as.func.body)->as.children.items[0] == give);
+    const ZyAstSpec *expr = zy_ast_view(zy_ast_view(give)->as.single.expr);
+    assert(expr->kind == ZY_AST_BINARY);
+    const ZyAstSpec *left = zy_ast_view(expr->as.binary.left);
+    zy_text(source, expr->as.binary.op, "+");
+    zy_text(source, zy_ast_view(expr->as.binary.right)->span, "x");
+    assert(left->kind == ZY_AST_UNARY && left->as.unary.operand == call);
+    zy_text(source, left->span, "await f()");
+    zy_text(source, left->as.unary.op, "await");
+    zy_text(source, zy_ast_view(call)->span, "f()");
+
+    spec.as.func.is_async = true;
+    spec.as.func.body = call;
+    assert(zy_ast_make(arena, &spec, &node) == ZY_AST_BAD_INPUT && !node);
+    storage.fail = true;
+    assert(zy_ast_make(arena, fn, &node) == ZY_AST_OOM && !node);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
 }
 
 #ifdef ZY_AST_WITH_LEXER
@@ -469,7 +528,7 @@ static void zy_test_lexer_annotations(void)
     const ZyAstNode *body = zy_null_block(arena, noop.span.begin);
     const ZyAstNode *function = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_FUNC, .span = zy_span(func.span.begin, noop.span.end),
-        .as.func = {f.span, {&param, 1}, body}
+        .as.func = {.name = f.span, .params = {&param, 1}, .body = body}
     });
     const ZyAstSpec *first = zy_ast_view(zy_ast_view(function)->as.func.params.items[0]);
     zy_text(text, zy_ast_view(assign)->span, "x: whole = 5");
@@ -510,11 +569,12 @@ static void zy_test_blueprint(void)
     });
     const ZyAstNode *method = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_FUNC, .span = zy_span(32, 73),
-        .as.func = {zy_span(37, 42), {&param, 1}, zy_block(arena, give)}
+        .as.func = {.name = zy_span(37, 42), .params = {&param, 1}, .body = zy_block(arena, give)}
     });
     const ZyAstNode *dog = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_BLUEPRINT, .span = zy_span(0, 73),
-        .as.blueprint = {zy_span(10, 13), {bases, 2}, zy_block(arena, method)}
+        .as.blueprint = {.name = zy_span(10, 13), .bases = {bases, 2},
+                         .body = zy_block(arena, method)}
     });
     bases[0] = NULL;
     const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
@@ -830,8 +890,10 @@ static void zy_test_annotations(void)
         zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_span(37, 38),
                                      .as.name.type_name = zy_span(40, 47)})
     };
-    ZyAstSpec func = {.kind = ZY_AST_FUNC, .span = zy_span(17, 58),
-                      .as.func = {zy_span(22, 23), {params, 3}, zy_null_block(arena, 54)}};
+    ZyAstSpec func = {
+        .kind = ZY_AST_FUNC, .span = zy_span(17, 58),
+        .as.func = {.name = zy_span(22, 23), .params = {params, 3}, .body = zy_null_block(arena, 54)}
+    };
     ZyAstList saved = zy_ast_view(zy_build(arena, func))->as.func.params;
     params[0] = NULL;
     assert(saved.count == 3 && saved.items != params);
@@ -929,9 +991,9 @@ static void zy_test_assignment_targets(void)
     });
     ZyAstSpec writes[] = {
         {.kind = ZY_AST_ASSIGN, .span = zy_span(0, 12),
-         .as.assign = {index, zy_leaf(arena, ZY_AST_LITERAL, 11, 12)}},
+         .as.assign = {.target = index, .value = zy_leaf(arena, ZY_AST_LITERAL, 11, 12)}},
         {.kind = ZY_AST_ASSIGN, .span = zy_span(13, 26),
-         .as.assign = {member, zy_leaf(arena, ZY_AST_NAME, 25, 26)}}
+         .as.assign = {.target = member, .value = zy_leaf(arena, ZY_AST_NAME, 25, 26)}}
     };
     for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); ++i) {
         const ZyAstNode *assignment = zy_build(arena, writes[i]);
@@ -1151,8 +1213,8 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_BINARY, .span = all, .as.binary = {op, foreign, literal, 0}},
         {.kind = ZY_AST_BINARY, .span = all, .as.binary = {op, name, literal, (ZyAstBinaryOp)99}},
         {.kind = ZY_AST_BINARY, .span = all, .as.binary = {{8, 2, 3}, name, literal, 0}},
-        {.kind = ZY_AST_ASSIGN, .span = all, .as.assign = {literal, name}},
-        {.kind = ZY_AST_ASSIGN, .span = all, .as.assign = {name, block}},
+        {.kind = ZY_AST_ASSIGN, .span = all, .as.assign = {.target = literal, .value = name}},
+        {.kind = ZY_AST_ASSIGN, .span = all, .as.assign = {.target = name, .value = block}},
         {.kind = ZY_AST_EXPR_STMT, .span = zy_span(1, 5), .as.single.expr = name},
         {.kind = ZY_AST_EMIT, .span = all, .as.single.expr = NULL},
         {.kind = ZY_AST_GIVE, .span = all, .as.single.expr = NULL},
@@ -1181,13 +1243,16 @@ static void zy_test_bad_input(void)
         {.kind = ZY_AST_CYCLE, .span = all, .as.cycle = {zy_span(4, 3), name, block}},
         {.kind = ZY_AST_CYCLE, .span = all, .as.cycle = {op, NULL, block}},
         {.kind = ZY_AST_CYCLE, .span = all, .as.cycle = {op, name, literal}},
-        {.kind = ZY_AST_FUNC, .span = all, .as.func = {zy_span(9, 11), {NULL, 0}, block}},
-        {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {&literal, 1}, block}},
-        {.kind = ZY_AST_FUNC, .span = all, .as.func = {op, {NULL, 0}, NULL}},
-        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {op, {&literal, 1}, block}},
-        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {op, {&foreign, 1}, block}},
-        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {op, {NULL, 0}, give}},
-        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {{7, 2, 2}, {NULL, 0}, block}}
+        {.kind = ZY_AST_FUNC, .span = all, .as.func = {.name = zy_span(9, 11), .body = block}},
+        {.kind = ZY_AST_FUNC, .span = all,
+         .as.func = {.name = op, .params = {&literal, 1}, .body = block}},
+        {.kind = ZY_AST_FUNC, .span = all, .as.func = {.name = op, .body = NULL}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all,
+         .as.blueprint = {.name = op, .bases = {&literal, 1}, .body = block}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all,
+         .as.blueprint = {.name = op, .bases = {&foreign, 1}, .body = block}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {.name = op, .body = give}},
+        {.kind = ZY_AST_BLUEPRINT, .span = all, .as.blueprint = {.name = {7, 2, 2}, .body = block}}
     };
     size_t before = storage.live;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
@@ -1235,6 +1300,7 @@ int main(void)
     zy_test_list_literals();
     zy_test_nested_blocks();
     zy_test_give();
+    zy_test_async_func();
     zy_test_blueprint();
     zy_test_blueprint_meta();
     zy_test_branches();
@@ -1250,8 +1316,8 @@ int main(void)
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
-    puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, meta, when, until, null, "
-         "index, member, seal, type annotations, list literals, compound assignments, "
+    puts("OK: AST structure, spans, copied lists, nested blocks, give, async/await, blueprint, meta, "
+         "when, until, null, index, member, seal, type annotations, list literals, compound assignments, "
          "attempt, rescue, ensure, trigger, not within, bad input, OOM");
     return 0;
 }

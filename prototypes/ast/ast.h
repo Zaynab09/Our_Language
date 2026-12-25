@@ -53,6 +53,8 @@ typedef struct {
     ZySourceSpan span;
     union {
         struct { ZySourceSpan type_name; } name; /* only for FUNC parameters */
+        /* For "await f() + x", op covers "await" and operand is the CALL
+         * for f(). The UNARY node is the left child of the BINARY '+'. */
         struct { ZySourceSpan op; const ZyAstNode *operand; } unary;
         struct {
             ZySourceSpan op;
@@ -91,7 +93,12 @@ typedef struct {
          * order without overlap. Use NULL for an omitted block. */
         struct { const ZyAstNode *body, *rescue, *ensure; } attempt;
         struct { ZySourceSpan name; const ZyAstNode *source, *body; } cycle;
-        struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; } func;
+        struct {
+            ZySourceSpan name;
+            ZyAstList params;
+            const ZyAstNode *body;
+            bool is_async; /* True for "async func", whose span starts at async. */
+        } func;
         /* The optional meta=NAME follows the bases and is never a base.
          * The BLOCK contains FUNC methods (explicit first parameter this)
          * and ordinary statements such as ASSIGN for class attributes. */
@@ -107,8 +114,8 @@ typedef struct {
 
 typedef enum { ZY_AST_OK, ZY_AST_OOM, ZY_AST_BAD_INPUT } ZyAstStatus;
 
-/* Start with a zero-initialized spec so optional fields are absent and
- * ordinary assignments have is_sealed == false. Pass live children
+/* Start with a zero-initialized spec. Optional fields are absent and
+ * both is_sealed and is_async default to false. Pass live children
  * previously built in this arena. The spec and its arrays are copied
  * on success. An empty list may use NULL. Malformed
  * fields or impossible list sizes give BAD_INPUT, allocation failure gives

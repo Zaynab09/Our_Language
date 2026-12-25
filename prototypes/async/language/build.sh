@@ -96,5 +96,9 @@ flags=(-std=c17 -DZY_AST_WITH_MEMORY -Iparser -Iinclude -I"$here/.." -Wall -Wext
 if [[ ${SANITIZE:-0} == 1 ]]; then
     flags+=(-g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -DZY_EXEC_GC_BUDGET=1)
 fi
+output="$root/build/zyron-async"
+case "$("${CC:-cc}" -dumpmachine)" in
+    *mingw*) output+=.exe; flags+=(-static) ;;
+esac
 "${CC:-cc}" "${flags[@]}" parser/*.c src/{bytecode,runtime,memory,collections,lexer,vm}/*.c \
-    "$here/../async.c" -lm -o "$root/build/zyron-async"
+    "$here/../async.c" -lm -o "$output"

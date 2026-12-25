@@ -156,11 +156,41 @@ index 29320cc..98e59d6 100644
      case ZY_AST_WHEN: return conditional(p, spec, depth);
      case ZY_AST_CYCLE:
          if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected cycle variable");
+diff --git a/parser/loader.c b/parser/loader.c
+index b02f479..599f901 100644
+--- a/parser/loader.c
++++ b/parser/loader.c
+@@ -7,12 +7,24 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/stat.h>
++#ifdef _WIN32
++#include <io.h>
++static char *realpath(const char *path, char *out)
++{
++    if (_access(path, 0)) return NULL;
++    char *full = _fullpath(out, path, PATH_MAX);
++    if (full) {
++        for (char *p = full; *p; p++) if (*p == '\\') *p = '/';
++    }
++    return full;
++}
++#endif
+ 
+ static ZyBytecode *compile_file(FILE *file, const char *path, ZyExecError *error)
+ {
+     struct stat info;
+     if (fstat(fileno(file), &info) != 0 || !S_ISREG(info.st_mode) ||
+-        info.st_size < 0 || info.st_size > ZY_EXEC_MAX_BYTES) {
++        info.st_size < 0 || (uint64_t)info.st_size > ZY_EXEC_MAX_BYTES) {
+         zy_exec_error(error, 0, "%s: expected a regular source file of at most %u bytes",
+                       path, ZY_EXEC_MAX_BYTES);
+         return NULL;
 diff --git a/parser/main.c b/parser/main.c
-index ef8227a..429b53c 100644
+index ef8227a..e4bf967 100644
 --- a/parser/main.c
 +++ b/parser/main.c
-@@ -3,6 +3,7 @@
+@@ -3,11 +3,17 @@
  #include "loader.h"
  
  #include <errno.h>
@@ -168,12 +198,65 @@ index ef8227a..429b53c 100644
  #include <limits.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -60,6 +61,8 @@ static bool save(const char *source, const char *dest, ZyBytecode *module, ZyExe
+ #include <sys/stat.h>
+ #include <unistd.h>
++#ifdef _WIN32
++#include <windows.h>
++#include <io.h>
++#include <fcntl.h>
++#endif
+ 
+ static int usage(FILE *stream)
+ {
+@@ -32,8 +38,16 @@ static bool save(const char *source, const char *dest, ZyBytecode *module, ZyExe
+ 
+     struct stat in, out;
+     if (stat(source, &in) != 0) return zy_exec_error(error, 0, "%s: %s", source, strerror(errno));
++#ifdef _WIN32
++    if (stat(dest, &out) == 0) {
++        char a[PATH_MAX], b[PATH_MAX];
++        if (!S_ISREG(out.st_mode) || !_fullpath(a, source, sizeof a) ||
++            !_fullpath(b, dest, sizeof b) || !_stricmp(a, b) ||
++            (GetFileAttributesA(dest) & FILE_ATTRIBUTE_REPARSE_POINT))
++#else
+     if (lstat(dest, &out) == 0) {
+         if (!S_ISREG(out.st_mode) || (in.st_dev == out.st_dev && in.st_ino == out.st_ino))
++#endif
+             return zy_exec_error(error, 0, "Refusing to overwrite %s", dest);
+     } else if (errno != ENOENT) {
+         return zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
+@@ -42,6 +56,9 @@ static bool save(const char *source, const char *dest, ZyBytecode *module, ZyExe
+         return zy_exec_error(error, 0, "Output path too long");
+     int fd = mkstemp(temp);
+     if (fd < 0) return zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
++#ifdef _WIN32
++    _setmode(fd, _O_BINARY);
++#endif
+     FILE *file = fdopen(fd, "wb");
+     if (!file) {
+         zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
+@@ -53,13 +70,24 @@ static bool save(const char *source, const char *dest, ZyBytecode *module, ZyExe
+     bool ok = zy_set_module_origin(module, source, temp, error) &&
+               zy_bytecode_write(file, module, error);
+     if (fclose(file) != 0 && ok) ok = zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
++#ifdef _WIN32
++    if (ok && !MoveFileExA(temp, dest, MOVEFILE_REPLACE_EXISTING))
++        ok = zy_exec_error(error, 0, "%s: Windows error %lu", dest, GetLastError());
++#else
+     if (ok && rename(temp, dest) != 0) ok = zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
++#endif
+     if (!ok) unlink(temp);
+     return ok;
+ }
  
  int main(int argc, char **argv)
  {
 +    /* Report closed output pipes as IOError so ensure blocks can run. */
++#ifdef _WIN32
++    _setmode(_fileno(stdout), _O_BINARY);
++#else
 +    signal(SIGPIPE, SIG_IGN);
++#endif
      if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")))
          return usage(stdout);
      if (argc < 3) return usage(stderr);
@@ -286,14 +369,18 @@ index 4e304a1..4cba9d6 100644
              }
              ip = ins.op == ZY_BC_JUMP ? ins.argument : ins.next;
 diff --git a/src/vm/vm.c b/src/vm/vm.c
-index f7eb50b..29f2641 100644
+index f7eb50b..dd1879b 100644
 --- a/src/vm/vm.c
 +++ b/src/vm/vm.c
-@@ -1,6 +1,13 @@
+@@ -1,6 +1,17 @@
 +#define _POSIX_C_SOURCE 200809L
 +#include <errno.h>
 +#include <fcntl.h>
++#ifdef _WIN32
++#include "win_stream.h"
++#else
 +#include <poll.h>
++#endif
 +#include <unistd.h>
  #include "zyron/bytecode.h"
  #include "zyron/closure.h"
@@ -303,7 +390,7 @@ index f7eb50b..29f2641 100644
  
  #include <stdlib.h>
  
-@@ -10,7 +17,40 @@
+@@ -10,7 +21,43 @@
  
  static const ZyFunction builtin_show = {.name = "show"};
  
@@ -320,6 +407,9 @@ index f7eb50b..29f2641 100644
 +struct Job {
 +    VM *root; /* I/O requests have no call stack */
 +    int fd;
++#ifdef _WIN32
++    WinStream stream;
++#endif
 +    bool writing, ready, cancelled;
 +    char *buf;
 +    size_t used, cap;
@@ -345,7 +435,7 @@ index f7eb50b..29f2641 100644
      ZyBytecode *module;
      ZyCallStack calls;
      ZyValue *stack;
-@@ -21,11 +61,20 @@ typedef struct {
+@@ -21,11 +68,20 @@ typedef struct {
      FILE *out;
      ZyExecError *error;
      size_t ip;
@@ -367,7 +457,7 @@ index f7eb50b..29f2641 100644
      if (vm->show) visit(vm->show, context);
      for (size_t i = 0; i < ZY_EXEC_MAX_MODULES; i++) {
          if (vm->imports[i]) visit(vm->imports[i], context);
-@@ -76,6 +125,47 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
+@@ -76,6 +132,47 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
      return true;
  }
  
@@ -415,7 +505,7 @@ index f7eb50b..29f2641 100644
  static bool call(VM *vm, size_t argc)
  {
      size_t slot = vm->top - argc - 1;
-@@ -85,7 +175,9 @@ static bool call(VM *vm, size_t argc)
+@@ -85,7 +182,9 @@ static bool call(VM *vm, size_t argc)
      }
      const ZyClosure *closure = zy_gc_data(value.as.object);
      if (closure->function != &builtin_show) {
@@ -426,7 +516,7 @@ index f7eb50b..29f2641 100644
      }
  
      for (size_t i = slot + 1; i < vm->top; i++) {
-@@ -98,7 +190,7 @@ static bool call(VM *vm, size_t argc)
+@@ -98,7 +197,7 @@ static bool call(VM *vm, size_t argc)
              return zy_exec_error(vm->error, vm->ip, "IOError: show failed");
          }
      }
@@ -435,7 +525,7 @@ index f7eb50b..29f2641 100644
          return zy_exec_error(vm->error, vm->ip, "IOError: show failed");
      }
      vm->stack[slot] = zy_nil();
-@@ -120,12 +212,141 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
+@@ -120,12 +219,186 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
      return true;
  }
  
@@ -445,11 +535,25 @@ index f7eb50b..29f2641 100644
 +    Job *j = ptr;
 +    VM *root = j->root;
 +    if (input.signal == ZY_CANCEL) {
++#ifdef _WIN32
++        close_stream(&j->stream);
++#endif
 +        root->live--;
 +        return (ZyStep){ZY_ABORT, NULL, NULL};
 +    }
 +    if (!j->ready) return (ZyStep){ZY_PARK, NULL, NULL};
 +    j->ready = false;
++#ifdef _WIN32
++    WinStream *s = &j->stream;
++    bool failed = s->failed;
++    if (!failed) {
++        if (j->writing) j->result = zy_whole((int64_t)s->length);
++        else if (s->eof) j->result = zy_nil();
++        else failed = zy_text_new(root->module->heap, s->bytes ? s->bytes : "",
++                                  s->length, &j->result) != ZY_VAL_OK;
++    }
++    close_stream(s);
++#else
 +    int flags = fcntl(j->fd, F_GETFL);
 +    bool failed = flags < 0 || fcntl(j->fd, F_SETFL, flags | O_NONBLOCK) < 0;
 +    bool done = false;
@@ -491,6 +595,7 @@ index f7eb50b..29f2641 100644
 +    if (!done && !failed) return (ZyStep){ZY_PARK, NULL, NULL};
 +    root->live--;
 +    free(j->buf);
++#endif
 +    j->buf = NULL;
 +    if (failed) {
 +        zy_exec_error(&j->failure, 0, "IOError: %s failed", j->writing ? "write_async" : "read_async");
@@ -539,6 +644,32 @@ index f7eb50b..29f2641 100644
 +            if (runnable) continue;
 +            return true;
 +        }
++#ifdef _WIN32
++        HANDLE handles[2];
++        Job *active[2];
++        DWORD count = 0;
++        for (int i = 0; i < 2; i++) {
++            Job *j = head[i];
++            if (!j) continue;
++            if (!j->stream.thread) {
++                const ZyText *t = j->writing ? zy_text_view(j->result) : NULL;
++                if (!start_stream(&j->stream, j->fd, t ? t->bytes : NULL, t ? t->length : 0)) {
++                    j->stream.failed = j->ready = true;
++                    zy_wake(&j->task);
++                    runnable = true;
++                    continue;
++                }
++            }
++            handles[count] = j->stream.thread;
++            active[count++] = j;
++        }
++        if (!count) continue;
++        DWORD result = WaitForMultipleObjects(count, handles, FALSE, runnable ? 0 : INFINITE);
++        if (result == WAIT_TIMEOUT) continue;
++        if (result >= count) return zy_exec_error(root->error, 0, "IOError: Windows wait failed");
++        active[result]->ready = true;
++        zy_wake(&active[result]->task);
++#else
 +        struct pollfd fds[2] = {{head[0] ? head[0]->fd : -1, POLLIN, 0},
 +                                {head[1] ? head[1]->fd : -1, POLLOUT, 0}};
 +        if (poll(fds, 2, runnable ? 0 : -1) < 0) {
@@ -550,6 +681,7 @@ index f7eb50b..29f2641 100644
 +            head[i]->ready = true;
 +            zy_wake(&head[i]->task);
 +        }
++#endif
 +    }
 +    return false;
 +}
@@ -559,6 +691,9 @@ index f7eb50b..29f2641 100644
 +    ZyTask *dep = j->task.waiting_on;
 +    if (j->cancelled || !zy_task_interrupt(&j->task)) return false;
 +    j->cancelled = true;
++#ifdef _WIN32
++    if (j->root) close_stream(&j->stream);
++#endif
 +    if (dep && !dep->waiters.head && dep->coroutine.resume == resume_io)
 +        cancel_job(dep->coroutine.frame);
 +    return true;
@@ -580,7 +715,7 @@ index f7eb50b..29f2641 100644
      for (;;) {
          ZyCallFrame *frame = zy_call_current(&vm->calls);
          vm->ip = frame->ip;
-@@ -140,7 +361,76 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -140,7 +413,76 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
          }
          frame->ip = ins.next;
          size_t arg = ins.argument;
@@ -657,7 +792,7 @@ index f7eb50b..29f2641 100644
          case ZY_BC_LOAD_CONST:
              vm->stack[vm->top++] = module->constants[arg];
              break;
-@@ -160,12 +450,13 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -160,12 +502,13 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
          }
          case ZY_BC_LOAD:
          case ZY_BC_LOAD_GLOBAL: {
@@ -674,7 +809,7 @@ index f7eb50b..29f2641 100644
              break;
          }
          case ZY_BC_STORE: {
-@@ -232,6 +523,10 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -232,6 +575,10 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
              size_t slot = zy_call_leave(&vm->calls);
              vm->stack[slot] = vm->stack[vm->top - 1];
              vm->top = slot + 1;
@@ -685,7 +820,7 @@ index f7eb50b..29f2641 100644
              break;
          }
          case ZY_BC_HALT:
-@@ -246,6 +541,55 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -246,6 +593,55 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
      }
  }
  
@@ -741,7 +876,7 @@ index f7eb50b..29f2641 100644
  bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
                 void *context, ZyExecError *error)
  {
-@@ -258,9 +602,42 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
+@@ -258,9 +654,45 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
      }
      vm->module = module;
      vm->out = out;
@@ -779,6 +914,9 @@ index f7eb50b..29f2641 100644
 +            free(j->vm->stack);
 +            free(j->vm);
 +        }
++#ifdef _WIN32
++        close_stream(&j->stream);
++#endif
 +        free(j->buf);
 +        free(j);
 +    }

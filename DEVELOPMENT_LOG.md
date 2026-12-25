@@ -97,11 +97,21 @@
 
 **Зависимости** — Zaynab — поток токенов и перебор; Yahyo — значения, равенство и хеширование; Ibrohim — хранение элементов.
 
-**Статус шагов 1–3** — запланированы.
+**Статус шагов** — 1: Token API согласован с Zaynab 2026-12-24, общее имя `ZySourceSpan` принято Umed, AST из `c54b8c0` проверен вместе с Lexer; 2: на ревью; 3: контейнеры на C в работе, без подключения к Value, GC, Fault и VM.
+
+**Ожидается** — Ziyodullo: переход диагностики на [ZySourceSpan](include/zyron/source_span.h); Zaynab, Yahyo, Ibrohim: перебор `span` через выходной параметр и ZyValue со статусами OK, DONE, ERROR; Yahyo: перевод `zy_value_item_equal` и `zy_value_item_hash` на статусы, глубина сравнения; Yahyo и Ibrohim: `ZyObject` первым полем GC-объекта коллекции; Ibrohim: подключение GC; Ziyodullo: Fault для неверного индекса и отсутствующего ключа.
+
+**Решение от 2026-12-24** — Firuz подтвердил правила Yahyo: list, vector, map и set сравниваются по содержимому и не могут быть ключами; tuple может быть ключом, если все его элементы хешируются.
+
+**Проверка** — `bash tests/run.sh all all` из корня репозитория.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
-| Записей пока нет | План | Нет результатов | — | — | Ожидает сдачи |
+| 2026-12-24. Шаги 1–2: Lexer — 30 ключевых слов, операторы, литералы, комментарии, INDENT/DEDENT, 9 видов ошибок в INVALID. Отличия от предложения Token API: поля `code` и `error`, раздельные WHOLE и REAL, имя `ZySourceSpan`. Escape-последовательности и UTF-8 внутри text не проверяются | На ревью | `bash tests/run.sh lexer all` — `gcc:14` в Docker (Linux), флаги `-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow`; release и ASan/UBSan: PASS. Через CTest не проверялось | `daf6ebc` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает согласования API |
+| 2026-12-24. Шаг 3: list, tuple, vector, map, set, span — динамический массив, хеш-таблица с открытой адресацией и порядком вставки, индексы с нуля, курсоры перебора. Элементы копируются по байтам, ошибки возвращаются кодом. Value, GC, Fault, срезы и VM не подключены | В работе | `bash tests/run.sh collections all` — `gcc:14` в Docker (Linux), флаги `-std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow`; release и ASan/UBSan: PASS. Через CTest не проверялось | `c740393` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
+| 2026-12-24. Шаг 1: `ZySourceSpan` вынесен в общий заголовок `include/zyron/source_span.h` по предложению Zaynab; в контракте Lexer записано, что поток всегда заканчивается EOF | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Через CTest не проверялось | `349f760` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Предложено Zaynab в переписке; PR ожидает ревью |
+| 2026-12-24. Тесты: проверка утечек не учитывает блоки, выделенные системой до `main` (сбой на Windows нашёл Behruz). Код Lexer и коллекций не менялся | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Случай Windows смоделирован в Linux: с 2 блоками до `main` старые тесты падают, новые проходят. Windows, GCC 16.2.0, `b441c4d`: Behruz сообщил, что `bash tests/run.sh all release` — PASS, а намеренно добавленную утечку тесты находят; sanitize на Windows не запускался | `40166dd` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
+| 2026-12-24. Шаг 3, по запросу Yahyo: `equal` и `hash` возвращают статус, пишут результат через указатель и получают `context` (например, для ограничения глубины); добавлен `ZY_COLL_ERROR`; сравнение содержимого для list, vector, map, set. Несовместимо с прежним `ZyItemType` | На ревью | `bash tests/run.sh all all` — `gcc:14` в Docker (Linux); release и ASan/UBSan: PASS. Отдельно проверено с `ZyValue` из `e19a3e0` через временный адаптер: ключи 1 и 1.0, true, text, NaN, сравнение map. Windows, GCC 16.2.0, `62c858d`: Behruz сообщил, что `bash tests/run.sh all release` — PASS | `95e57bf` | [PR 4](https://github.com/Zaynab09/Our_Language/pull/4) | Ожидает ревью |
 
 ## Zaynab
 

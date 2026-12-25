@@ -68,7 +68,7 @@
 
 ## Ошибки: attempt, rescue, ensure, trigger
 
-Заголовок: [frame.h](../include/zyron/frame.h), пример: [test_unwind.c](../tests/test_unwind.c). Готов только поиск обработчика и закрытие кадров. Узлов AST, компиляции и объекта Fault ещё нет.
+Заголовок: [frame.h](../include/zyron/frame.h), пример: [test_unwind.c](../tests/test_unwind.c). Готов только поиск обработчика и закрытие кадров. Объект Fault есть в `feature/metaclasses` и проверен вместе с этим кодом. Узлов AST и компиляции ещё нет.
 
 Compiler записывает в `ZyFunction` таблицу `handlers`. Строка `ZyHandler`: ошибка в инструкциях `[start, end)` продолжает работу с `target`. Внутренние блоки идут раньше внешних. `depth` — сколько временных значений внешних конструкций сохранить, например итератор цикла.
 
@@ -95,6 +95,6 @@ Compiler записывает в `ZyFunction` таблицу `handlers`. Стр�
 - Umed: узлы `async func` и `await`, поля класса в теле `blueprint`.
 - Zaynab: разрешён ли `seal x` в теле цикла. Сейчас анализатор его принимает.
 - Umed: узлы `attempt`, `rescue`, `ensure`, `trigger`.
-- Ziyodullo: объект Fault. Перехват по типу, имя для ошибки и повторное возбуждение — следующий этап.
+- Zaynab: `trigger` с текстом создаёт `RuntimeError` (предложение Ziyodullo). Перехват по типу, имя для ошибки и повторное возбуждение — следующий этап.
 - Shohrux: `ZY_ERROR` после возобновления можно передать в `zy_call_unwind`. Должен ли `rescue` перехватывать отмену задачи, не решено.
 - Состояния генератора и повторный `next` во время выполнения: Zaynab.

@@ -98,6 +98,30 @@ static void test_blueprints(void)
     expect_error("show(this)\n", ZY_SEMANTIC_UNKNOWN_NAME, "this");
 }
 
+/* The nodes the parser has supported since c6c5b01. */
+static void test_new_nodes(void)
+{
+    /* 12.1 */
+    expect_ok("func divide(a, b):\n    when b == 0:\n        trigger \"Division by zero\"\n"
+              "    give a / b\n\nattempt:\n    show(divide(10, 0))\nrescue:\n"
+              "    show(\"Error\")\nensure:\n    show(\"Finished\")\n");
+    expect_ok("func f():\n    attempt:\n        null\n    ensure:\n"
+              "        cycle i within [1, 2]:\n            stop\n");
+    expect_error("func f():\n    attempt:\n        null\n    ensure:\n        give 1\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "give 1");
+    expect_error("trigger abc\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
+
+    expect_error("a = [1, [abc]]\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
+    /* Changing an element is not a new binding, += on the name is. */
+    expect_ok("seal a = [1]\na[0] += 1\na.b += 1\n");
+    expect_error("a = [1]\na[0] += abc\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
+    expect_error("a[0] += 1\n", ZY_SEMANTIC_UNKNOWN_NAME, "a");
+    expect_error("seal a = 1\na += 1\n", ZY_SEMANTIC_SEALED_REASSIGNED, "a");
+
+    expect_ok("blueprint M:\n    null\nblueprint A(meta=M):\n    null\n");
+    expect_error("blueprint A(meta=M):\n    null\n", ZY_SEMANTIC_UNKNOWN_NAME, "M");
+}
+
 static void test_errors(void)
 {
     expect_error("x = 1\nshow(x + abc)\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
@@ -121,7 +145,8 @@ int main(void)
     test_spec_programs();
     test_functions();
     test_blueprints();
+    test_new_nodes();
     test_errors();
-    puts("parser + semantic: 4 tests passed");
+    puts("parser + semantic: 5 tests passed");
     return 0;
 }

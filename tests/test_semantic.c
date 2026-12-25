@@ -393,6 +393,7 @@ static void test_names(void)
     expect_ok("use math_utils\nshow(math_utils)\n");
     expect_error("func f(a, b, a):\n    give b\n", ZY_SEMANTIC_DUPLICATE_PARAM,
                  "a");
+    expect_ok("task = 1\nshow(cancel(task))\n"); /* used by feature/execution */
     /* A program may reuse a builtin name. */
     assert(analyze("len = 5\nshow(len)\n") == ZY_SEMANTIC_OK);
     assert(same(last(0, "len"), ZY_NAME_GLOBAL, 0));

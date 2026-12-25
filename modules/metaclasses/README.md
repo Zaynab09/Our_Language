@@ -17,10 +17,11 @@ cmake --build modules/metaclasses/build --config Debug
 ctest --test-dir modules/metaclasses/build -C Debug --output-on-failure
 ```
 
-CTest registers thirteen independently runnable suites: diagnostic,
+CTest registers nineteen independently runnable suites: diagnostic,
 diagnostic_boundaries, types, type_boundaries, factory, factory_boundaries,
 value_status, fault_create, fault_trigger, fault_value, type_bridge,
-implicit_conversion, and literal_conversion.
+implicit_conversion, literal_conversion, umed_plain, umed_hooks,
+umed_rollback, umed_foreign, umed_metaclass_compatibility, and umed_status.
 Run only a specific group with:
 
 ```sh
@@ -33,7 +34,7 @@ Static contract checks (Python standard library; no C compiler required):
 python -B -m unittest discover -s modules/metaclasses/tests -p "test_contracts.py" -v
 ```
 
-These seven checks compare the specification, API enum/name mappings and
+These eight checks compare the specification, API enum/name mappings and
 CTest registration. They do not execute C code or replace CTest.
 
 Alternatively, with GCC or Clang available as `cc`:
@@ -164,6 +165,13 @@ not retain borrowed declarations or publish/discard provisional objects.
 The backend, not this module, owns class layouts, namespaces, identifier rules,
 inheritance, MRO, descriptors and allocation. Selected syntax is `blueprint User(meta=Meta):` and constructor `init(this, ...)`. The factory rejects more than one base in v0.1; its list interface reserves future multiple inheritance. The parser and VM must resolve meta= and wire hooks; this prototype does not implement that grammar.
 
+The production bridge in `zyron/umed_adapter.h` delegates actual class
+creation, member definition and MRO to Umed's classes API. It retains the
+input object values and provisional class across native callbacks, releases
+on rollback, and transfers one external reference on success. See
+[UMED_INTEGRATION.md](UMED_INTEGRATION.md) for the native and optional real
+GC/class tests and the remaining VM resolver contract.
+
 ## Integration checklist
 
 | Owner | Contract to review |
@@ -182,7 +190,7 @@ inheritance, MRO, descriptors and allocation. Selected syntax is `blueprint User
 truncation, diagnostic formatting, all 21 type names, all 18 public fault names, source-line carets, known mismatch, deferred
 checks and delegated class ancestry; plain class creation, hook order, invalid
 declarations (including multiple bases), hook rejection, backend failure and rollback after finalization
-failure. The only concrete `ZyClass` definition is a test double. Fault tests use a
+failure. Any local concrete `ZyClass` definition is test-only; production uses Umed's real type. Fault tests use a
 separate mock heap (not a real GC) and exercise creation, trigger and status
 conversion, including deterministic allocation failure.
 

@@ -13,6 +13,9 @@ typedef struct {
 typedef void (*ZyVisit)(ZyGcObject *child, void *context);
 typedef void (*ZyTrace)(const void *data, ZyVisit visit, void *context);
 typedef void (*ZyDrop)(void *data, ZyAllocator allocator);
+ZyAllocator zy_default_allocator(void);
+ZyHeap *zy_heap_create(ZyAllocator allocator);
+void zy_heap_destroy(ZyHeap *heap);
 ZyGcObject *zy_heap_alloc(ZyHeap *heap, size_t bytes, ZyTrace trace, ZyDrop drop);
 void *zy_gc_data(ZyGcObject *object);
 

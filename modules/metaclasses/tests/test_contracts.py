@@ -134,6 +134,22 @@ class ContractTests(unittest.TestCase):
         self.assertNotRegex(protocol, r"\bzy_type_(name|from_name)\b")
         self.assertIn("PRIVATE src/type_adapter.c", cmake)
 
+    def test_umed_adapter_contract(self):
+        cmake = read(MODULE / "CMakeLists.txt")
+        registration = re.search(r"foreach\(umed_case ([^)]+)\)", cmake)
+        self.assertIsNotNone(registration)
+        runner = read(MODULE / "tests/test_umed_adapter.c")
+        cases = re.findall(r'\{"(umed_[a-z_]+)", (test_\w+)\}', runner)
+        self.assertEqual(registration.group(1).split(), [name for name, _ in cases])
+        self.assertEqual(len(cases), 6)
+        source = read(MODULE / "src/umed_adapter.c")
+        for call in ("zy_class_new", "zy_class_define", "zy_gc_retain", "zy_gc_release",
+                     "zy_class_factory_create", "zy_class_mro_at"):
+            self.assertIn(call + "(", source)
+        self.assertNotIn("struct ZyClass {", source)
+        self.assertIn('target_sources(zyron_metaclasses PRIVATE src/umed_adapter.c)', cmake)
+        self.assertIn('ZYRON_REAL_UMED_TEST=1', cmake)
+
 
 if __name__ == "__main__":
     unittest.main()

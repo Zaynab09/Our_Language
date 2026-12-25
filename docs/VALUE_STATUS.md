@@ -19,13 +19,13 @@
 | Часть | Чего ждёт |
 | --- | --- |
 | Проверка типов в анализаторе | Поля типа в AST и разбора аннотаций |
-| Проверка типов во время выполнения | Инструкции в VM. Операции, текст и вывод VM уже использует |
+| Проверка типов в программах `.zy` | Аннотаций в AST и парсере. Инструкция `CHECK_TYPE` в VM готова (PR 6) |
 | `vector[whole]` и другие параметры типов | Отдельного этапа |
 
 ## Как подключить
 
 1. **Память (PR 1) и коллекции (PR 4) уже в `develop`.** Они влиты и в эту ветку, тесты собираются с ними.
-2. **`include/zyron/value.h` есть только здесь.** Behruz удалил свою копию (`a7e4239`), конфликта при слиянии не будет.
+2. **Value тоже в `develop` (PR 7).** Берите `include/zyron/value.h` оттуда, свои копии не нужны.
 3. **Свой объект в куче.** Если он попадает в `ZyValue`, первым полем поставьте `ZyObject` и заполните `kind`. Без этого функции модуля прочитают неверный вид объекта. Заголовок уже есть у ячеек и замыканий (Behruz) и у коллекций (Ibrohim). В `ZyClass` и `ZyInstance` (Umed) его пока нет.
 4. **Коллекции.** Для `ZyValue` создавайте их с `zy_value_item_type()` из `collection.h`. Для `span` используйте `ZySpanObject`.
 5. **Ошибки.** Проверяйте `ZyValueStatus` после каждого вызова. При ошибке результат не записывается.
@@ -57,14 +57,14 @@ bash tests/value/run.sh sanitize
 
 - [x] Zaynab: правила значений, операций, преобразований и ошибок.
 - [x] Zaynab: оставшиеся правила в [VALUE_API.md](VALUE_API.md), утверждены 2026-12-25.
-- [ ] Zaynab: финальное ревью.
+- [x] Zaynab: финальное ревью, модуль принят 2026-12-25.
 - [x] Ibrohim: `ZyObject` в `ZyManagedCollection`.
 - [ ] Ibrohim: замена `zy_gc_value_items()` на `zy_value_item_type()`, чтобы адаптер был один.
 - [x] Behruz: `ZyObject` в `ZyCell` и `ZyClosure`.
-- [ ] Behruz: переход на `ZySourceSpan`.
+- [x] Behruz: переход на `ZySourceSpan` (`bf2be88`).
 - [x] Umed: `ZySourceSpan` в AST.
 - [ ] Umed: тип в присваивании и параметрах, `ZyObject` и `ZyValue` в классах и экземплярах. Виды `ZY_OBJ_CLASS`, `ZY_OBJ_METHOD` и `ZY_OBJ_INSTANCE` готовы.
 - [x] Firuz: правила равенства и хеша, ошибки в `equal` и `hash`.
 - [x] Yusuf: операции, текст и вывод в VM (`d269643`).
-- [ ] Yusuf: инструкция проверки типа в VM. `ZY_VAL_TOO_DEEP` — в `RecursionError`, `ZY_VAL_UNHASHABLE` — в `TypeError`: сейчас оба дают `ValueError`.
+- [x] Yusuf: `CHECK_TYPE`, `RecursionError` и `TypeError` в VM (`89a37d9`, PR 6).
 - [ ] Ziyodullo: перевод `ZyValueStatus` в `fault`, `ZY_VAL_BAD_VALUE` — в `ValueError`.

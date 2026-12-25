@@ -1,6 +1,6 @@
 # ZYRON — Metaclasses and diagnostics (feature prototype)
 
-Owner: Ziyodullo (`feature/metaclasses`). Scope: sections 4, 5, 11, 12 and 16 of [LANGUAGE_SPEC.md](../../docs/LANGUAGE_SPEC.md).
+Owner: Ziyodullo (`feature/metaclasses`). Scope: sections 4, 5, 11, 12 and 16 of [LANGUAGE_SPEC.md](../../docs/LANGUAGE_SPEC.md). Module decisions are documented in [METACLASSES_SPEC.md](../../docs/METACLASSES_SPEC.md).
 
 This is a native C17 module, not a second implementation of the ZYRON
 object model. The external interfaces below are **selected v0.1 contracts pending Team Lead review**; metaclass resolution remains open; numeric annotation conversion follows the approved Value API. The code demonstrates the contracts and

@@ -21,8 +21,8 @@ def section(text, start, end):
 
 class ContractTests(unittest.TestCase):
     def test_fault_names_match_spec(self):
-        spec = section(read(ROOT / "docs/LANGUAGE_SPEC.md"),
-                       "### 12.2 ", "### 12.3 ")
+        spec = section(read(ROOT / "docs/METACLASSES_SPEC.md"),
+                       "## Категории ошибок и диагностика", "## Асинхронные ошибки и отмена")
         documented = re.findall(r"^\| (\w+(?:Error|Iteration)) \|", spec, re.M)
         source = section(read(MODULE / "src/diagnostic.c"),
                          "const char *zy_error_fault_name(", "const char *zy_error_phase_name(")

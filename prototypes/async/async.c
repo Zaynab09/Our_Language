@@ -78,14 +78,34 @@ static void zy_finish(ZyTask *task, ZyTaskState state, ZyResult result)
     }
 }
 
-bool zy_cancel(ZyTask *task)
+static bool detach(ZyTask *task)
 {
     if (!task || (task->state != ZY_READY && task->state != ZY_WAITING)) {
         return false;
     }
     ZyTaskQueue *queue = task->waiting_on ? &task->waiting_on->waiters
                                           : &task->loop->ready;
-    zy_remove(queue, task);
+    if (task->waiting_on || task->state == ZY_READY) zy_remove(queue, task);
+    return true;
+}
+
+bool zy_wake(ZyTask *task)
+{
+    if (!task || task->state != ZY_WAITING || task->waiting_on) return false;
+    zy_schedule(task, (ZyResult){ZY_START, NULL});
+    return true;
+}
+
+bool zy_task_interrupt(ZyTask *task)
+{
+    if (!detach(task)) return false;
+    zy_schedule(task, (ZyResult){ZY_CANCEL, NULL});
+    return true;
+}
+
+bool zy_cancel(ZyTask *task)
+{
+    if (!detach(task)) return false;
     zy_finish(task, ZY_CANCELLED, (ZyResult){ZY_CANCEL, NULL});
     return true;
 }
@@ -116,15 +136,29 @@ static void zy_suspend(ZyTask *task, ZyTask *target)
 
 bool zy_run(ZyEventLoop *loop)
 {
+    do {
+        if (!zy_run_batch(loop, ~0u)) return false;
+    } while (loop->ready.head);
+    return true;
+}
+
+bool zy_run_batch(ZyEventLoop *loop, unsigned budget)
+{
     if (!loop || loop->running) {
         return false;
     }
     loop->running = true;
-    while (loop->ready.head) {
+    while (loop->ready.head && budget--) {
         ZyTask *task = zy_pop(&loop->ready);
         task->state = ZY_RUNNING;
         ZyStep step = task->coroutine.resume(task->coroutine.frame, task->result);
         switch (step.action) {
+        case ZY_PARK:
+            task->state = ZY_WAITING;
+            break;
+        case ZY_ABORT:
+            zy_finish(task, ZY_CANCELLED, (ZyResult){ZY_CANCEL, NULL});
+            break;
         case ZY_YIELD:
             zy_schedule(task, (ZyResult){ZY_START, NULL});
             break;

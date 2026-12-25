@@ -20,7 +20,7 @@ typedef struct {
     const void *payload;
 } ZyResult;
 
-typedef enum { ZY_YIELD, ZY_AWAIT, ZY_RETURN, ZY_THROW } ZyAction;
+typedef enum { ZY_YIELD, ZY_AWAIT, ZY_RETURN, ZY_THROW, ZY_PARK, ZY_ABORT } ZyAction;
 
 typedef struct {
     ZyAction action;
@@ -65,7 +65,13 @@ struct ZyTask {
 
 bool zy_async(ZyEventLoop *loop, ZyTask *task, ZyCoroutine coroutine);
 ZyStep zy_await(ZyTask *target);
+/* Parked tasks resume on external readiness. Interrupt delivers cancellation
+ * to the coroutine so it can unwind before returning ZY_ABORT. */
+bool zy_wake(ZyTask *task);
+bool zy_task_interrupt(ZyTask *task);
 bool zy_cancel(ZyTask *task);
+/* Run at most budget resumptions before polling external sources. */
+bool zy_run_batch(ZyEventLoop *loop, unsigned budget);
 bool zy_run(ZyEventLoop *loop);
 
 #endif

@@ -17,9 +17,46 @@ next instruction and retains the entire call and operand stacks (including
 locals and initialization flags) in a GC-traced task context. Module globals
 are shared. Await is legal at module scope and in async functions. All
 waiters receive the result or error. The loop drains outstanding jobs and
-reports unobserved failures. ASYNC and AWAIT use experimental bytes 43 and
-44 (hex). Use this build for both compile and exec.
+reports unobserved failures. Use this build for both compile and exec
+(experimental opcodes 0x43 through 0x4a).
+
+## Cancellation and cleanup
+
+    async func echo():
+        attempt:
+            line = await read_async()
+            when line != nil:
+                await write_async(line)
+        ensure:
+            show("finished")
+
+    t = echo()
+    await t
+
+cancel(t) requests cooperative cancellation of a ready or waiting task.
+It returns false for repeated requests, running or finished tasks. A task
+cancelled before it starts has no active cleanup blocks. Awaiting a cancelled
+task raises TaskError after its cleanup finishes. Cancellation detaches the
+waiter and cancels a pending I/O dependency if it has no remaining waiters.
+Other child tasks continue independently.
+
+Active ensure blocks run from inner to outer on fallthrough, give, stop,
+skip, errors and cancellation. Cleanup can await. A new error during cleanup
+replaces the previous failure. A cancellation arriving during an already
+running cleanup can interrupt it at await. Control transfers out of cleanup
+via give, stop or skip are rejected at runtime. No rescue syntax yet.
+
+## POSIX streams
+
+read_async() returns a task for one stdin line, excluding LF. The last
+unterminated line is delivered before nil at EOF. write_async(value) writes
+the text representation to the output descriptor without adding LF and
+returns a task for the byte count. Requests are FIFO per stream. The loop
+polls descriptors and handles partial transfers with O_NONBLOCK. Cancellation
+cannot undo transferred bytes. Await writes before mixing them with show,
+which remains synchronous. Cancel unused reads to allow the loop to drain.
+Use pipes or terminals for readiness-based I/O. Regular files may still block.
 
 Limits: 512 simultaneous child tasks. Finished task handles and results
-stay rooted until module exit. No preemption, timers, async I/O, language
-cancellation or ensure unwinding. The synchronous module loader is unchanged.
+stay rooted until module exit. No preemption or timers. The synchronous
+module loader is unchanged.

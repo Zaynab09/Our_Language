@@ -108,3 +108,93 @@ async func f(n):
     give n
 show(await f())
 ZY
+check before_start ok 'true false' <<'ZY'
+async func unused():
+    show("unexpected")
+t = unused()
+show(cancel(t), cancel(t))
+ZY
+check cancelled error 'TaskError: cancelled' <<'ZY'
+t = read_async()
+cancel(t)
+await t
+ZY
+check invalid_cancel error 'cancel requires a task' <<'ZY'
+cancel(42)
+ZY
+check normal ok 'body
+cleanup' <<'ZY'
+attempt:
+    show("body")
+ensure:
+    show("cleanup")
+ZY
+check nested_return ok 'inner
+outer
+answer' <<'ZY'
+async func f():
+    attempt:
+        attempt:
+            give "ans" + "wer"
+        ensure:
+            show("inner")
+    ensure:
+        show("outer")
+show(await f())
+ZY
+check unwind error 'ZeroDivisionError' <<'ZY'
+func fail():
+    give 1 / 0
+async func f():
+    attempt:
+        fail()
+    ensure:
+        await write_async("done")
+await f()
+ZY
+test "$(cat "$tmp/out")" = done
+check stop_cleanup ok 'done' <<'ZY'
+until false:
+    attempt:
+        stop
+    ensure:
+        show("done")
+ZY
+check missing error 'expected ensure' <<'ZY'
+attempt:
+    show(1)
+ZY
+# Keep stdin open without sending any bytes. A blocking read would hang.
+mkfifo "$tmp/pipe"
+exec 8<>"$tmp/pipe"
+cat > "$tmp/cancel.zy" <<'ZY'
+async func worker():
+    attempt:
+        await read_async()
+    ensure:
+        await write_async("clean")
+async func tick():
+    give 1
+t = worker()
+await tick()
+show(cancel(t), cancel(t))
+ZY
+timeout 5 "$bin" run "$tmp/cancel.zy" <&8 > "$tmp/out"
+diff -u <(printf 'true false\nclean') "$tmp/out"
+exec 8>&-
+echo 'PASS cancel_read'
+cat > "$tmp/io.zy" <<'ZY'
+a = read_async()
+b = read_async()
+show(await a, await b)
+show(await read_async())
+show(await write_async("hello"))
+ZY
+"$bin" compile "$tmp/io.zy" -o "$tmp/io.zybc"
+for mode in run exec; do
+    ext=zy
+    if [[ $mode == exec ]]; then ext=zybc; fi
+    printf 'Салом\nмир' | timeout 5 "$bin" "$mode" "$tmp/io.$ext" > "$tmp/out"
+    diff -u <(printf 'Салом мир\nnil\nhello5\n') "$tmp/out"
+done
+echo 'PASS io'

@@ -86,7 +86,8 @@ static ZyValueStatus append_quoted(Buffer *buffer, const char *bytes, size_t len
     ZyValueStatus status = append(buffer, &quote, 1);
     for (size_t i = 0; i < length && status == ZY_VAL_OK; i++) {
         char c = bytes[i];
-        char escaped[2] = {'\\', c == '\n' ? 'n' : c == '\t' ? 't' : c == '\r' ? 'r' : c};
+        char escaped[2] = {'\\', c == '\n' ? 'n' : c == '\t' ? 't' : c == '\r' ? 'r'
+                                  : c == '\0' ? '0' : c};
         bool plain = escaped[1] == c && c != quote && c != '\\';
         status = plain ? append(buffer, &c, 1) : append(buffer, escaped, 2);
     }

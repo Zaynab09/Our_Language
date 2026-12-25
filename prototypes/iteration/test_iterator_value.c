@@ -63,7 +63,7 @@ static void traversal(ZyHeap *heap, ZyGcObject *owner, const ZyValue *expected, 
     /* Keep a via an actual Umed class attribute, b via a native root slot. */
     ZyClass *cls;
     assert(zy_class_new(heap, "Consumer", NULL, 0, &cls) == ZY_CLASS_OK);
-    ZyMember member = {.kind = ZY_MEMBER_VALUE, .value = a.as.object};
+    ZyMember member = {.kind = ZY_MEMBER_VALUE, .value = a};
     assert(zy_class_define(cls, "cursor", member) == ZY_CLASS_OK);
     ZyGcObject *root = zy_class_object(cls);
     assert(zy_gc_add_root(heap, &root) && zy_gc_add_root(heap, &b.as.object));

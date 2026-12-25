@@ -46,13 +46,97 @@ static void zy_check_pool(ZyBytecode *module, size_t live) {
 static void zy_run_ok(ZyBytecode *module, const char *expected) {
     FILE *out = tmpfile();
     ZyExecError error = {0};
-    ZY_CHECK(out && zy_vm_run(module, out, NULL, NULL, &error));
+    ZY_CHECK(out);
+    bool ok = zy_vm_run(module, out, NULL, NULL, &error);
+    if (!ok) fprintf(stderr, "%s at %zu\n", error.message, error.offset);
+    ZY_CHECK(ok);
     rewind(out);
     char bytes[256];
     size_t n = fread(bytes, 1, sizeof bytes, out);
     ZY_CHECK(feof(out) && n == strlen(expected) && !memcmp(bytes, expected, n));
     ZY_CHECK(fclose(out) == 0);
 }
+
+#ifdef ZY_MEMORY_TEST_ASYNC
+static void zy_run_traced(ZyBytecode *module, const char *expected) {
+    ZyProbe counter = {0};
+    ZyProbe *slot = &counter;
+    ZY_CHECK(zy_gc_add_source(module->heap, &slot, zy_probe));
+    size_t live = zy_test_live_blocks();
+    zy_run_ok(module, expected);
+    ZY_CHECK(counter.calls > 0);
+    zy_check_pool(module, live);
+    ZY_CHECK(zy_gc_remove_root(module->heap, &slot));
+}
+
+/* Run in two independent heaps. Drop the compiler's module before reading
+ * the bytecode to expose any ownership accidentally shared by the two. */
+static void zy_round_trip(const char *source, const char *expected) {
+    size_t baseline = zy_test_live_blocks();
+    ZyBytecode *module = zy_compile(source);
+    zy_run_traced(module, expected);
+    FILE *file = tmpfile();
+    ZyExecError error = {0};
+    ZY_CHECK(file && zy_bytecode_write(file, module, &error));
+    zy_bytecode_free(module);
+    ZY_CHECK(zy_test_live_blocks() == baseline);
+    rewind(file);
+    module = zy_bytecode_read(file, &error);
+    ZY_CHECK(fclose(file) == 0);
+    ZY_CHECK(module && zy_gc_collect(module->heap, NULL));
+    zy_run_traced(module, expected);
+    zy_bytecode_free(module);
+    ZY_CHECK(zy_test_live_blocks() == baseline);
+}
+
+static void zy_suspended_roots(void) {
+    /* The suspended generator is the only owner of the cyclic list. */
+    zy_round_trip(
+        "func labels(x):\n"
+        "    ring = [nil, x + \"!\"]\n"
+        "    ring[0] = ring\n"
+        "    emit x\n"
+        "    emit ring[0][1]\n"
+        "async func pause():\n"
+        "    give \"tick\"\n"
+        "stream = labels(\"go\")\n"
+        "show(next(stream))\n"
+        "show(await pause())\n"
+        "show(next(stream))\n", "go\ntick\ngo!\n");
+    /* A closure returned through ensure still owns its captured cell. */
+    zy_round_trip(
+        "async func tick():\n"
+        "    give \"!\"\n"
+        "async func make(label):\n"
+        "    func read():\n"
+        "        give label\n"
+        "    attempt:\n"
+        "        trigger label + \"?\"\n"
+        "    rescue:\n"
+        "        label = label + await tick()\n"
+        "        give read\n"
+        "    ensure:\n"
+        "        label = label + await tick()\n"
+        "saved = await make(\"ok\")\n"
+        "show(saved())\n", "ok!!\n");
+    /* A task cancelled while suspended must execute cleanup exactly once. */
+    zy_round_trip(
+        "async func step():\n"
+        "    give \"done\"\n"
+        "async func wait_for_step():\n"
+        "    data = \"still\" + \" here\"\n"
+        "    attempt:\n"
+        "        await step()\n"
+        "    rescue:\n"
+        "        give data\n"
+        "    ensure:\n"
+        "        show(await step())\n"
+        "job = wait_for_step()\n"
+        "await step()\n"
+        "cancel(job)\n"
+        "show(await job)\n", "done\nstill here\n");
+}
+#endif
 
 static void zy_active_frames(void) {
     /* Force stack growth. Each caller needs its own heap string after return. */
@@ -134,6 +218,10 @@ int main(void) {
     ZY_CHECK(zy_test_live_blocks() == 0);
     zy_error_exit();
     ZY_CHECK(zy_test_live_blocks() == 0);
+#ifdef ZY_MEMORY_TEST_ASYNC
+    zy_suspended_roots();
+    puts("VM GC: cyclic generator, captured cell, cancellation passed from source and bytecode");
+#endif
     size_t failures = zy_allocation_failures();
     ZY_CHECK(zy_test_live_blocks() == 0);
     printf("VM GC: recursion, retry, runtime error, %zu allocation failures, zero live blocks\n",

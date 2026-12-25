@@ -49,6 +49,79 @@ expect_output 30 run "$tmp/assign.zy"
 "$zyron" compile "$tmp/assign.zy"
 expect_output 30 exec "$tmp/assign.zybc"
 
+# An inherited hook sets a class attribute. A failing hook preserves the
+# original binding and transfers control to the declaration's rescue.
+cat > "$tmp/meta.zy" <<'ZY'
+blueprint Meta:
+    func before_create(this, name):
+        when name == "Bad":
+            trigger "rejected"
+    func after_create(this, cls):
+        cls.ready = true
+blueprint User(meta=Meta):
+    null
+blueprint Admin(User):
+    null
+Bad = "unchanged"
+attempt:
+    blueprint Bad(User):
+        null
+rescue:
+    show(User.ready, Admin.ready, Bad)
+ensure:
+    show("finished")
+ZY
+expect_output 'true true unchanged
+finished' run "$tmp/meta.zy"
+"$zyron" compile "$tmp/meta.zy"
+rm "$tmp/meta.zy"
+expect_output 'true true unchanged
+finished' exec "$tmp/meta.zybc"
+"$zyron" disasm "$tmp/meta.zybc" > "$tmp/listing"
+grep -Eq 'BUILD_CLASS +2 +; members=0, meta$' "$tmp/listing"
+for opcode in GET_ATTR SET_ATTR ATTEMPT TRIGGER; do
+    grep -Eq "(^|[[:space:]])$opcode([[:space:]]|$)" "$tmp/listing"
+done
+
+cat > "$tmp/trace.zy" <<'ZY'
+func fail():
+    give 1 / 0
+blueprint Meta:
+    func after_create(this, cls):
+        fail()
+blueprint User(meta=Meta):
+    null
+ZY
+"$zyron" compile "$tmp/trace.zy"
+rm "$tmp/trace.zy"
+expect_error 'ZeroDivisionError' exec "$tmp/trace.zybc"
+grep -Fq 'at fail+' "$tmp/error"
+grep -Fq 'at after_create+' "$tmp/error"
+grep -Fq 'blueprint User at 6:11' "$tmp/error"
+
+# A rescued failure inside a hook must not leave a failed module cached
+# or active. The next import must run it again, from the caller's directory.
+mkdir "$tmp/hooks"
+printf 'show("loading")\ntrigger "broken"\n' > "$tmp/hooks/broken.zy"
+cat > "$tmp/retry.zy" <<'ZY'
+blueprint Meta:
+    func before_create(this, name):
+        use broken
+attempt:
+    blueprint User(meta=Meta):
+        null
+rescue:
+    show("caught")
+attempt:
+    use broken
+rescue:
+    show("retried")
+ZY
+expect_output 'loading
+caught
+loading
+retried' run "$tmp/retry.zy" -I "$tmp/hooks"
+
 cat > "$tmp/main.zy" <<'ZY'
 func add(x, y):
     give x + y
@@ -95,6 +168,10 @@ true true'
 expect_output "$expected" run "$tmp/main.zy" -I "$tmp/lib"
 "$zyron" compile "$tmp/main.zy"
 expect_output "$expected" exec "$tmp/main.zybc" -I "$tmp/lib"
+
+printf 'null\n' > "$tmp/math_utils.zy"
+printf 'use math_utils\nshow(math_utils.square(5))\n' > "$tmp/main.zy"
+expect_error 'module exports' run "$tmp/main.zy"
 
 printf 'use missing\n' > "$tmp/main.zy"
 expect_error "ImportError: module 'missing' not found" run "$tmp/main.zy"

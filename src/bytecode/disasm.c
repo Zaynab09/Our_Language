@@ -78,9 +78,14 @@ bool zy_disassemble(FILE *out, ZyBytecode *module, ZyExecError *error)
             const ZyOpcodeInfo *info = &zy_opcodes[ins.op];
             if (info->width) fprintf(out, "%04zu  %-14s %" PRIu32, ip, info->name, ins.argument);
             else fprintf(out, "%04zu  %s", ip, info->name);
-            if (ins.op == ZY_BC_LOAD_CONST || ins.op == ZY_BC_IMPORT) {
+            if (ins.op == ZY_BC_LOAD_CONST || ins.op == ZY_BC_IMPORT ||
+                ins.op == ZY_BC_GET_ATTR || ins.op == ZY_BC_SET_ATTR) {
                 fputs("  ; ", out);
                 constant(out, module->constants[ins.argument]);
+            } else if (ins.op == ZY_BC_BUILD_CLASS) {
+                fprintf(out, "  ; members=%" PRIu32 "%s%s", ins.argument >> ZY_CLASS_SHIFT,
+                        (ins.argument & ZY_CLASS_BASE) ? ", base" : "",
+                        (ins.argument & ZY_CLASS_META) ? ", meta" : "");
             } else if (ins.op == ZY_BC_LOAD_FUNC) {
                 fputs("  ; ", out);
                 function_name(out, &module->chunks[ins.argument].fn);

@@ -14,6 +14,14 @@ typedef enum {
 #undef ZY_UNARY_OP
 } ZyOpcode;
 
+enum { ZY_CLASS_BASE = 1, ZY_CLASS_META = 2, ZY_CLASS_SHIFT = 2 };
+
+static inline size_t zy_class_operands(uint32_t argument)
+{
+    return 2u * (argument >> ZY_CLASS_SHIFT) + ((argument & ZY_CLASS_BASE) != 0) +
+           ((argument & ZY_CLASS_META) != 0);
+}
+
 typedef struct {
     const char *name;
     uint8_t width, pops, pushes;

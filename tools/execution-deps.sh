@@ -20,8 +20,12 @@ extract() {
 }
 
 extract iteration ffaf3c5c12b3bacf2581ce48ed25cb8722236f48 prototypes/parser
-extract classes c54b8c01f87bb8334eab1f58971d206586b15966 prototypes/ast
-extract functions-closures 23e3e1a4dc5308ab7b6528128ecdd0be475cc206 include src tests/integration/test_parser_semantic.c
+# Only the generated snapshot needs this bridge while the shared parser
+# catches up to the new AST fields for meta=, attempt/rescue/ensure and trigger.
+git apply --directory="$stage/tree" tools/execution-parser.patch
+extract classes 9416ed0c8039b3286377d530bd9994f1d732f177 prototypes/ast prototypes/classes
+extract functions-closures 987f75ce86a6ebcba6bea8f5940f7fd528c15776 include src tests/integration/test_parser_semantic.c
+extract metaclasses ac8e1829e31df27595ca489f0eef8f2d8244506b modules/metaclasses/include modules/metaclasses/src
 # Value landed in develop at a025641b323f95cdca3fba5da73979317a3ddc6c.
 # Build it from src/runtime so the VM always uses the matching local headers.
 

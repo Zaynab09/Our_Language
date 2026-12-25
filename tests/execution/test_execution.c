@@ -206,7 +206,13 @@ int main(void)
     compile_error("stop\n", "outside loop");
     compile_error("skip\n", "outside loop");
     compile_error("emit 1\n", "outside function");
-    compile_error("use math_utils\nshow(math_utils.square(5))\n", "unsupported");
+    compile_error("blueprint User(meta=Unknown):\n    null\n", "NameError");
+    compile_error("blueprint Meta:\n    null\nblueprint X(meta=Meta, meta=Meta):\n    null\n",
+                  "SyntaxError");
+    compile_error("blueprint A:\n    null\nblueprint B(A, A):\n    null\n", "one base");
+    compile_error("func f():\n    attempt:\n        null\n    ensure:\n        give 1\n",
+                  "cannot leave ensure");
+    compile_error("attempt:\n    null\nshow(1)\n", "expected rescue or ensure");
     compile_error("show(\"\\q\")\n", "unknown escape");
     compile_error("show(9223372036854775808)\n", "out of range");
     compile_error("show(1 + )\n", "SyntaxError");
@@ -216,6 +222,7 @@ int main(void)
     runtime_error("show(x)\nx = nil\n", "uninitialized");
     runtime_error("func f(a):\n    give a\nf()\n", "expects 1");
     runtime_error("x = 42\nx()\n", "not callable");
+    runtime_error("x = 42\nshow(x.square)\n", "TypeError");
     runtime_error("show(9223372036854775807 + 1)\n", "OverflowError");
     runtime_error("show(1 / 0)\n", "ZeroDivisionError");
     runtime_error("show(1 shl 64)\n", "shift outside");

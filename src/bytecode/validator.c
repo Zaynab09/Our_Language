@@ -20,8 +20,8 @@ static bool valid_constant(ZyValue value)
     }
 }
 
-/* IMPORT takes a single module identifier, never a path or a C string prefix. */
-static bool module_name(ZyValue value)
+/* Module and attribute names must be identifiers, not paths or C string prefixes. */
+static bool identifier(ZyValue value)
 {
     if (!zy_is_text(value)) return false;
     const ZyText *text = zy_text_view(value);
@@ -50,7 +50,14 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
     case ZY_BC_LOAD_FUNC:
         return arg > 0 && arg < module->chunk_count;
     case ZY_BC_IMPORT:
-        return arg < module->constant_count && module_name(module->constants[arg]);
+    case ZY_BC_GET_ATTR:
+    case ZY_BC_SET_ATTR:
+        return arg < module->constant_count && identifier(module->constants[arg]);
+    case ZY_BC_BUILD_CLASS:
+        return zy_class_operands(ins.argument) + zy_opcodes[ins.op].pops
+               <= ZY_EXEC_MAX_SLOTS - 1 - locals;
+    case ZY_BC_ATTEMPT:
+        return arg > ins.next;
     case ZY_BC_CALL:
         /* Caller frame, its locals, then the callee followed by arguments. */
         return arg < ZY_EXEC_MAX_SLOTS - 1 - locals;
@@ -70,10 +77,11 @@ static bool invalid(const ZyChunk *chunk, size_t ip, ZyExecError *error, const c
 
 /* During the structural pass a zero marks an operand byte and UINT32_MAX
  * marks an instruction start. Check all code, even after an early RETURN. */
-static bool layout(const ZyBytecode *module, size_t index, uint32_t *depths,
+static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
                    size_t *branches, ZyExecError *error)
 {
-    const ZyChunk *chunk = &module->chunks[index];
+    ZyChunk *chunk = &module->chunks[index];
+    chunk->rescue_count = 0;
     ZyInstruction ins;
     for (size_t ip = 0; ip < chunk->size; ip = ins.next) {
         if (!zy_decode(chunk, ip, &ins)) {
@@ -83,20 +91,13 @@ static bool layout(const ZyBytecode *module, size_t index, uint32_t *depths,
             return zy_exec_error(error, ip, "BytecodeError: invalid %s in %.100s+%zu",
                                  zy_opcodes[ins.op].name, chunk->fn.name, ip);
         }
-        if (ins.next == chunk->size && ins.op != ZY_BC_RETURN &&
+        if (ins.next == chunk->size && ins.op != ZY_BC_RETURN && ins.op != ZY_BC_TRIGGER &&
             ins.op != ZY_BC_HALT && ins.op != ZY_BC_JUMP) {
             return invalid(chunk, ip, error, "execution falls off end of code");
         }
         depths[ip] = UINT32_MAX;
         if (ins.op == ZY_BC_JUMP_IF_FALSE) (*branches)++;
-    }
-    /* All forward targets have boundaries now. */
-    for (size_t ip = 0; ip < chunk->size; ip = ins.next) {
-        zy_decode(chunk, ip, &ins);
-        if ((ins.op == ZY_BC_JUMP || ins.op == ZY_BC_JUMP_IF_FALSE) &&
-            (ins.argument >= chunk->size || !depths[ins.argument])) {
-            return invalid(chunk, ip, error, "jump outside code or into an operand");
-        }
+        if (ins.op == ZY_BC_ATTEMPT) chunk->rescue_count++;
     }
     return true;
 }
@@ -105,33 +106,49 @@ typedef struct {
     uint32_t pc, depth;
 } Path;
 
-/* Visit each reachable instruction once. Follow one edge directly and save
- * only the alternative of each conditional branch, including loop backedges. */
+/* Visit each reachable instruction once, including each rescue entry. */
 static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *error)
 {
     size_t limit = ZY_EXEC_MAX_SLOTS - 1 - chunk->fn.local_count;
-    size_t count = 1;
-    pending[0] = (Path){0, 0};
+    size_t count = 0;
+    /* The VM builds handlers from the whole chunk. Even if an ATTEMPT is
+     * skipped, its rescue target must be safe with one Fault on the stack. */
+    for (size_t ip = 0; ip < chunk->size;) {
+        ZyInstruction ins;
+        zy_decode(chunk, ip, &ins);
+        if ((ins.op == ZY_BC_JUMP || ins.op == ZY_BC_JUMP_IF_FALSE || ins.op == ZY_BC_ATTEMPT) &&
+            (ins.argument >= chunk->size || !depths[ins.argument])) {
+            return invalid(chunk, ip, error, "jump outside code or into an operand");
+        }
+        if (ins.op == ZY_BC_ATTEMPT) pending[count++] = (Path){ins.argument, 1};
+        ip = ins.next;
+    }
+    pending[count++] = (Path){0, 0};
     chunk->max_stack = 0;
     while (count) {
         Path path = pending[--count];
         size_t ip = path.pc;
         size_t depth = path.depth;
         while (depths[ip] == UINT32_MAX) {
+            if (depth > limit) return invalid(chunk, ip, error, "stack limit exceeded");
+            if (depth > chunk->max_stack) chunk->max_stack = depth;
             depths[ip] = (uint32_t)depth;
             ZyInstruction ins;
             zy_decode(chunk, ip, &ins);
             const ZyOpcodeInfo *info = &zy_opcodes[ins.op];
             size_t pops = info->pops;
             if (ins.op == ZY_BC_CALL) pops += ins.argument;
+            if (ins.op == ZY_BC_BUILD_CLASS) pops += zy_class_operands(ins.argument);
             if (depth < pops) return invalid(chunk, ip, error, "stack underflow");
+            if (ins.op == ZY_BC_TRIGGER) break;
+            if (ins.op == ZY_BC_ATTEMPT && depth != 0) {
+                return invalid(chunk, ip, error, "attempt requires an empty stack");
+            }
             if (ins.op == ZY_BC_RETURN || ins.op == ZY_BC_HALT) {
                 if (depth != pops) return invalid(chunk, ip, error, "extra values at exit");
                 break;
             }
             depth = depth - pops + info->pushes;
-            if (depth > limit) return invalid(chunk, ip, error, "stack limit exceeded");
-            if (depth > chunk->max_stack) chunk->max_stack = depth;
             if (ins.op == ZY_BC_JUMP_IF_FALSE) {
                 pending[count++] = (Path){ins.argument, (uint32_t)depth};
             }
@@ -171,7 +188,7 @@ bool zy_validate(ZyBytecode *module, ZyExecError *error)
         size_t branches = 0;
         bool ok = layout(module, i, depths, &branches, error);
         if (ok) {
-            Path *pending = malloc((branches + 1) * sizeof *pending);
+            Path *pending = malloc((branches + chunk->rescue_count + 1) * sizeof *pending);
             ok = pending ? flow(chunk, depths, pending, error)
                          : zy_exec_error(error, 0, "MemoryError: validation paths");
             free(pending);

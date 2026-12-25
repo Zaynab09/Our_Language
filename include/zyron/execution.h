@@ -29,6 +29,7 @@ typedef struct {
     uint8_t *code;
     size_t size, capacity;
     size_t max_stack; /* temporary slots, computed by the validator */
+    size_t rescue_count; /* ATTEMPT instructions, computed by the validator */
 } ZyChunk;
 
 typedef struct {

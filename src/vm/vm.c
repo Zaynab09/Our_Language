@@ -1,8 +1,9 @@
-#include "zyron/bytecode.h"
-#include "zyron/closure.h"
+#include "vm_internal.h"
 #include "memory/gc.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifndef ZY_EXEC_GC_BUDGET
 #define ZY_EXEC_GC_BUDGET 65536u
@@ -10,23 +11,11 @@
 
 static const ZyFunction builtin_show = {.name = "show"};
 
-typedef struct {
-    ZyBytecode *module;
-    ZyCallStack calls;
-    ZyValue *stack;
-    size_t top, capacity;
-    bool initialized[ZY_EXEC_MAX_SLOTS]; /* only checked for locals, nil is a value */
-    ZyGcObject *show;
-    ZyGcObject *imports[ZY_EXEC_MAX_MODULES];
-    FILE *out;
-    ZyExecError *error;
-    size_t ip;
-} VM;
-
 static void trace_stack(const void *source, ZyVisit visit, void *context)
 {
     const VM *vm = source;
     if (vm->show) visit(vm->show, context);
+    if (vm->fault.tag == ZY_VALUE_OBJECT) visit(vm->fault.as.object, context);
     for (size_t i = 0; i < ZY_EXEC_MAX_MODULES; i++) {
         if (vm->imports[i]) visit(vm->imports[i], context);
     }
@@ -36,21 +25,58 @@ static void trace_stack(const void *source, ZyVisit visit, void *context)
     }
 }
 
+/* A hook may have already raised a fault. Preserve the same object while
+ * the adapter rolls back the class and the VM searches for a rescue. */
+bool zy_vm_raise(VM *vm, const ZyError *diagnostic)
+{
+    const char *name = zy_error_fault_name(diagnostic->code);
+    if (name && !zy_fault_view(vm->fault)) {
+        if (zy_fault_new(vm->module->heap, diagnostic, &vm->fault) != ZY_FAULT_OK)
+            return zy_exec_error(vm->error, vm->ip, "MemoryError: allocating fault");
+    }
+    return zy_exec_error(vm->error, vm->ip, "%s: %s",
+                         name ? name : "InternalError", diagnostic->message);
+}
+
+bool zy_vm_error(VM *vm, ZyErrorCode code, const char *format, ...)
+{
+    ZyError diagnostic = {.code = code, .phase = ZY_PHASE_RUNTIME};
+    va_list args;
+    va_start(args, format);
+    vsnprintf(diagnostic.message, sizeof diagnostic.message, format, args);
+    va_end(args);
+    return zy_vm_raise(vm, &diagnostic);
+}
+
+static bool trigger(VM *vm)
+{
+    ZyFaultStatus status = zy_fault_from_trigger(vm->module->heap, vm->stack[vm->top - 1],
+                                                 (ZyDiagnosticSpan){0}, &vm->fault);
+    if (status == ZY_FAULT_BAD_OPERAND)
+        return zy_vm_error(vm, ZY_ERROR_TYPE, "trigger expects text or a fault");
+    if (status != ZY_FAULT_OK)
+        return zy_exec_error(vm->error, vm->ip, "MemoryError: allocating fault");
+    return zy_vm_raise(vm, &zy_fault_view(vm->fault)->diagnostic);
+}
+
 static bool value_error(VM *vm, ZyValueStatus status)
 {
+    ZyError diagnostic;
+    ZyFaultStatus result = zy_fault_from_value_status(vm->module->heap, status,
+                                                      (ZyDiagnosticSpan){0}, &vm->fault,
+                                                      &diagnostic);
+    if (result == ZY_FAULT_OOM)
+        return zy_exec_error(vm->error, vm->ip, "MemoryError: allocating fault");
+    if (result != ZY_FAULT_OK)
+        return zy_exec_error(vm->error, vm->ip, "InternalError: %s", diagnostic.message);
     return zy_exec_error(vm->error, vm->ip, "%s in %.100s+%zu", zy_exec_value_message(status),
                          zy_call_current(&vm->calls)->function->name, vm->ip);
 }
 
-/* Reserve the validated high-water mark once per call. All frame references
- * are indices, so growth cannot invalidate an enclosing frame. */
-static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
+static bool reserve(VM *vm, size_t need)
 {
-    const ZyFunction *fn = &chunk->fn;
-    size_t base = vm->top - argc;
-    size_t need = base + fn->local_count + chunk->max_stack;
     if (need > ZY_EXEC_MAX_SLOTS) {
-        return zy_exec_error(vm->error, vm->ip, "StackError: operand stack limit");
+        return zy_vm_error(vm, ZY_ERROR_RECURSION, "operand stack limit");
     }
     if (need > vm->capacity) {
         size_t cap = vm->capacity ? vm->capacity : 64;
@@ -60,12 +86,22 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
         vm->stack = stack;
         vm->capacity = cap;
     }
+    return true;
+}
+
+/* Reserve the validated high-water mark once per call. All frame references
+ * are indices, so growth cannot invalidate an enclosing frame. */
+static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
+{
+    const ZyFunction *fn = &chunk->fn;
+    size_t base = vm->top - argc;
+    if (!reserve(vm, base + fn->local_count + chunk->max_stack)) return false;
     switch (zy_call_enter(&vm->calls, fn, argc, &vm->top)) {
     case ZY_CALL_BAD_ARGC:
-        return zy_exec_error(vm->error, vm->ip, "TypeError: %.100s expects %zu arguments, got %zu",
-                             fn->name, fn->arity, argc);
+        return zy_vm_error(vm, ZY_ERROR_TYPE, "%.100s expects %zu arguments, got %zu",
+                           fn->name, fn->arity, argc);
     case ZY_CALL_TOO_DEEP:
-        return zy_exec_error(vm->error, vm->ip, "RecursionError: call stack limit");
+        return zy_vm_error(vm, ZY_ERROR_RECURSION, "call stack limit");
     case ZY_CALL_OK:
         break;
     }
@@ -81,7 +117,7 @@ static bool call(VM *vm, size_t argc)
     size_t slot = vm->top - argc - 1;
     ZyValue value = vm->stack[slot];
     if (value.tag != ZY_VALUE_OBJECT || zy_object_kind(value) != ZY_OBJ_CALLABLE) {
-        return zy_exec_error(vm->error, vm->ip, "TypeError: value is not callable");
+        return zy_vm_error(vm, ZY_ERROR_TYPE, "value is not callable");
     }
     const ZyClosure *closure = zy_gc_data(value.as.object);
     if (closure->function != &builtin_show) {
@@ -120,17 +156,14 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
     return true;
 }
 
-static bool execute(VM *vm, ZyImport import_module, void *context)
+static bool execute(VM *vm, size_t first)
 {
     ZyBytecode *module = vm->module;
-    vm->top = 1; /* module has a callee slot too */
-    if (!enter(vm, &module->chunks[0], 0)) return false;
-    vm->stack[0] = zy_nil();
     for (;;) {
         ZyCallFrame *frame = zy_call_current(&vm->calls);
         vm->ip = frame->ip;
-        /* No GC inside an instruction. At this point every live value is
-         * in the pool, a registered root or the published stack prefix. */
+        /* Hook callbacks re-enter this loop. The adapter holds provisional
+         * objects and all live VM operands are in the traced stack prefix. */
         if (!zy_gc_safepoint(module->heap, ZY_EXEC_GC_BUDGET, NULL)) {
             return zy_exec_error(vm->error, vm->ip, "MemoryError: GC failed");
         }
@@ -141,6 +174,18 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
         frame->ip = ins.next;
         size_t arg = ins.argument;
         switch (ins.op) {
+        case ZY_BC_ATTEMPT: /* Handlers are indexed once before execution. */
+            break;
+        case ZY_BC_TRIGGER:
+            return trigger(vm);
+        case ZY_BC_BUILD_CLASS:
+            if (!zy_vm_blueprint(vm, ins.argument)) return false;
+            break;
+        case ZY_BC_GET_ATTR:
+        case ZY_BC_SET_ATTR:
+            if (!zy_vm_attribute(vm, ins.op, zy_text_view(module->constants[arg])->bytes))
+                return false;
+            break;
         case ZY_BC_LOAD_CONST:
             vm->stack[vm->top++] = module->constants[arg];
             break;
@@ -150,9 +195,9 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
             ZyValue result;
             ZyValueStatus status = zy_type_coerce(expected, *top, &result);
             if (status == ZY_VAL_BAD_TYPE) {
-                return zy_exec_error(vm->error, vm->ip, "TypeError: expected %s, got %s in %.100s+%zu",
-                                     zy_type_name(expected), zy_type_name(zy_value_type(*top)),
-                                     frame->function->name, vm->ip);
+                return zy_vm_error(vm, ZY_ERROR_TYPE, "expected %s, got %s in %.100s+%zu",
+                                   zy_type_name(expected), zy_type_name(zy_value_type(*top)),
+                                   frame->function->name, vm->ip);
             }
             if (status != ZY_VAL_OK) return value_error(vm, status);
             *top = result;
@@ -162,8 +207,8 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
         case ZY_BC_LOAD_GLOBAL: {
             size_t slot = (ins.op == ZY_BC_LOAD ? frame->base : vm->calls.frames[0].base) + arg;
             if (!vm->initialized[slot]) {
-                return zy_exec_error(vm->error, vm->ip, "NameError: uninitialized slot %zu in %.100s",
-                                     arg, frame->function->name);
+                return zy_vm_error(vm, ZY_ERROR_NAME, "uninitialized slot %zu in %.100s",
+                                   arg, frame->function->name);
             }
             vm->stack[vm->top++] = vm->stack[slot];
             break;
@@ -177,7 +222,7 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
         case ZY_BC_LOAD_FUNC:
         case ZY_BC_LOAD_SHOW: {
             bool show = ins.op == ZY_BC_LOAD_SHOW;
-            const ZyFunction *fn = show ? &builtin_show : &module->chunks[arg].fn;
+            const ZyFunction *fn = show ? &builtin_show : &vm->chunks[arg].fn;
             ZyGcObject *object = show ? vm->show : NULL;
             if (!object) object = zy_closure_new(module->heap, fn, NULL, 0, NULL, NULL);
             if (!object) return value_error(vm, ZY_VAL_OOM);
@@ -187,11 +232,18 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
         }
         case ZY_BC_IMPORT: {
             const char *name = zy_text_view(module->constants[arg])->bytes;
-            if (!import_module) {
-                return zy_exec_error(vm->error, vm->ip, "ImportError: no loader for %s", name);
+            if (!vm->import_module) {
+                return zy_vm_error(vm, ZY_ERROR_MODULE, "no loader for %s", name);
             }
             size_t id = ZY_EXEC_MAX_MODULES;
-            if (!import_module(context, name, &id, vm->error)) return false;
+            ZyExecError failure = {0};
+            if (!vm->import_module(vm->import_context, name, &id, &failure)) {
+                /* A child VM has its own heap. Only copy the diagnostic. */
+                const char *message = failure.message;
+                const char prefix[] = "ImportError: ";
+                if (!strncmp(message, prefix, sizeof prefix - 1)) message += sizeof prefix - 1;
+                return zy_vm_error(vm, ZY_ERROR_MODULE, "%s", *message ? message : name);
+            }
             if (id >= ZY_EXEC_MAX_MODULES) {
                 return zy_exec_error(vm->error, vm->ip, "ImportError: invalid module ID");
             }
@@ -232,6 +284,7 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
             size_t slot = zy_call_leave(&vm->calls);
             vm->stack[slot] = vm->stack[vm->top - 1];
             vm->top = slot + 1;
+            if (vm->calls.count == first) return true;
             break;
         }
         case ZY_BC_HALT:
@@ -244,6 +297,95 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
             break;
         }
     }
+}
+
+/* Save the relevant frames before returning to native code. An enclosing
+ * rescue clears the diagnostic, while the Fault itself stays unchanged. */
+static void append_frames(VM *vm, size_t first)
+{
+    if (!vm->error) return;
+    char *text = vm->error->message;
+    size_t used = strlen(text);
+    for (size_t i = vm->calls.count; i > first; i--) {
+        const ZyCallFrame *frame = &vm->calls.frames[i - 1];
+        size_t left = sizeof vm->error->message - used;
+        int n = snprintf(text + used, left, "\n  at %.100s+%zu",
+                         frame->function->name, frame->ip);
+        if (n < 0 || (size_t)n >= left) break;
+        used += (size_t)n;
+    }
+}
+
+/* At a native hook boundary, return to the factory first. Only the outer
+ * invocation may unwind the declaration after cleanup has completed. */
+static bool run_frames(VM *vm, size_t first)
+{
+    while (!execute(vm, first)) {
+        if (!zy_fault_view(vm->fault) || !zy_call_unwind(&vm->calls, first, &vm->top)) {
+            append_frames(vm, first);
+            return false;
+        }
+        vm->stack[vm->top++] = vm->fault;
+        vm->fault = zy_nil();
+        if (vm->error) *vm->error = (ZyExecError){0};
+    }
+    return true;
+}
+
+bool zy_vm_hook(VM *vm, ZyValue method, ZyValue receiver, ZyValue argument)
+{
+    /* Ordinary calls are iterative. Hooks re-enter C via the factory. */
+    if (vm->hook_depth >= 32)
+        return zy_vm_error(vm, ZY_ERROR_RECURSION, "metaclass hook nesting limit");
+    size_t first = vm->calls.count, top = vm->top, ip = vm->ip;
+    if (!reserve(vm, top + 3)) return false;
+    vm->stack[vm->top++] = method;
+    vm->stack[vm->top++] = receiver;
+    vm->stack[vm->top++] = argument;
+    vm->hook_depth++;
+    bool ok = call(vm, 2) && run_frames(vm, first);
+    vm->hook_depth--;
+    vm->calls.count = first;
+    vm->top = top;
+    vm->ip = ip;
+    return ok;
+}
+
+/* Derive the handler tables from validated code, including after a .zybc
+ * round trip. Keep them private to this run. Later starts are searched first
+ * so an inner rescue wins over the block containing it. */
+static bool prepare_frames(VM *vm)
+{
+    ZyBytecode *module = vm->module;
+    size_t count = 0;
+    for (size_t i = 0; i < module->chunk_count; i++) count += module->chunks[i].rescue_count;
+    if (!count) {
+        vm->chunks = module->chunks;
+        return true;
+    }
+    vm->chunks = malloc(module->chunk_count * sizeof *vm->chunks);
+    vm->handlers = malloc(count * sizeof *vm->handlers);
+    if (!vm->chunks || !vm->handlers) {
+        zy_exec_error(vm->error, 0, "MemoryError: rescue table");
+        return false;
+    }
+    memcpy(vm->chunks, module->chunks, module->chunk_count * sizeof *vm->chunks);
+    for (size_t i = 0; i < module->chunk_count; i++) {
+        ZyChunk *chunk = &vm->chunks[i];
+        if (!chunk->rescue_count) continue;
+        ZyInstruction ins;
+        for (size_t ip = 0; ip < chunk->size; ip = ins.next) {
+            zy_decode(chunk, ip, &ins);
+            if (ins.op == ZY_BC_ATTEMPT) {
+                vm->handlers[--count] = (ZyHandler){
+                    .start = ins.next, .end = ins.argument, .target = ins.argument
+                };
+            }
+        }
+        chunk->fn.handlers = vm->handlers + count;
+        chunk->fn.handler_count = chunk->rescue_count;
+    }
+    return true;
 }
 
 bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
@@ -259,8 +401,17 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
     vm->module = module;
     vm->out = out;
     vm->error = error;
-    bool ok = execute(vm, import_module, context);
+    vm->import_module = import_module;
+    vm->import_context = context;
+    vm->top = 1; /* The module has a callee slot too. */
+    bool ok = prepare_frames(vm) && enter(vm, &vm->chunks[0], 0);
+    if (ok) {
+        vm->stack[0] = zy_nil();
+        ok = run_frames(vm, 0);
+    }
     zy_gc_remove_root(module->heap, vm);
+    if (vm->chunks != module->chunks) free(vm->chunks);
+    free(vm->handlers);
     free(vm->stack);
     free(vm);
     return ok;

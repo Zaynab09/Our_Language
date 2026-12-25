@@ -28,7 +28,8 @@ const ZyAstNode *zy_parse_source(ZyAstArena *arena, const char *source,
         zy_exec_error(error, 0, "SyntaxError: missing or oversized input");
         return NULL;
     }
-    ZySource input = {.bytes = source, .length = length};
+    /* A standalone module has one source. ID zero means unknown. */
+    ZySource input = {.bytes = source, .length = length, .file_id = 1};
     ZyParseResult result = zy_parse_program(input, arena);
     if (result.root) return result.root;
 

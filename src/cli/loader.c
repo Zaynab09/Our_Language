@@ -101,8 +101,7 @@ bool zy_set_module_origin(ZyBytecode *module, const char *source, const char *ou
     return true;
 }
 
-/* Each run owns its cache. Entries stay active until their VM returns.
- * A failed import aborts the whole run, so it can never be reused. */
+/* Cache only successful imports. A rescued failure may be retried. */
 enum { MAX_DEPTH = 32 };
 typedef struct {
     const char *const *dirs;
@@ -188,20 +187,24 @@ static bool import_module(void *context, const char *name, size_t *id, ZyExecErr
             return true;
         }
     }
-    if (loader->depth == MAX_DEPTH || loader->count == ZY_EXEC_MAX_MODULES) {
+    /* Reserve space for each in-flight import, excluding the entry file. */
+    if (loader->depth == MAX_DEPTH || loader->count + loader->depth - 1 >= ZY_EXEC_MAX_MODULES) {
         free(path);
         return zy_exec_error(error, 0, "ImportError: module limit reached at '%s'", name);
     }
 
-    *id = loader->count;
-    loader->loaded[loader->count++] = path;
     loader->active[loader->depth++] = path;
     ZyBytecode *module = zy_load_program(path, false, error);
-    if (!module) return false;
-    bool ok = zy_vm_run(module, stdout, import_module, loader, error);
+    bool ok = module && zy_vm_run(module, stdout, import_module, loader, error);
     zy_bytecode_free(module);
     loader->depth--;
-    return ok;
+    if (!ok) {
+        free(path);
+        return false;
+    }
+    *id = loader->count;
+    loader->loaded[loader->count++] = path;
+    return true;
 }
 
 bool zy_run_program(ZyBytecode *module, const char *path, const char *const *dirs,

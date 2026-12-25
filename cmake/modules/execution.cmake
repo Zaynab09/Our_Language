@@ -1,7 +1,7 @@
 # Owner: Yusuf (feature/execution)
-# Register after the parser and functions modules in the common CMakeLists.txt.
+# Register after the parser, functions and classes modules.
 set(zy_execution_deps zy_parser zy_semantic zy_closure zy_ast zy_lexer zy_frame
-                      zy_value zy_memory zy_collections)
+                      zy_classes zy_value zy_memory zy_collections)
 foreach(dep IN LISTS zy_execution_deps)
     if(NOT TARGET ${dep})
         zy_skip(execution "needs ${dep}")
@@ -9,10 +9,27 @@ foreach(dep IN LISTS zy_execution_deps)
     endif()
 endforeach()
 
+# Until the common build registers Ziyodullo's standalone library, compile
+# just its production VM adapter against the shared classes and Value API.
+if(TARGET zyron_metaclasses)
+    list(PREPEND zy_execution_deps zyron_metaclasses)
+elseif(EXISTS "${PROJECT_SOURCE_DIR}/modules/metaclasses/src/umed_adapter.c")
+    zy_add_library(zy_execution_adapter
+        SOURCES modules/metaclasses/src/class_factory.c modules/metaclasses/src/umed_adapter.c
+                modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c
+                modules/metaclasses/src/fault.c
+        LINK zy_classes zy_value)
+    target_include_directories(zy_execution_adapter PUBLIC "${PROJECT_SOURCE_DIR}/modules/metaclasses/include")
+    list(PREPEND zy_execution_deps zy_execution_adapter)
+else()
+    zy_skip(execution "needs metaclass adapter")
+    return()
+endif()
+
 zy_add_library(zy_execution
     SOURCES src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c
             src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c
-            src/vm/vm.c
+            src/vm/vm.c src/vm/blueprint.c
     LINK ${zy_execution_deps})
 
 if(ZYRON_SANITIZE)
@@ -23,6 +40,7 @@ if(BUILD_TESTING)
     zy_add_test(execution.pipeline SOURCES tests/execution/test_execution.c LINK zy_execution)
     zy_add_test(execution.file SOURCES tests/execution/test_file.c LINK zy_execution)
     zy_add_test(execution.validator SOURCES tests/execution/test_validator.c LINK zy_execution)
+    zy_add_test(execution.metaclasses SOURCES tests/execution/test_metaclasses.c LINK zy_execution)
 endif()
 
 # The prototype loader uses realpath and the CLI saves files via mkstemp.

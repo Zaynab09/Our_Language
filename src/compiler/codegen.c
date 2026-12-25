@@ -14,6 +14,13 @@ typedef struct {
     uint32_t exits;
 } Loop;
 
+typedef enum { FALLTHROUGH, RAISE, GIVE, STOP, SKIP, EXIT_COUNT } ExitKind;
+
+typedef struct {
+    Loop *loop;
+    uint32_t exits[EXIT_COUNT];
+} Cleanup;
+
 typedef struct {
     ZySemantic *semantic;
     ZyBytecode *module;
@@ -24,6 +31,8 @@ typedef struct {
     const void *type_context;
     ZyChunk *chunk;
     Loop *loop;
+    Cleanup *cleanup;
+    size_t cursor, line, column;
 } Compiler;
 
 static bool generate(Compiler *c, const ZyAstNode *node);
@@ -330,6 +339,147 @@ static bool until(Compiler *c, const ZyAstSpec *spec)
     return ok;
 }
 
+static bool name_operand(Compiler *c, ZyOpcode op, ZySourceSpan span)
+{
+    ZyValue name = zy_nil();
+    return text_value(c, span, false, &name) && constant(c, op, name);
+}
+
+static bool load_function(Compiler *c, const ZyAstNode *node)
+{
+    const ZySemanticFunction *fn = zy_semantic_function(c->semantic, node);
+    if (!fn) return zy_exec_error(c->error, zy_ast_view(node)->span.begin,
+                                  "CompileError: missing function scope");
+    return emit(c, ZY_BC_LOAD_FUNC, (size_t)(fn - c->semantic->functions));
+}
+
+/* Track Unicode code-point columns as we advance through declarations.
+ * Compilation of a nested function may revisit an earlier source offset. */
+static bool class_location(Compiler *c, ZySourceSpan name)
+{
+    const unsigned char *src = (const unsigned char *)c->semantic->source;
+    if (!c->line || c->cursor > name.begin) {
+        c->cursor = 0;
+        c->line = c->column = 1;
+    }
+    while (c->cursor < name.begin) {
+        unsigned char ch = src[c->cursor++];
+        if (ch == '\r' || ch == '\n') {
+            if (ch == '\r' || c->cursor < 2 || src[c->cursor - 2] != '\r') c->line++;
+            c->column = 1;
+        } else if ((ch & 0xc0) != 0x80) c->column++;
+    }
+    return constant(c, ZY_BC_LOAD_CONST, zy_whole(name.file_id)) &&
+           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)name.begin)) &&
+           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)c->line)) &&
+           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)c->column));
+}
+
+static bool blueprint(Compiler *c, const ZyAstSpec *spec)
+{
+    ZyAstList bases = spec->as.blueprint.bases;
+    const ZyAstNode *meta = spec->as.blueprint.meta;
+    if (bases.count > 1)
+        return zy_exec_error(c->error, spec->span.begin,
+                             "CompileError: v0.1 supports only one base class");
+    if (!name_operand(c, ZY_BC_LOAD_CONST, spec->as.blueprint.name)) return false;
+    if (bases.count && !generate(c, bases.items[0])) return false;
+    if (meta && !generate(c, meta)) return false;
+
+    /* Both fields and methods belong to the factory namespace. Evaluate
+     * initializers in the enclosing scope, in declaration order. */
+    ZyAstList body = zy_ast_view(spec->as.blueprint.body)->as.children;
+    size_t count = 0;
+    for (size_t i = 0; i < body.count; i++) {
+        const ZyAstSpec *member = zy_ast_view(body.items[i]);
+        if (member->kind == ZY_AST_NULL) continue;
+        if (member->kind == ZY_AST_FUNC) {
+            if (!name_operand(c, ZY_BC_LOAD_CONST, member->as.func.name) ||
+                !load_function(c, body.items[i])) return false;
+        } else if (member->kind == ZY_AST_ASSIGN) {
+            const ZyAstSpec *field = zy_ast_view(member->as.assign.target);
+            if (!name_operand(c, ZY_BC_LOAD_CONST, field->span) ||
+                !generate(c, member->as.assign.value)) return false;
+        } else {
+            return zy_exec_error(c->error, member->span.begin,
+                                 "CompileError: expected a field or method");
+        }
+        count++;
+    }
+    size_t arg = (count << ZY_CLASS_SHIFT) | (bases.count ? ZY_CLASS_BASE : 0u) |
+                 (meta ? ZY_CLASS_META : 0u);
+    return class_location(c, spec->as.blueprint.name) &&
+           emit(c, ZY_BC_BUILD_CLASS, arg) && store_name(c, spec->as.blueprint.name, NULL);
+}
+
+static bool leave(Compiler *c, ExitKind kind)
+{
+    /* A loop inside the protected body can stop or skip without leaving
+     * that body. A loop enclosing it must wait for cleanup first. */
+    if (c->cleanup && (kind == GIVE || c->cleanup->loop == c->loop))
+        return jump(c, ZY_BC_JUMP, &c->cleanup->exits[kind]);
+    if (kind == GIVE) return emit(c, ZY_BC_RETURN, 0);
+    if (kind == STOP) return jump(c, ZY_BC_JUMP, &c->loop->exits);
+    return emit(c, ZY_BC_JUMP, c->loop->start);
+}
+
+static bool protected_body(Compiler *c, const ZyAstSpec *spec)
+{
+    if (!spec->as.attempt.rescue) return generate(c, spec->as.attempt.body);
+    uint32_t rescue = UINT32_MAX, done = UINT32_MAX;
+    if (!jump(c, ZY_BC_ATTEMPT, &rescue) || !generate(c, spec->as.attempt.body) ||
+        !jump(c, ZY_BC_JUMP, &done)) return false;
+    patch(c, rescue);
+    /* The handler receives the original fault. Bare rescue has no binding. */
+    if (!emit(c, ZY_BC_POP, 0) || !generate(c, spec->as.attempt.rescue)) return false;
+    patch(c, done);
+    return true;
+}
+
+static bool attempt(Compiler *c, const ZyAstSpec *spec)
+{
+    if (!spec->as.attempt.ensure) return protected_body(c, spec);
+
+    /* Emit ensure once, even when nested. Keep the pending return value
+     * or original Fault in a GC-visible local while cleanup calls run. */
+    Cleanup cleanup = {.loop = c->loop};
+    for (size_t i = 0; i < EXIT_COUNT; i++) cleanup.exits[i] = UINT32_MAX;
+    Cleanup *outer = c->cleanup;
+    c->cleanup = &cleanup;
+    bool ok = jump(c, ZY_BC_ATTEMPT, &cleanup.exits[RAISE]) && protected_body(c, spec);
+    c->cleanup = outer;
+    if (!ok) return false;
+
+    size_t reason = c->chunk->fn.local_count++;
+    size_t payload = c->chunk->fn.local_count++;
+    uint32_t start = UINT32_MAX;
+    for (ExitKind kind = FALLTHROUGH; kind < EXIT_COUNT; kind++) {
+        if (kind != FALLTHROUGH && cleanup.exits[kind] == UINT32_MAX) continue;
+        patch(c, cleanup.exits[kind]);
+        if ((kind == RAISE || kind == GIVE) && !emit(c, ZY_BC_STORE, payload)) return false;
+        if (!constant(c, ZY_BC_LOAD_CONST, zy_whole(kind)) ||
+            !emit(c, ZY_BC_STORE, reason) || !jump(c, ZY_BC_JUMP, &start)) return false;
+    }
+    patch(c, start);
+    /* Outside the protected range: a new fault supersedes the pending exit. */
+    if (!generate(c, spec->as.attempt.ensure)) return false;
+    for (ExitKind kind = RAISE; kind < EXIT_COUNT; kind++) {
+        if (cleanup.exits[kind] == UINT32_MAX) continue;
+        uint32_t next = UINT32_MAX;
+        if (!emit(c, ZY_BC_LOAD, reason) || !constant(c, ZY_BC_LOAD_CONST, zy_whole(kind)) ||
+            !emit(c, ZY_BC_EQ, 0) || !jump(c, ZY_BC_JUMP_IF_FALSE, &next)) return false;
+        if (kind == RAISE || kind == GIVE) {
+            if (!emit(c, ZY_BC_LOAD, payload) || !constant(c, ZY_BC_LOAD_CONST, zy_nil()) ||
+                !emit(c, ZY_BC_STORE, payload)) return false;
+        }
+        if (kind == RAISE) {
+            if (!emit(c, ZY_BC_TRIGGER, 0)) return false;
+        } else if (!leave(c, kind)) return false;
+        patch(c, next);
+    }
+    return true;
+}
+
 static bool generate(Compiler *c, const ZyAstNode *node)
 {
     const ZyAstSpec *spec = zy_ast_view(node);
@@ -346,6 +496,15 @@ static bool generate(Compiler *c, const ZyAstNode *node)
     }
     case ZY_AST_NAME:
         return load_name(c, spec->span);
+    case ZY_AST_BLUEPRINT:
+        return blueprint(c, spec);
+    case ZY_AST_MEMBER:
+        return generate(c, spec->as.member.object) &&
+               name_operand(c, ZY_BC_GET_ATTR, spec->as.member.name);
+    case ZY_AST_ATTEMPT:
+        return attempt(c, spec);
+    case ZY_AST_TRIGGER:
+        return generate(c, spec->as.single.expr) && emit(c, ZY_BC_TRIGGER, 0);
     case ZY_AST_UNARY:
         if (is_min_whole(c, spec)) return constant(c, ZY_BC_LOAD_CONST, zy_whole(INT64_MIN));
         return generate(c, spec->as.unary.operand) && operation(c, spec->as.unary.op, 1);
@@ -353,6 +512,10 @@ static bool generate(Compiler *c, const ZyAstNode *node)
         return binary(c, spec);
     case ZY_AST_ASSIGN: {
         const ZyAstSpec *target = zy_ast_view(spec->as.assign.target);
+        if (target->kind == ZY_AST_MEMBER && !spec->as.assign.compound_op.end) {
+            return generate(c, target->as.member.object) && generate(c, spec->as.assign.value) &&
+                   name_operand(c, ZY_BC_SET_ATTR, target->as.member.name);
+        }
         if (target->kind != ZY_AST_NAME) break;
         return store_name(c, target->span, spec->as.assign.value);
     }
@@ -362,31 +525,25 @@ static bool generate(Compiler *c, const ZyAstNode *node)
             if (!generate(c, spec->as.call.args.items[i])) return false;
         }
         return emit(c, ZY_BC_CALL, spec->as.call.args.count);
-    case ZY_AST_FUNC: {
-        const ZySemanticFunction *fn = zy_semantic_function(c->semantic, node);
-        if (!fn) break;
-        size_t index = (size_t)(fn - c->semantic->functions);
-        return emit(c, ZY_BC_LOAD_FUNC, index) && store_name(c, spec->as.func.name, NULL);
-    }
+    case ZY_AST_FUNC:
+        return load_function(c, node) && store_name(c, spec->as.func.name, NULL);
     case ZY_AST_GIVE:
-        return generate(c, spec->as.single.expr) && emit(c, ZY_BC_RETURN, 0);
+        return generate(c, spec->as.single.expr) && leave(c, GIVE);
     case ZY_AST_EXPR_STMT:
         return generate(c, spec->as.single.expr) && emit(c, ZY_BC_POP, 0);
-    case ZY_AST_USE: {
-        ZyValue name = zy_nil();
-        return text_value(c, spec->as.module_name, false, &name) &&
-               constant(c, ZY_BC_IMPORT, name) && store_name(c, spec->as.module_name, NULL);
-    }
+    case ZY_AST_USE:
+        return name_operand(c, ZY_BC_IMPORT, spec->as.module_name) &&
+               store_name(c, spec->as.module_name, NULL);
     case ZY_AST_WHEN:
         return conditional(c, spec);
     case ZY_AST_UNTIL:
         return until(c, spec);
     case ZY_AST_STOP:
         if (!c->loop) break;
-        return jump(c, ZY_BC_JUMP, &c->loop->exits);
+        return leave(c, STOP);
     case ZY_AST_SKIP:
         if (!c->loop) break;
-        return emit(c, ZY_BC_JUMP, c->loop->start);
+        return leave(c, SKIP);
     case ZY_AST_NULL:
         return true;
     default:
@@ -448,6 +605,7 @@ static const char *semantic_error(ZySemanticStatus status)
     case ZY_SEMANTIC_SEAL_DECLARED: return "NameError: seal requires a new name";
     case ZY_SEMANTIC_BLUEPRINT_BODY: return "SyntaxError: invalid blueprint body";
     case ZY_SEMANTIC_METHOD_THIS: return "SyntaxError: expected this parameter";
+    case ZY_SEMANTIC_LEAVES_ENSURE: return "SyntaxError: cannot leave ensure";
     default: return "CompileError: invalid AST or source";
     }
 }

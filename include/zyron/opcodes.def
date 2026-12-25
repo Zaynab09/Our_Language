@@ -41,3 +41,11 @@ ZY_OP(JUMP_IF_FALSE, 0x31, 4, 1, 0)
 ZY_OP(CALL,          0x40, 4, 1, 1)
 ZY_OP(RETURN,        0x41, 0, 1, 0)
 ZY_OP(HALT,          0x42, 0, 0, 0)
+/* BUILD_CLASS stack: name, optional base and meta, (name, value) pairs,
+ * then file id, byte offset, line and column of the class name.
+ * Bits 0 and 1 mark base and meta, the remaining bits count pairs. */
+ZY_OP(BUILD_CLASS,   0x43, 4, 5, 1)
+ZY_OP(GET_ATTR,      0x44, 4, 1, 1)
+ZY_OP(SET_ATTR,      0x45, 4, 2, 0)
+ZY_OP(ATTEMPT,       0x46, 4, 0, 0)
+ZY_OP(TRIGGER,       0x47, 0, 1, 0)

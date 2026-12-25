@@ -6,11 +6,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Compatibility for the semantic analyzer and its memory tests during migration. */
-typedef ZySourceSpan ZySpan;
-
-/* The memory module owns the arena. The standalone tests supply the same
- * allocation interface until memory/arena.h lands in the common branch. */
+/* The memory module owns the arena. Standalone tests provide the same
+ * allocation interface and inject failures without linking the heap. */
 #ifdef ZY_AST_WITH_MEMORY
 #include "memory/arena.h"
 #else

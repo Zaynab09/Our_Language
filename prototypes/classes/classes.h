@@ -2,6 +2,7 @@
 #define ZY_CLASSES_H
 
 #include "memory/gc.h"
+#include "zyron/value.h"
 
 typedef struct ZyClass ZyClass;
 typedef struct ZyInstance ZyInstance;
@@ -12,13 +13,14 @@ typedef enum {
     ZY_CLASS_NOT_CALLABLE, ZY_CLASS_BAD_ARITY
 } ZyClassStatus;
 
-/* Boxed values and closures are handles in the same heap, NULL denotes nil.
- * The VM owns the argument roots. 'self' is the implicit receiver (this),
- * excluded from argc. These callbacks are the boundary with the call engine. */
-typedef ZyClassStatus (*ZyMethod)(ZyInstance *self, ZyGcObject *closure,
-                                  ZyGcObject *const *args, size_t argc, ZyGcObject **out);
-typedef ZyClassStatus (*ZyGetter)(ZyInstance *self, ZyGcObject *closure, ZyGcObject **out);
-typedef ZyClassStatus (*ZySetter)(ZyInstance *self, ZyGcObject *closure, ZyGcObject *value);
+/* self is the implicit receiver (this), excluded from argc. The caller
+ * keeps the argument array stable for the call. We root the receiver,
+ * closure and object arguments across callbacks. All object values must
+ * be live, from the same heap and begin with a ZyObject header. */
+typedef ZyClassStatus (*ZyMethod)(ZyInstance *self, ZyValue closure,
+                                  const ZyValue *args, size_t argc, ZyValue *out);
+typedef ZyClassStatus (*ZyGetter)(ZyInstance *self, ZyValue closure, ZyValue *out);
+typedef ZyClassStatus (*ZySetter)(ZyInstance *self, ZyValue closure, ZyValue value);
 
 typedef enum {
     ZY_MEMBER_VALUE, ZY_MEMBER_METHOD, ZY_MEMBER_DESCRIPTOR, ZY_MEMBER_PROPERTY
@@ -26,7 +28,7 @@ typedef enum {
 
 typedef struct {
     ZyMemberKind kind;
-    ZyGcObject *value;  /* stored value or closure for the callbacks */
+    ZyValue value;  /* stored value or closure for the callbacks */
     union {
         ZyMethod method;
         /* A non-data descriptor has only get and can be shadowed.
@@ -35,18 +37,13 @@ typedef struct {
     } as;
 } ZyMember;
 
-typedef struct {
-    ZyGcObject *value;
-    ZyMethod method;       /* NULL for a plain value */
-    ZyInstance *receiver;  /* set for a bound method */
-} ZyAttribute;
-
 /* Names are nonempty, NUL-terminated strings. The class copies its name
  * and C3 order. Bases must be distinct live classes from the same heap.
  * Publish a GC root for each result kept across a GC. Class handles trace
  * their ancestors and instances trace their class. */
 ZyClassStatus zy_class_new(ZyHeap *heap, const char *name, ZyClass *const *bases,
                            size_t count, ZyClass **out);
+ZyValue zy_class_value(const ZyClass *cls);
 ZyGcObject *zy_class_object(const ZyClass *cls);
 const char *zy_class_name(const ZyClass *cls);
 size_t zy_class_mro_size(const ZyClass *cls);
@@ -59,18 +56,22 @@ ZyClassStatus zy_class_lookup(const ZyClass *cls, const char *name, ZyMember *ou
 
 /* Invoke the first init method in the MRO. With no init, argc must be zero.
  * A failed constructor leaves *out NULL. The heap reclaims unused objects. */
-ZyClassStatus zy_instance_new(ZyClass *cls, ZyGcObject *const *args, size_t argc,
+ZyClassStatus zy_instance_new(ZyClass *cls, const ZyValue *args, size_t argc,
                               ZyInstance **out);
+ZyValue zy_instance_value(const ZyInstance *self);
 ZyGcObject *zy_instance_object(const ZyInstance *self);
 ZyClass *zy_instance_class(const ZyInstance *self);
 /* Resolve a property first, then an instance field, then the winning class
- * member. Missing names return NO_ATTRIBUTE. A stored nil returns OK. */
-ZyClassStatus zy_instance_get(ZyInstance *self, const char *name, ZyAttribute *out);
-ZyClassStatus zy_instance_set(ZyInstance *self, const char *name, ZyGcObject *value);
-ZyClassStatus zy_attribute_call(const ZyAttribute *attribute, ZyGcObject *const *args,
-                                size_t argc, ZyGcObject **out);
+ * member. Missing names return NO_ATTRIBUTE. A stored nil returns OK.
+ * Reading a method allocates a ZY_OBJ_METHOD bound to this receiver.
+ * Get and call write the result only on success, as in the Value API. */
+ZyClassStatus zy_instance_get(ZyInstance *self, const char *name, ZyValue *out);
+ZyClassStatus zy_instance_set(ZyInstance *self, const char *name, ZyValue value);
+/* Dispatch bound methods only. The VM handles other callable kinds. */
+ZyClassStatus zy_attribute_call(ZyValue attribute, const ZyValue *args,
+                                size_t argc, ZyValue *out);
 
-/* For a saved lookup result register its stable address with zy_gc_add_source
+/* For a saved ZyValue register its stable address with zy_gc_add_source
  * and this trace function. Remove the root before the address expires. */
 void zy_attribute_trace(const void *data, ZyVisit visit, void *context);
 

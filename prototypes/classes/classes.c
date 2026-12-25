@@ -1,9 +1,11 @@
 #include "classes.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 struct ZyClass {
+    ZyObject header;
     ZyHeap *heap;
     ZyGcObject *object, *members;
     const char *name;
@@ -12,9 +14,21 @@ struct ZyClass {
 };
 
 struct ZyInstance {
+    ZyObject header;
     ZyGcObject *object, *fields;
     ZyClass *cls;
 };
+
+typedef struct {
+    ZyObject header;
+    ZyInstance *receiver;
+    ZyMethod method;
+    ZyValue closure;
+} ZyBoundMethod;
+
+_Static_assert(offsetof(ZyClass, header) == 0, "class header must be first");
+_Static_assert(offsetof(ZyInstance, header) == 0, "instance header must be first");
+_Static_assert(offsetof(ZyBoundMethod, header) == 0, "method header must be first");
 
 typedef struct {
     ZyGcObject *next;
@@ -26,7 +40,7 @@ static void zy_trace_entry(const void *data, ZyVisit visit, void *context)
 {
     const ZyEntry *entry = data;
     visit(entry->next, context);
-    visit(entry->member.value, context);
+    zy_attribute_trace(&entry->member.value, visit, context);
 }
 
 static void zy_trace_class(const void *data, ZyVisit visit, void *context)
@@ -45,13 +59,24 @@ static void zy_trace_instance(const void *data, ZyVisit visit, void *context)
     visit(self->fields, context);
 }
 
+static void zy_trace_method(const void *data, ZyVisit visit, void *context)
+{
+    const ZyBoundMethod *bound = data;
+    visit(bound->receiver->object, context);
+    zy_attribute_trace(&bound->closure, visit, context);
+}
+
 void zy_attribute_trace(const void *data, ZyVisit visit, void *context)
 {
-    const ZyAttribute *attr = data;
-    visit(attr->value, context);
-    if (attr->receiver) {
-        visit(attr->receiver->object, context);
+    const ZyValue *value = data;
+    if (value->tag == ZY_VALUE_OBJECT) {
+        visit(value->as.object, context);
     }
+}
+
+ZyValue zy_class_value(const ZyClass *cls)
+{
+    return cls ? zy_from_object(cls->object) : zy_nil();
 }
 
 ZyGcObject *zy_class_object(const ZyClass *cls)
@@ -72,6 +97,11 @@ size_t zy_class_mro_size(const ZyClass *cls)
 const ZyClass *zy_class_mro_at(const ZyClass *cls, size_t index)
 {
     return cls && index < cls->count ? cls->order[index] : NULL;
+}
+
+ZyValue zy_instance_value(const ZyInstance *self)
+{
+    return self ? zy_from_object(self->object) : zy_nil();
 }
 
 ZyGcObject *zy_instance_object(const ZyInstance *self)
@@ -147,7 +177,8 @@ static ZyClassStatus zy_store_class(ZyHeap *heap, const char *name,
     ZyClass *cls = zy_gc_data(object);
     char *copy = (char *)cls + offset;
     memcpy(copy, name, namesize);
-    *cls = (ZyClass){.heap = heap, .object = object, .name = copy, .count = count + 1};
+    *cls = (ZyClass){.header = {ZY_OBJ_CLASS}, .heap = heap, .object = object,
+                     .name = copy, .count = count + 1};
     cls->order[0] = cls;
     if (count) {
         memcpy(cls->order + 1, ancestors, count * sizeof(*ancestors));
@@ -231,16 +262,61 @@ static const ZyMember *zy_find_member(const ZyClass *cls, const char *name)
     return NULL;
 }
 
+/* Only object values are edges in the heap. A failed retain also rejects
+ * a NULL handle or an object belonging to another VM. */
+static bool zy_hold_value(ZyHeap *heap, ZyValue value)
+{
+    switch (value.tag) {
+    case ZY_VALUE_OBJECT:
+        return zy_gc_retain(heap, value.as.object);
+    case ZY_VALUE_NIL:
+    case ZY_VALUE_WHOLE:
+    case ZY_VALUE_REAL:
+    case ZY_VALUE_LOGIC:
+    case ZY_VALUE_RUNE:
+    case ZY_VALUE_OCTET:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void zy_release_values(ZyHeap *heap, const ZyValue *values, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (values[i].tag == ZY_VALUE_OBJECT) {
+            zy_gc_release(heap, values[i].as.object);
+        }
+    }
+}
+
+static bool zy_hold_values(ZyHeap *heap, const ZyValue *values, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (!zy_hold_value(heap, values[i])) {
+            zy_release_values(heap, values, i);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool zy_valid_value(ZyHeap *heap, ZyValue value)
+{
+    if (!zy_hold_value(heap, value)) {
+        return false;
+    }
+    zy_release_values(heap, &value, 1);
+    return true;
+}
+
 static ZyClassStatus zy_store_member(ZyHeap *heap, ZyGcObject **head,
                                      const char *name, ZyMember member)
 {
     /* Validate ownership through the public GC API, without retaining a
      * permanent root. Fields, including cycles, are ordinary traced edges. */
-    if (member.value) {
-        if (!zy_gc_retain(heap, member.value)) {
-            return ZY_CLASS_BAD_INPUT;
-        }
-        zy_gc_release(heap, member.value);
+    if (!zy_valid_value(heap, member.value)) {
+        return ZY_CLASS_BAD_INPUT;
     }
     ZyEntry *entry = zy_find_entry(*head, name);
     if (entry) {
@@ -307,44 +383,44 @@ ZyClassStatus zy_class_lookup(const ZyClass *cls, const char *name, ZyMember *ou
     return ZY_CLASS_OK;
 }
 
-/* Callbacks may replace the very member being invoked and run a collection.
- * Protect the receiver and its original closure for the whole call. */
-static bool zy_hold_call(ZyInstance *self, ZyGcObject *closure)
+/* Keep a snapshot of the receiver, function and closure. A later change to
+ * the class definition must leave previously saved methods callable. */
+static ZyClassStatus zy_bind_method(ZyInstance *self, const ZyMember *member, ZyValue *out)
 {
-    ZyHeap *heap = self->cls->heap;
-    if (!zy_gc_retain(heap, self->object)) {
-        return false;
+    ZyGcObject *object = zy_heap_alloc(self->cls->heap, sizeof(ZyBoundMethod),
+                                      zy_trace_method, NULL);
+    if (!object) {
+        return ZY_CLASS_OOM;
     }
-    if (closure && !zy_gc_retain(heap, closure)) {
-        zy_gc_release(heap, self->object);
-        return false;
-    }
-    return true;
+    ZyBoundMethod *bound = zy_gc_data(object);
+    *bound = (ZyBoundMethod){.header = {ZY_OBJ_METHOD}, .receiver = self,
+                             .method = member->as.method, .closure = member->value};
+    *out = zy_from_object(object);
+    return ZY_CLASS_OK;
 }
 
-static void zy_release_call(ZyInstance *self, ZyGcObject *closure)
+static ZyClassStatus zy_finish_call(ZyHeap *heap, ZyClassStatus status,
+                                    ZyValue result, ZyValue *out)
 {
-    ZyHeap *heap = self->cls->heap;
-    if (closure) {
-        zy_gc_release(heap, closure);
+    if (status == ZY_CLASS_OK) {
+        if (!zy_valid_value(heap, result)) {
+            return ZY_CLASS_BAD_INPUT;
+        }
+        *out = result;
     }
-    zy_gc_release(heap, self->object);
+    return status;
 }
 
-ZyClassStatus zy_instance_get(ZyInstance *self, const char *name, ZyAttribute *out)
+ZyClassStatus zy_instance_get(ZyInstance *self, const char *name, ZyValue *out)
 {
-    if (!out) {
-        return ZY_CLASS_BAD_INPUT;
-    }
-    *out = (ZyAttribute){0};
-    if (!self || !name || !*name) {
+    if (!self || !name || !*name || !out) {
         return ZY_CLASS_BAD_INPUT;
     }
     const ZyMember *member = zy_find_member(self->cls, name);
     if (!member || member->kind != ZY_MEMBER_PROPERTY) {
         const ZyEntry *field = zy_find_entry(self->fields, name);
         if (field) {
-            out->value = field->member.value;
+            *out = field->member.value;
             return ZY_CLASS_OK;
         }
     }
@@ -352,28 +428,26 @@ ZyClassStatus zy_instance_get(ZyInstance *self, const char *name, ZyAttribute *o
         return ZY_CLASS_NO_ATTRIBUTE;
     }
     if (member->kind == ZY_MEMBER_METHOD) {
-        *out = (ZyAttribute){member->value, member->as.method, self};
-        return ZY_CLASS_OK;
+        return zy_bind_method(self, member, out);
     }
     if (member->kind == ZY_MEMBER_VALUE) {
-        out->value = member->value;
+        *out = member->value;
         return ZY_CLASS_OK;
     }
 
-    ZyGcObject *closure = member->value;
-    if (!zy_hold_call(self, closure)) {
+    /* A callback can replace its own definition and run a collection. */
+    ZyHeap *heap = self->cls->heap;
+    ZyValue roots[] = {zy_instance_value(self), member->value};
+    if (!zy_hold_values(heap, roots, 2)) {
         return ZY_CLASS_BAD_INPUT;
     }
-    ZyGcObject *result = NULL;
-    ZyClassStatus status = member->as.descriptor.get(self, closure, &result);
-    zy_release_call(self, closure);
-    if (status == ZY_CLASS_OK) {
-        out->value = result;
-    }
-    return status;
+    ZyValue result = zy_nil();
+    ZyClassStatus status = member->as.descriptor.get(self, roots[1], &result);
+    zy_release_values(heap, roots, 2);
+    return zy_finish_call(heap, status, result, out);
 }
 
-ZyClassStatus zy_instance_set(ZyInstance *self, const char *name, ZyGcObject *value)
+ZyClassStatus zy_instance_set(ZyInstance *self, const char *name, ZyValue value)
 {
     if (!self || !name || !*name) {
         return ZY_CLASS_BAD_INPUT;
@@ -383,60 +457,70 @@ ZyClassStatus zy_instance_set(ZyInstance *self, const char *name, ZyGcObject *va
         if (!member->as.descriptor.set) {
             return ZY_CLASS_READ_ONLY;
         }
-        ZyGcObject *closure = member->value;
-        if (!zy_hold_call(self, closure)) {
-            return ZY_CLASS_BAD_INPUT;
-        }
         ZyHeap *heap = self->cls->heap;
-        if (value && !zy_gc_retain(heap, value)) {
-            zy_release_call(self, closure);
+        ZyValue roots[] = {zy_instance_value(self), member->value, value};
+        if (!zy_hold_values(heap, roots, 3)) {
             return ZY_CLASS_BAD_INPUT;
         }
-        ZyClassStatus status = member->as.descriptor.set(self, closure, value);
-        if (value) {
-            zy_gc_release(heap, value);
-        }
-        zy_release_call(self, closure);
+        ZyClassStatus status = member->as.descriptor.set(self, roots[1], value);
+        zy_release_values(heap, roots, 3);
         return status;
     }
     ZyMember field = {.kind = ZY_MEMBER_VALUE, .value = value};
     return zy_store_member(self->cls->heap, &self->fields, name, field);
 }
 
-ZyClassStatus zy_attribute_call(const ZyAttribute *attribute, ZyGcObject *const *args,
-                                size_t argc, ZyGcObject **out)
+/* The caller roots the receiver and closure. Release the argument roots
+ * before publishing the result, since out may be one of the argument slots. */
+static ZyClassStatus zy_invoke(ZyInstance *self, ZyMethod method, ZyValue closure,
+                               const ZyValue *args, size_t argc, ZyValue *out)
 {
-    if (!out) {
+    ZyHeap *heap = self->cls->heap;
+    if (!zy_hold_values(heap, args, argc)) {
         return ZY_CLASS_BAD_INPUT;
     }
-    if (!attribute || (argc && !args)) {
-        *out = NULL;
+    ZyValue result = zy_nil();
+    ZyClassStatus status = method(self, closure, args, argc, &result);
+    zy_release_values(heap, args, argc);
+    return zy_finish_call(heap, status, result, out);
+}
+
+ZyClassStatus zy_attribute_call(ZyValue attribute, const ZyValue *args,
+                                size_t argc, ZyValue *out)
+{
+    if (!out || (argc && !args) || argc > SIZE_MAX / sizeof(*args)) {
         return ZY_CLASS_BAD_INPUT;
     }
-    ZyAttribute bound = *attribute;
-    if (!bound.method) {
-        *out = NULL;
+    if (attribute.tag != ZY_VALUE_OBJECT) {
         return ZY_CLASS_NOT_CALLABLE;
     }
-    if (!bound.receiver || !zy_hold_call(bound.receiver, bound.value)) {
-        *out = NULL;
+    if (!attribute.as.object) {
         return ZY_CLASS_BAD_INPUT;
     }
-    ZyGcObject *result = NULL;
-    ZyClassStatus status = bound.method(bound.receiver, bound.value, args, argc, &result);
-    zy_release_call(bound.receiver, bound.value);
-    *out = status == ZY_CLASS_OK ? result : NULL;
+    const void *payload = zy_gc_data(attribute.as.object);
+    const ZyObject *header = payload;
+    if (header->kind != ZY_OBJ_METHOD) {
+        return ZY_CLASS_NOT_CALLABLE;
+    }
+    const ZyBoundMethod *bound = payload;
+    ZyHeap *heap = bound->receiver->cls->heap;
+    if (!zy_gc_retain(heap, attribute.as.object)) {
+        return ZY_CLASS_BAD_INPUT;
+    }
+    ZyClassStatus status = zy_invoke(bound->receiver, bound->method, bound->closure,
+                                    args, argc, out);
+    zy_gc_release(heap, attribute.as.object);
     return status;
 }
 
-ZyClassStatus zy_instance_new(ZyClass *cls, ZyGcObject *const *args, size_t argc,
+ZyClassStatus zy_instance_new(ZyClass *cls, const ZyValue *args, size_t argc,
                               ZyInstance **out)
 {
     if (!out) {
         return ZY_CLASS_BAD_INPUT;
     }
     *out = NULL;
-    if (!cls || (argc && !args)) {
+    if (!cls || (argc && !args) || argc > SIZE_MAX / sizeof(*args)) {
         return ZY_CLASS_BAD_INPUT;
     }
     const ZyMember *init = zy_find_member(cls, "init");
@@ -451,11 +535,16 @@ ZyClassStatus zy_instance_new(ZyClass *cls, ZyGcObject *const *args, size_t argc
         return ZY_CLASS_OOM;
     }
     ZyInstance *self = zy_gc_data(object);
-    *self = (ZyInstance){.object = object, .cls = cls};
+    *self = (ZyInstance){.header = {ZY_OBJ_INSTANCE}, .object = object, .cls = cls};
     if (init) {
-        ZyAttribute bound = {init->value, init->as.method, self};
-        ZyGcObject *ignored = NULL;
-        ZyClassStatus status = zy_attribute_call(&bound, args, argc, &ignored);
+        /* Direct init needs no separately allocated bound method. */
+        ZyValue roots[] = {zy_instance_value(self), init->value};
+        if (!zy_hold_values(cls->heap, roots, 2)) {
+            return ZY_CLASS_BAD_INPUT;
+        }
+        ZyValue ignored;
+        ZyClassStatus status = zy_invoke(self, init->as.method, roots[1], args, argc, &ignored);
+        zy_release_values(cls->heap, roots, 2);
         if (status != ZY_CLASS_OK) {
             return status;
         }

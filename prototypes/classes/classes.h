@@ -40,9 +40,19 @@ typedef struct {
 /* Names are nonempty, NUL-terminated strings. The class copies its name
  * and C3 order. Bases must be distinct live classes from the same heap.
  * Publish a GC root for each result kept across a GC. Class handles trace
- * their ancestors and instances trace their class. */
+ * their ancestors and metaclass. Instances trace their class.
+ * A single base passes on its metaclass. Multiple bases are supported
+ * only by the C3 prototype for classes without metaclasses. */
 ZyClassStatus zy_class_new(ZyHeap *heap, const char *name, ZyClass *const *bases,
                            size_t count, ZyClass **out);
+
+/* Borrowed reference. A missing class or metaclass returns NULL. */
+ZyClass *zy_class_metaclass(const ZyClass *cls);
+/* Bind the selected metaclass once, before publishing the class. A derived
+ * class starts with the parent's selection and can specialize it once.
+ * Passing the same selection is idempotent. NULL is only valid when no
+ * metaclass is inherited. No allocation or external GC root is needed. */
+ZyClassStatus zy_class_set_metaclass(ZyClass *cls, ZyClass *metaclass);
 ZyValue zy_class_value(const ZyClass *cls);
 ZyGcObject *zy_class_object(const ZyClass *cls);
 const char *zy_class_name(const ZyClass *cls);

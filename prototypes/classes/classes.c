@@ -1,13 +1,16 @@
 #include "classes.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 struct ZyClass {
     ZyObject header;
+    bool metaclass_bound;
     ZyHeap *heap;
     ZyGcObject *object, *members;
+    ZyClass *metaclass;
     const char *name;
     size_t count;
     ZyClass *order[];  /* self first, then the merged ancestors */
@@ -47,6 +50,7 @@ static void zy_trace_class(const void *data, ZyVisit visit, void *context)
 {
     const ZyClass *cls = data;
     visit(cls->members, context);
+    visit(zy_class_object(cls->metaclass), context);
     for (size_t i = 1; i < cls->count; ++i) {
         visit(cls->order[i]->object, context);
     }
@@ -97,6 +101,42 @@ size_t zy_class_mro_size(const ZyClass *cls)
 const ZyClass *zy_class_mro_at(const ZyClass *cls, size_t index)
 {
     return cls && index < cls->count ? cls->order[index] : NULL;
+}
+
+static bool zy_class_is_subclass(const ZyClass *cls, const ZyClass *base)
+{
+    if (!cls || !base) {
+        return false;
+    }
+    for (size_t i = 0; i < cls->count; ++i) {
+        if (cls->order[i] == base) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ZyClass *zy_class_metaclass(const ZyClass *cls)
+{
+    return cls ? cls->metaclass : NULL;
+}
+
+ZyClassStatus zy_class_set_metaclass(ZyClass *cls, ZyClass *metaclass)
+{
+    if (!cls || cls == metaclass || (metaclass && metaclass->heap != cls->heap)) {
+        return ZY_CLASS_BAD_INPUT;
+    }
+    if (cls->metaclass_bound) {
+        return cls->metaclass == metaclass ? ZY_CLASS_OK : ZY_CLASS_READ_ONLY;
+    }
+    /* The adapter reports conflicts before invoking hooks. Also reject a
+     * mismatched or missing selection here without changing the class. */
+    if (cls->metaclass && !zy_class_is_subclass(metaclass, cls->metaclass)) {
+        return ZY_CLASS_BAD_INPUT;
+    }
+    cls->metaclass = metaclass;
+    cls->metaclass_bound = true;
+    return ZY_CLASS_OK;
 }
 
 ZyValue zy_instance_value(const ZyInstance *self)
@@ -162,7 +202,8 @@ static ZyClassStatus zy_merge_orders(ZyOrder *orders, size_t count,
 }
 
 static ZyClassStatus zy_store_class(ZyHeap *heap, const char *name,
-                                    ZyClass *const *ancestors, size_t count, ZyClass **out)
+                                    ZyClass *const *ancestors, size_t count,
+                                    ZyClass *metaclass, ZyClass **out)
 {
     size_t namesize = strlen(name) + 1;
     if (namesize > SIZE_MAX - sizeof(ZyClass) ||
@@ -178,7 +219,7 @@ static ZyClassStatus zy_store_class(ZyHeap *heap, const char *name,
     char *copy = (char *)cls + offset;
     memcpy(copy, name, namesize);
     *cls = (ZyClass){.header = {ZY_OBJ_CLASS}, .heap = heap, .object = object,
-                     .name = copy, .count = count + 1};
+                     .metaclass = metaclass, .name = copy, .count = count + 1};
     cls->order[0] = cls;
     if (count) {
         memcpy(cls->order + 1, ancestors, count * sizeof(*ancestors));
@@ -201,6 +242,7 @@ ZyClassStatus zy_class_new(ZyHeap *heap, const char *name, ZyClass *const *bases
     size_t capacity = 0;
     for (size_t i = 0; i < count; ++i) {
         if (!bases[i] || bases[i]->heap != heap ||
+            (count > 1 && bases[i]->metaclass) ||
             bases[i]->count > SIZE_MAX / sizeof(ZyClass *) - capacity) {
             return ZY_CLASS_BAD_INPUT;
         }
@@ -212,7 +254,9 @@ ZyClassStatus zy_class_new(ZyHeap *heap, const char *name, ZyClass *const *bases
         capacity += bases[i]->count;
     }
     if (count <= 1) {
-        return zy_store_class(heap, name, count ? bases[0]->order : NULL, capacity, out);
+        const ZyClass *base = count ? bases[0] : NULL;
+        return zy_store_class(heap, name, base ? base->order : NULL, capacity,
+                              zy_class_metaclass(base), out);
     }
 
     /* Only the temporary merge cursors and result use native storage.
@@ -229,7 +273,7 @@ ZyClassStatus zy_class_new(ZyHeap *heap, const char *name, ZyClass *const *bases
         size_t length = 0;
         status = zy_merge_orders(orders, count + 1, merged, &length);
         if (status == ZY_CLASS_OK) {
-            status = zy_store_class(heap, name, merged, length, out);
+            status = zy_store_class(heap, name, merged, length, NULL, out);
         }
     }
     zy_free(scratch, merged);

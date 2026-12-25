@@ -195,14 +195,19 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
         *list = &spec->as.func.params;
         role = ZY_CHILD_PARAM;
         break;
-    case ZY_AST_BLUEPRINT:
+    case ZY_AST_BLUEPRINT: {
+        const ZyAstNode *meta = spec->as.blueprint.meta;
         if (!zy_token_span(span, spec->as.blueprint.name) ||
-            !zy_child(arena, span, spec->as.blueprint.body, ZY_CHILD_BLOCK)) {
+            !zy_child(arena, span, spec->as.blueprint.body, ZY_CHILD_BLOCK) ||
+            (meta && (!zy_child(arena, span, meta, ZY_CHILD_NAME) ||
+                      meta->spec.span.begin <= spec->as.blueprint.name.end ||
+                      meta->spec.span.end >= spec->as.blueprint.body->spec.span.begin))) {
             return false;
         }
         *list = &spec->as.blueprint.bases;
         role = ZY_CHILD_NAME;
         break;
+    }
     case ZY_AST_BLOCK:
     case ZY_AST_MODULE:
         *list = &spec->as.children;
@@ -221,6 +226,14 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     for (size_t i = 0; i < children->count; ++i) {
         if (!zy_child(arena, span, children->items[i], role)) {
             return false;
+        }
+        if (spec->kind == ZY_AST_BLUEPRINT && spec->as.blueprint.meta) {
+            size_t previous = i ? children->items[i - 1]->spec.span.end
+                                : spec->as.blueprint.name.end;
+            ZySourceSpan base = children->items[i]->spec.span;
+            if (base.begin <= previous || base.end >= spec->as.blueprint.meta->spec.span.begin) {
+                return false;
+            }
         }
         if (spec->kind == ZY_AST_LIST) {
             /* Leave room for the brackets and a comma between elements. */

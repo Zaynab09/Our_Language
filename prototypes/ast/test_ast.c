@@ -522,6 +522,7 @@ static void zy_test_blueprint(void)
     });
     const ZyAstSpec *decl = zy_ast_view(zy_ast_view(module)->as.children.items[0]);
     zy_text(source, decl->as.blueprint.name, "Dog");
+    assert(!decl->as.blueprint.meta);
     ZyAstList saved = decl->as.blueprint.bases;
     assert(saved.count == 2);
     zy_text(source, zy_ast_view(saved.items[0])->span, "Animal");
@@ -538,6 +539,80 @@ static void zy_test_blueprint(void)
     });
     zy_text(plain, zy_ast_view(empty)->as.blueprint.name, "Empty");
     assert(!zy_ast_view(empty)->as.blueprint.bases.count);
+    assert(!zy_ast_view(empty)->as.blueprint.meta);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_blueprint_meta(void)
+{
+    const char source[] = "blueprint User(meta=Meta):\n    null\n";
+    const char derived[] = "blueprint Student(User, meta=Audit):\n    level = 1\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    ZyAstArena *other = zy_test_arena(&storage);
+    const ZyAstNode *meta = zy_leaf(arena, ZY_AST_NAME, 20, 24);
+    ZyAstSpec spec = {
+        .kind = ZY_AST_BLUEPRINT, .span = zy_span(0, 35),
+        .as.blueprint = {.name = zy_span(10, 14), .body = zy_null_block(arena, 31), .meta = meta}
+    };
+    const ZyAstNode *user = zy_build(arena, spec);
+    const ZyAstSpec *plain = zy_ast_view(user);
+    assert(!plain->as.blueprint.bases.count && plain->as.blueprint.meta == meta);
+    zy_text(source, zy_ast_view(plain->as.blueprint.meta)->span, "Meta");
+
+    const ZyAstNode *base = zy_leaf(arena, ZY_AST_NAME, 18, 22);
+    const ZyAstNode *audit = zy_leaf(arena, ZY_AST_NAME, 29, 34);
+    const ZyAstNode *field = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_ASSIGN, .span = zy_span(41, 50),
+        .as.assign = {.target = zy_leaf(arena, ZY_AST_NAME, 41, 46),
+                      .value = zy_leaf(arena, ZY_AST_LITERAL, 49, 50)}
+    });
+    ZyAstSpec child = {
+        .kind = ZY_AST_BLUEPRINT, .span = zy_span(0, 50),
+        .as.blueprint = {.name = zy_span(10, 17), .bases = {&base, 1},
+                         .body = zy_block(arena, field), .meta = audit}
+    };
+    const ZyAstNode *student = zy_build(arena, child);
+    const ZyAstSpec *decl = zy_ast_view(student);
+    assert(decl->as.blueprint.bases.count == 1);
+    zy_text(derived, zy_ast_view(decl->as.blueprint.bases.items[0])->span, "User");
+    zy_text(derived, zy_ast_view(decl->as.blueprint.meta)->span, "Audit");
+    assert(zy_ast_view(decl->as.blueprint.body)->as.children.items[0] == field);
+    zy_text(derived, zy_ast_view(field)->span, "level = 1");
+
+    const ZyAstNode *invalid[] = {
+        zy_leaf(arena, ZY_AST_LITERAL, 20, 24), zy_leaf(other, ZY_AST_NAME, 20, 24),
+        zy_leaf(arena, ZY_AST_NAME, 10, 14), zy_leaf(arena, ZY_AST_NAME, 30, 32),
+        zy_leaf(arena, ZY_AST_NAME, 36, 40),
+        zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = {8, 20, 24}}),
+        zy_build(arena, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_span(20, 24),
+                                    .as.name.type_name = zy_span(26, 29)})
+    };
+    const ZyAstNode *early = zy_leaf(arena, ZY_AST_NAME, 10, 17);
+    const ZyAstNode *late = zy_leaf(arena, ZY_AST_NAME, 35, 38);
+    size_t before = storage.live;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        const ZyAstNode *out = user;
+        spec.as.blueprint.meta = invalid[i];
+        assert(zy_ast_make(arena, &spec, &out) == ZY_AST_BAD_INPUT && !out);
+    }
+    const ZyAstNode *out = user;
+    child.as.blueprint.meta = base;
+    assert(zy_ast_make(arena, &child, &out) == ZY_AST_BAD_INPUT && !out);
+    child.as.blueprint.meta = audit;
+    base = early;
+    assert(zy_ast_make(arena, &child, &out) == ZY_AST_BAD_INPUT && !out);
+    base = late;
+    assert(zy_ast_make(arena, &child, &out) == ZY_AST_BAD_INPUT && !out);
+    assert(storage.live == before);
+    zy_text(derived, zy_ast_view(decl->as.blueprint.bases.items[0])->span, "User");
+
+    storage.fail = true;
+    out = student;
+    assert(zy_ast_make(arena, decl, &out) == ZY_AST_OOM && !out);
+    assert(decl->as.blueprint.meta == audit && plain->as.blueprint.meta == meta);
+    zy_arena_destroy(other);
     zy_arena_destroy(arena);
     assert(!storage.live);
 }
@@ -1161,6 +1236,7 @@ int main(void)
     zy_test_nested_blocks();
     zy_test_give();
     zy_test_blueprint();
+    zy_test_blueprint_meta();
     zy_test_branches();
     zy_test_nested_when();
     zy_test_attempt();
@@ -1174,7 +1250,7 @@ int main(void)
     zy_test_membership();
     zy_test_bad_input();
     zy_test_oom();
-    puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, when, until, null, "
+    puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, meta, when, until, null, "
          "index, member, seal, type annotations, list literals, compound assignments, "
          "attempt, rescue, ensure, trigger, not within, bad input, OOM");
     return 0;

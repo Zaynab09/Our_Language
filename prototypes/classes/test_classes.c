@@ -4,6 +4,9 @@
 #ifdef ZY_CLASSES_WITH_VALUE
 #include "zyron/type.h"
 #endif
+#ifdef ZY_CLASSES_WITH_ADAPTER
+#include "zyron/umed_adapter.h"
+#endif
 
 #undef NDEBUG
 #include <assert.h>
@@ -302,6 +305,138 @@ static void zy_test_c3(void)
     zy_collect_all(heap);
 }
 
+static void zy_test_metaclasses(void)
+{
+    ZyHeap *heap = zy_heap_create(zy_default_allocator());
+    ZyClass *meta = zy_new_class(heap, "Meta", NULL);
+    ZyClass *audit = zy_new_class(heap, "Audit", meta);
+    ZyClass *strict = zy_new_class(heap, "Strict", audit);
+    ZyClass *other = zy_new_class(heap, "Meta", NULL);
+    ZyClass *user = zy_new_class(heap, "User", NULL);
+    assert(!zy_class_metaclass(user) && !zy_class_metaclass(NULL));
+    size_t before = zy_heap_count(heap);
+    assert(zy_class_set_metaclass(user, meta) == ZY_CLASS_OK);
+    assert(zy_class_set_metaclass(user, meta) == ZY_CLASS_OK);
+    assert(zy_class_set_metaclass(user, strict) == ZY_CLASS_READ_ONLY);
+    assert(zy_class_metaclass(user) == meta && zy_class_mro_size(user) == 1);
+    assert(zy_heap_count(heap) == before);
+
+    ZyClass *student = zy_new_class(heap, "Student", user);
+    assert(zy_class_metaclass(student) == meta);
+    assert(zy_class_set_metaclass(student, meta) == ZY_CLASS_OK);
+    ZyClass *admin = zy_new_class(heap, "Admin", student);
+    /* A same-named class is unrelated. Failed binds preserve the inherited value. */
+    assert(zy_class_set_metaclass(admin, other) == ZY_CLASS_BAD_INPUT);
+    assert(zy_class_set_metaclass(admin, NULL) == ZY_CLASS_BAD_INPUT);
+    assert(zy_class_metaclass(admin) == meta);
+    assert(zy_class_set_metaclass(admin, strict) == ZY_CLASS_OK);
+    assert(zy_class_metaclass(admin) == strict && zy_class_metaclass(student) == meta);
+    assert(zy_class_mro_size(admin) == 3 && zy_class_mro_at(admin, 2) == user);
+    ZyClass *owner = zy_new_class(heap, "Owner", admin);
+    assert(zy_class_set_metaclass(owner, audit) == ZY_CLASS_BAD_INPUT);
+    assert(zy_class_metaclass(owner) == strict);
+    ZyClass *bases[] = {student, admin}, *out = owner;
+    assert(zy_class_new(heap, "Bad", bases, 2, &out) == ZY_CLASS_BAD_INPUT && !out);
+    zy_collect_all(heap);
+}
+
+static void zy_test_metaclass_gc(void)
+{
+    ZyHeap *heap = zy_heap_create(zy_default_allocator());
+    ZyClass *meta = zy_new_class(heap, "Meta", NULL);
+    ZyClass *user = zy_new_class(heap, "User", NULL);
+    assert(zy_class_set_metaclass(user, meta) == ZY_CLASS_OK);
+    /* A back edge must keep the cycle alive only while the instance is rooted. */
+    ZyMember member = {.kind = ZY_MEMBER_VALUE, .value = zy_class_value(user)};
+    assert(zy_class_define(meta, "owner", member) == ZY_CLASS_OK);
+    assert(zy_class_lookup(user, "owner", &member) == ZY_CLASS_NO_ATTRIBUTE);
+    ZyInstance *instance = zy_empty_instance(user);
+    ZyGcObject *root = zy_instance_object(instance);
+    assert(zy_gc_add_root(heap, &root));
+    assert(zy_gc_external_refcount(zy_class_object(meta)) == 0);
+    size_t reclaimed = SIZE_MAX;
+    assert(zy_gc_collect(heap, &reclaimed) && reclaimed == 0);
+    ZyClass *saved = zy_class_metaclass(zy_instance_class(instance));
+    assert(saved == meta && zy_class_lookup(saved, "owner", &member) == ZY_CLASS_OK);
+    assert(zy_same_object(member.value, zy_class_value(user)));
+    assert(zy_gc_remove_root(heap, &root));
+    zy_collect_all(heap);
+}
+
+#ifdef ZY_CLASSES_WITH_ADAPTER
+/* Real resolver + factory + Umed classes + GC. The VM performs the bind
+ * immediately after a successful create and before publishing the class. */
+typedef struct {
+    ZyHeap *heap;
+    ZyClass *expected;
+    unsigned calls;
+    bool reject;
+} ZyHookTest;
+
+static bool zy_test_after(void *context, const ZyClassDeclaration *decl,
+                          ZyClass *cls, ZyError *error)
+{
+    ZyHookTest *test = context;
+    assert(test->calls == 1 && zy_gc_collect(test->heap, NULL));
+    ++test->calls;
+    ZyMember field;
+    assert(zy_class_lookup(cls, "level", &field) == ZY_CLASS_OK && field.value.as.whole == 1);
+    if (test->reject) {
+        zy_error_set(error, ZY_ERROR_TYPE, ZY_PHASE_RUNTIME, decl->span, "hook error");
+        return false;
+    }
+    return true;
+}
+
+static bool zy_test_resolve(void *context, ZyClass *meta, ZyMetaclassHooks *hooks, ZyError *error)
+{
+    ZyHookTest *test = context;
+    assert(!zy_error_present(error) && meta == test->expected && !test->calls);
+    ++test->calls;
+    assert(zy_gc_collect(test->heap, NULL));
+    *hooks = (ZyMetaclassHooks){.context = test, .after_create = zy_test_after};
+    return true;
+}
+
+static void zy_test_adapter(void)
+{
+    ZyHeap *heap = zy_heap_create(zy_default_allocator());
+    ZyClass *meta = zy_new_class(heap, "Meta", NULL);
+    ZyClass *user = zy_new_class(heap, "User", NULL);
+    assert(zy_class_set_metaclass(user, meta) == ZY_CLASS_OK);
+    ZyMetaMember field = {.name = "level", .member = {.kind = ZY_MEMBER_VALUE, .value = zy_whole(1)}};
+    ZyMetaClassSpec spec = {.name = "Student", .base = user, .member_count = 1, .members = &field,
+                            .inherited_metaclass = zy_class_metaclass(user)};
+    ZyHookTest test = {.heap = heap, .expected = meta, .reject = true};
+    ZyClass *created = user;
+    ZyError error;
+    spec.metaclass = zy_new_class(heap, "Unrelated", NULL);
+    assert(!zy_meta_class_create(heap, &spec, zy_test_resolve, &test, &created, &error));
+    assert(!created && !test.calls && error.code == ZY_ERROR_METACLASS);
+
+    spec.metaclass = NULL;
+    assert(!zy_meta_class_create(heap, &spec, zy_test_resolve, &test, &created, &error));
+    assert(!created && test.calls == 2 && error.code == ZY_ERROR_TYPE);
+    assert(strcmp(error.message, "hook error") == 0);
+
+    spec.metaclass = zy_new_class(heap, "Audit", meta);
+    test = (ZyHookTest){.heap = heap, .expected = spec.metaclass};
+    assert(zy_meta_class_create(heap, &spec, zy_test_resolve, &test, &created, &error));
+    assert(created && test.calls == 2 && !zy_error_present(&error));
+    assert(zy_class_set_metaclass(created, spec.metaclass) == ZY_CLASS_OK);
+    ZyValue published = zy_class_value(created);
+    assert(zy_gc_add_source(heap, &published, zy_attribute_trace));
+    assert(zy_meta_class_release(heap, created));
+    assert(zy_gc_collect(heap, NULL));
+    assert(zy_meta_class_view(published) == created);
+    assert(zy_class_metaclass(created) == test.expected);
+    assert(strcmp(zy_class_name(zy_class_metaclass(created)), "Audit") == 0);
+    assert(zy_class_metaclass(user) == meta);
+    assert(zy_gc_remove_root(heap, &published));
+    zy_collect_all(heap);
+}
+#endif
+
 static ZyClassStatus zy_get_default(ZyInstance *self, ZyValue closure, ZyValue *out)
 {
     (void)self;
@@ -455,6 +590,11 @@ static void zy_test_bad_input(void)
     ZyClass *foreign = zy_new_class(other, "Foreign", NULL);
     ZyInstance *self = zy_empty_instance(base);
     ZyClass *out = base, *absent = NULL;
+    assert(zy_class_set_metaclass(NULL, base) == ZY_CLASS_BAD_INPUT);
+    assert(zy_class_set_metaclass(base, base) == ZY_CLASS_BAD_INPUT);
+    assert(zy_class_set_metaclass(base, foreign) == ZY_CLASS_BAD_INPUT);
+    assert(!zy_class_metaclass(base));
+    assert(zy_class_set_metaclass(base, NULL) == ZY_CLASS_OK);
     assert(zy_class_new(heap, "Bad", NULL, 0, NULL) == ZY_CLASS_BAD_INPUT);
     assert(zy_class_new(NULL, "Bad", NULL, 0, &out) == ZY_CLASS_BAD_INPUT && !out);
     assert(zy_class_new(heap, "", NULL, 0, &out) == ZY_CLASS_BAD_INPUT);
@@ -573,6 +713,9 @@ static void zy_test_oom(void)
     size_t before = zy_heap_count(heap);
     ZyClass *cls = b;
     assert(zy_class_new(heap, "C", bases, 2, &cls) == ZY_CLASS_OOM && !cls);
+    assert(zy_class_set_metaclass(a, b) == ZY_CLASS_OK);
+    assert(zy_class_metaclass(a) == b && zy_heap_count(heap) == before);
+    assert(zy_class_new(heap, "Child", &a, 1, &cls) == ZY_CLASS_OOM && !cls);
     ZyInstance *self = existing;
     assert(zy_instance_new(b, NULL, 0, &self) == ZY_CLASS_OOM && !self);
     ZyMember init = {.kind = ZY_MEMBER_METHOD, .as.method = zy_init_user};
@@ -593,11 +736,16 @@ int main(void)
     zy_test_users();
     zy_test_values();
     zy_test_c3();
+    zy_test_metaclasses();
+    zy_test_metaclass_gc();
+#ifdef ZY_CLASSES_WITH_ADAPTER
+    zy_test_adapter();
+#endif
     zy_test_descriptors();
     zy_test_gc();
     zy_test_bad_input();
     zy_test_oom();
-    puts("OK: classes, instances, bound methods, ZyValue, init, C3, descriptors, "
+    puts("OK: classes, metaclasses, instances, bound methods, ZyValue, init, C3, descriptors, "
          "GC, invalid input, OOM");
     return 0;
 }

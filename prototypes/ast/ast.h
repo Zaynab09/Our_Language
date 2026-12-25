@@ -92,9 +92,15 @@ typedef struct {
         struct { const ZyAstNode *body, *rescue, *ensure; } attempt;
         struct { ZySourceSpan name; const ZyAstNode *source, *body; } cycle;
         struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; } func;
-        /* Ordered base NAMEs and a BLOCK. Methods are FUNCs with an explicit
-         * first NAME parameter for this. Its uses are NAME expressions. */
-        struct { ZySourceSpan name; ZyAstList bases; const ZyAstNode *body; } blueprint;
+        /* The optional meta=NAME follows the bases and is never a base.
+         * The BLOCK contains FUNC methods (explicit first parameter this)
+         * and ordinary statements such as ASSIGN for class attributes. */
+        struct {
+            ZySourceSpan name;
+            ZyAstList bases;                   /* ordered NAMEs */
+            const ZyAstNode *body;             /* BLOCK */
+            const ZyAstNode *meta;             /* plain NAME or NULL */
+        } blueprint;
         ZySourceSpan module_name;                 /* USE */
     } as;
 } ZyAstSpec;

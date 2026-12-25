@@ -43,7 +43,7 @@ grep -Eq 'LOAD_CONST +0 +; 10$' "$tmp/listing"
 grep -Eq 'LOAD_CONST +1 +; 20$' "$tmp/listing"
 grep -Eq ' ADD$' "$tmp/listing"
 
-# Parser ffaf3c5 lowers compound assignments to a read, operation and store.
+# Parser c6c5b01 lowers NAME updates to a read, operation and store.
 printf 'x = 5\nx *= 2 + 3\nx += 5\nshow(x)\n' > "$tmp/assign.zy"
 expect_output 30 run "$tmp/assign.zy"
 "$zyron" compile "$tmp/assign.zy"

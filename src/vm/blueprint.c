@@ -33,7 +33,8 @@ static bool find_hook(HookContext *ctx, ZyClass *meta, const char *name,
     if (status == ZY_CLASS_NO_ATTRIBUTE) return true;
     if (status == ZY_CLASS_OK) {
         const ZyFunction *fn = method_function(ctx->vm, member.value);
-        if (!fn || ((const ZyChunk *)fn)->is_async) status = ZY_CLASS_NOT_CALLABLE;
+        if (!fn || ((const ZyChunk *)fn)->is_async || ((const ZyChunk *)fn)->is_stream)
+            status = ZY_CLASS_NOT_CALLABLE;
         else if (fn->arity != 2) status = ZY_CLASS_BAD_ARITY;
         else {
             *method = member.value;

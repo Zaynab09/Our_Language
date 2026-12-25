@@ -9,8 +9,8 @@
           * The BLOCK contains FUNC methods (explicit first parameter this)
 --- a/prototypes/parser/descent.c
 +++ b/prototypes/parser/descent.c
-@@ -215,4 +215,10 @@
-     case ZY_KW_TRIGGER: spec.kind = ZY_AST_TRIGGER; break;
+@@ -251,4 +251,10 @@
+     switch (t.code) {
      case ZY_KW_BLUEPRINT: spec.kind = ZY_AST_BLUEPRINT; break;
 +    case ZY_KW_ASYNC:
 +        zy_parser_advance(p);
@@ -22,7 +22,7 @@
      case ZY_KW_WHEN: spec.kind = ZY_AST_WHEN; break;
 --- a/prototypes/parser/pratt.c
 +++ b/prototypes/parser/pratt.c
-@@ -114,5 +114,5 @@
+@@ -136,5 +136,5 @@
          return inside && close_delimiter(p, t, ZY_D_RPAREN, "expected )") ? inside : NULL;
      } else if (t.code == ZY_OP_PLUS || t.code == ZY_OP_MINUS || t.code == ZY_OP_BIT_NOT ||
 -               (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {

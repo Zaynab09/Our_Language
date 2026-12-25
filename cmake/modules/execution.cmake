@@ -1,7 +1,7 @@
 # Owner: Yusuf (feature/execution)
 # Register after the parser, functions and classes modules.
 set(zy_execution_deps zy_parser zy_semantic zy_closure zy_ast zy_lexer zy_frame
-                      zy_classes zy_value zy_memory zy_collections)
+                      zy_classes zy_value zy_memory zy_collections zy_iteration)
 foreach(dep IN LISTS zy_execution_deps)
     if(NOT TARGET ${dep})
         zy_skip(execution "needs ${dep}")
@@ -23,7 +23,8 @@ list(PREPEND zy_execution_deps zyron_metaclasses zy_async_frame)
 zy_add_library(zy_execution
     SOURCES src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c
             src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c
-            src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c
+            src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c src/vm/iteration.c
+            prototypes/memory/collection_roots.c prototypes/memory/value_items.c
     LINK ${zy_execution_deps})
 
 if(ZYRON_SANITIZE)
@@ -52,7 +53,8 @@ if(UNIX)
                  "$<TARGET_FILE:zyron>")
         add_test(NAME execution.programs COMMAND sh "${PROJECT_SOURCE_DIR}/tests/execution/test_programs.sh"
                  "$<TARGET_FILE:zyron>")
-        set_tests_properties(execution.cli execution.programs PROPERTIES TIMEOUT 60)
+        # LeakSanitizer exits once per CLI process in each .zy round trip.
+        set_tests_properties(execution.cli execution.programs PROPERTIES TIMEOUT 120)
     endif()
 else()
     zy_skip(execution.cli "needs POSIX file APIs")

@@ -18,6 +18,8 @@ team := $(addprefix $(DEPS)/,prototypes/ast/ast.c prototypes/parser/pratt.c \
         src/vm/frame.c src/vm/suspend.c src/runtime/closure.c)
 async := $(DEPS)/prototypes/async/async.c $(DEPS)/prototypes/async/async_frame.c \
          prototypes/memory/runtime_roots.c
+iteration := $(addprefix $(DEPS)/src/runtime/,iterator.c iterator_value.c generator.c) \
+             prototypes/memory/collection_roots.c prototypes/memory/value_items.c
 classes := $(DEPS)/prototypes/classes/classes.c \
            $(addprefix $(DEPS)/modules/metaclasses/src/,class_factory.c umed_adapter.c \
              diagnostic.c value_diagnostic.c fault.c async_rescue.c)
@@ -29,14 +31,14 @@ shared := $(team) $(value) src/lexer/lexer.c src/memory/allocator.c src/memory/a
           src/collections/span.c src/collections/table.c
 execution := src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c \
              src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c \
-             src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c
+             src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c src/vm/iteration.c
 cli := src/cli/main.c src/cli/loader.c
 parser_test := $(DEPS)/tests/integration/test_parser_semantic.c
 units := test_execution test_file test_validator test_metaclasses test_async
 tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test)
 programs := $(addprefix $(BUILD)/,zyron test_parser_semantic $(units))
 objects = $(patsubst %.c,$(OBJ)/%.o,$(1))
-core := $(call objects,$(shared) $(classes) $(async) $(execution))
+core := $(call objects,$(shared) $(classes) $(async) $(iteration) $(execution))
 
 .PHONY: all test sanitize
 .DELETE_ON_ERROR:
@@ -63,11 +65,11 @@ $(BUILD)/test_parser_semantic: $(call objects,$(shared) $(parser_test))
 $(programs):
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -lm -o $@
 
-$(DEPS)/.ready: tools/execution-deps.sh tools/execution-parser.patch tools/execution-async.patch
+$(DEPS)/.ready: tools/execution-deps.sh tools/execution-async.patch
 	sh $<
 
 # Declare generated sources even when the checkout has no build directory yet.
-$(team) $(classes) $(filter $(DEPS)/%,$(async)) $(parser_test): | $(DEPS)/.ready
+$(team) $(classes) $(filter $(DEPS)/%,$(async) $(iteration)) $(parser_test): | $(DEPS)/.ready
 
 # Tests use assert even when the caller selects release flags.
 $(call objects,$(tests)): private_flags := -UNDEBUG
@@ -81,4 +83,4 @@ $(OBJ)/%.o: %.c Makefile $(DEPS)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(INCLUDES) $(WARNINGS) $(CFLAGS) $(private_flags) -MMD -MP -c $< -o $@
 
--include $(patsubst %.c,$(OBJ)/%.d,$(shared) $(classes) $(async) $(execution) $(cli) $(tests))
+-include $(patsubst %.c,$(OBJ)/%.d,$(shared) $(classes) $(async) $(iteration) $(execution) $(cli) $(tests))

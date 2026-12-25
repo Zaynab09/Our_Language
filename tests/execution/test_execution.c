@@ -167,6 +167,54 @@ static void lifetime(void)
     zy_bytecode_free(m);
 }
 
+static void iteration(void)
+{
+    example("show(20 within [10, 20], 3 not within [1, nil], [2] within [[2]])\n"
+            "show(2.0 within span(0, 8, 2), 2.5 within span(0, 8))\n",
+            "true true true\ntrue false\n");
+    example("show([], [1, [2, 3], nil])\n"
+            "seal items = [[1]]\nitems[0][0] = 4\nshow(items)\n",
+            "[] [1, [2, 3], nil]\n[[4]]\n");
+    example("func next(x):\n    give x + 1\nshow(next(2))\n", "3\n");
+    example("func f():\n    attempt:\n        emit next(s)\n"
+            "    rescue:\n        emit 7\ns = f()\nshow(next(s))\n", "7\n");
+    example("func f():\n    emit 1\n    emit 2\ns = f()\n"
+            "cycle x within s:\n    show(x)\n    stop\nshow(next(s))\n", "1\n2\n");
+    example("func f():\n    emit nil\ns = f()\nshow(next(s))\n"
+            "cycle i within span(0, 2):\n    attempt:\n        next(s)\n"
+            "    rescue:\n        show(i)\n", "nil\n0\n1\n");
+    compile_error("func f():\n    emit 1\n    give 2\n", "give in stream");
+    compile_error("async func f():\n    emit 1\n", "emit in async");
+    compile_error("next()\n", "expects 1 argument");
+    compile_error("iter(1, 2)\n", "expects 1 argument");
+    compile_error("span(1)\n", "expects 2 or 3 arguments");
+    runtime_error("iter(5)\n", "TypeError");
+    runtime_error("show(1 within 2)\n", "TypeError");
+    runtime_error("next([])\n", "TypeError");
+    runtime_error("next(iter([]))\n", "StopIteration");
+    runtime_error("a = [1]\na[1] = 2\n", "IndexError");
+    runtime_error("show([][-1])\n", "IndexError");
+    runtime_error("show([1][nil])\n", "TypeError");
+    runtime_error("span(0, 3, 0)\n", "ValueError");
+    runtime_error("func f(x):\n    emit x\nf()\n", "expects 1");
+    runtime_error("func f():\n    emit val\n    val = 1\nnext(f())\n", "uninitialized");
+    runtime_error("func f():\n    emit next(s)\ns = f()\nnext(s)\n", "cannot resume stream");
+    runtime_error("blueprint Meta:\n    func before_create(this, name):\n"
+                  "        emit name\nblueprint A(meta=Meta):\n    null\n", "TypeError");
+
+    /* No suspended frame or list may survive its VM after the last root
+     * disappears. Repeat on the same module, including a partially read stream. */
+    ZyBytecode *m = compile("func items(x):\n    emit [x]\n    emit x\n"
+                            "s = items([1])\nshow(next(s))\n");
+    assert(zy_gc_collect(m->heap, NULL));
+    size_t count = zy_heap_count(m->heap);
+    for (size_t i = 0; i < 3; i++) {
+        output(m, "[[1]]\n");
+        assert(zy_gc_collect(m->heap, NULL) && zy_heap_count(m->heap) == count);
+    }
+    zy_bytecode_free(m);
+}
+
 int main(void)
 {
     example("", "");
@@ -197,6 +245,7 @@ int main(void)
     example("func sum(n):\n    when n == 0:\n        give 0\n"
             "    give n + sum(n - 1)\nshow(sum(150))\n", "11325\n");
     lifetime();
+    iteration();
     check_types();
 
     compile_error("show(unknown)\n", "NameError");

@@ -43,6 +43,26 @@ int main(void)
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_ADD, ZY_BC_HALT);
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_CALL, 1, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_HALT);
+    CHECK(&m, 0, true, ZY_BC_BUILD_LIST, 0, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_BUILD_LIST, 1, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_BUILD_LIST, 255, 255, 255, 255, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_GET_INDEX, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_DUP, ZY_BC_SET_INDEX, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_DUP2, ZY_BC_HALT);
+    CHECK(&m, 0, true, ZY_BC_LOAD_SHOW, ZY_BC_DUP, ZY_BC_DUP2,
+          ZY_BC_GET_INDEX, ZY_BC_SET_INDEX, ZY_BC_HALT);
+    assert(chunks[0].max_stack == 4);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_SPAN, 1, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_NEXT, ZY_BC_HALT);
+    /* DONE transfers no item. The fallthrough path has exactly one. */
+    CHECK(&m, 0, true, ZY_BC_LOAD_SHOW, ZY_BC_NEXT_OR_JUMP, 7, 0, 0, 0,
+          ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_NEXT_OR_JUMP, 6, 0, 0, 0,
+          ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_NEXT_OR_JUMP, 3, 0, 0, 0,
+          ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_STREAM, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_EMIT, ZY_BC_HALT);
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_POP);
 
@@ -152,6 +172,15 @@ int main(void)
     CHECK(&m, 1, true, ZY_BC_ASYNC, ZY_BC_LOAD_SHOW, ZY_BC_AWAIT, ZY_BC_RETURN);
     CHECK(&m, 1, false, ZY_BC_ASYNC, ZY_BC_JUMP, 0, 0, 0, 0);
     CHECK(&m, 1, false, ZY_BC_ASYNC, ZY_BC_ASYNC, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 1, true, ZY_BC_STREAM, ZY_BC_LOAD_SHOW, ZY_BC_EMIT, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    assert(chunks[1].is_stream && !chunks[1].is_async && chunks[1].entry == 1);
+    CHECK(&m, 1, false, ZY_BC_STREAM, ZY_BC_EMIT, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_STREAM, ZY_BC_LOAD_SHOW, ZY_BC_DUP, ZY_BC_EMIT, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_EMIT, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_STREAM, ZY_BC_LOAD_SHOW, ZY_BC_AWAIT, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_ASYNC, ZY_BC_STREAM, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_STREAM, ZY_BC_ASYNC, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_STREAM, ZY_BC_JUMP, 0, 0, 0, 0);
     CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0);
     CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0, ZY_BC_JUMP, 0, 0, 0, 0);
     CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0, ZY_BC_RETURN);

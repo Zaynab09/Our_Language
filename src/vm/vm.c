@@ -101,7 +101,7 @@ static bool value_error(VM *vm, ZyValueStatus status)
                          zy_call_current(&vm->calls)->function->name, vm->ip);
 }
 
-static bool reserve(VM *vm, size_t need)
+bool zy_vm_reserve(VM *vm, size_t need)
 {
     if (need > ZY_EXEC_MAX_SLOTS) {
         return zy_vm_error(vm, ZY_ERROR_RECURSION, "operand stack limit");
@@ -123,7 +123,7 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
 {
     const ZyFunction *fn = &chunk->fn;
     size_t base = vm->state.top - argc;
-    if (!reserve(vm, base + fn->local_count + chunk->max_stack)) return false;
+    if (!zy_vm_reserve(vm, base + fn->local_count + chunk->max_stack)) return false;
     switch (zy_call_enter(&vm->calls, fn, argc, &vm->state.top)) {
     case ZY_CALL_BAD_ARGC:
         return zy_vm_error(vm, ZY_ERROR_TYPE, "%.100s expects %zu arguments, got %zu",
@@ -192,6 +192,7 @@ static bool call(VM *vm, size_t argc)
     const ZyClosure *closure = zy_gc_data(value.as.object);
     if (closure->function != &builtin_show) {
         const ZyChunk *chunk = (const ZyChunk *)closure->function;
+        if (chunk->is_stream) return zy_vm_stream(vm, chunk, argc);
         if (chunk->is_async && vm->hook_depth)
             return zy_vm_error(vm, ZY_ERROR_METACLASS, "metaclass hooks must be synchronous");
         if (!enter(vm, chunk, argc)) return false;
@@ -263,6 +264,21 @@ static bool execute(VM *vm, size_t first, ZyValueStep *step)
             continue;
         }
         switch (ins.op) {
+        case ZY_BC_BUILD_LIST:
+        case ZY_BC_GET_INDEX:
+        case ZY_BC_SET_INDEX:
+        case ZY_BC_SPAN:
+        case ZY_BC_WITHIN:
+        case ZY_BC_ITER:
+        case ZY_BC_NEXT:
+        case ZY_BC_NEXT_OR_JUMP:
+            if (!zy_vm_iteration(vm, ins.op, arg)) return false;
+            break;
+        case ZY_BC_EMIT:
+            if (!step || vm->calls.count != first + 1)
+                return zy_exec_error(vm->error, vm->ip, "InternalError: invalid emit boundary");
+            *step = (ZyValueStep){ZY_YIELD, NULL, vm->state.stack[--vm->state.top]};
+            return true;
         case ZY_BC_AWAIT:
             if (!step || vm->calls.count != first + 1)
                 return zy_exec_error(vm->error, vm->ip, "InternalError: invalid await boundary");
@@ -365,6 +381,11 @@ static bool execute(VM *vm, size_t first, ZyValueStep *step)
             vm->state.stack[vm->state.top] = vm->state.stack[vm->state.top - 1];
             vm->state.top++;
             break;
+        case ZY_BC_DUP2:
+            vm->state.stack[vm->state.top] = vm->state.stack[vm->state.top - 2];
+            vm->state.stack[vm->state.top + 1] = vm->state.stack[vm->state.top - 1];
+            vm->state.top += 2;
+            break;
         case ZY_BC_IS_NIL:
             vm->state.stack[vm->state.top - 1] = zy_logic(vm->state.stack[vm->state.top - 1].tag == ZY_VALUE_NIL);
             break;
@@ -383,7 +404,7 @@ static bool execute(VM *vm, size_t first, ZyValueStep *step)
             break;
         case ZY_BC_RETURN: {
             if (step && vm->calls.count == first + 1) {
-                /* The scheduler, not RETURN, owns the suspended frame. */
+                /* The scheduler or generator owns the suspended frame. */
                 *step = (ZyValueStep){ZY_RETURN, NULL, vm->state.stack[vm->state.top - 1]};
                 return true;
             }
@@ -478,7 +499,7 @@ bool zy_vm_hook(VM *vm, ZyValue method, ZyValue receiver, ZyValue argument)
     if (vm->hook_depth >= 32)
         return zy_vm_error(vm, ZY_ERROR_RECURSION, "metaclass hook nesting limit");
     size_t first = vm->calls.count, top = vm->state.top, ip = vm->ip;
-    if (!reserve(vm, top + 3)) return false;
+    if (!zy_vm_reserve(vm, top + 3)) return false;
     vm->state.stack[vm->state.top++] = method;
     vm->state.stack[vm->state.top++] = receiver;
     vm->state.stack[vm->state.top++] = argument;

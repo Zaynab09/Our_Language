@@ -57,7 +57,14 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
     case ZY_BC_CAPTURE_LOCAL:
     case ZY_BC_CAPTURE_OUTER:
     case ZY_BC_ASYNC:
+    case ZY_BC_STREAM:
         return false; /* descriptors cannot appear within executable code */
+    case ZY_BC_EMIT:
+        return module->chunks[index].is_stream;
+    case ZY_BC_BUILD_LIST:
+        return arg <= ZY_EXEC_MAX_SLOTS - 1 - locals;
+    case ZY_BC_SPAN:
+        return arg == 2 || arg == 3;
     case ZY_BC_AWAIT:
         return !index || module->chunks[index].is_async;
     case ZY_BC_SOURCE: {
@@ -110,9 +117,16 @@ static bool signature(ZyChunk *chunk, size_t index, ZyExecError *error)
         chunk->capture_count++;
         chunk->entry = ins.next;
     }
-    chunk->is_async = index && chunk->entry < chunk->size && chunk->code[chunk->entry] == ZY_BC_ASYNC;
-    if (chunk->is_async) chunk->entry++;
+    bool prefix = index && chunk->entry < chunk->size;
+    chunk->is_async = prefix && chunk->code[chunk->entry] == ZY_BC_ASYNC;
+    chunk->is_stream = prefix && chunk->code[chunk->entry] == ZY_BC_STREAM;
+    if (chunk->is_async || chunk->is_stream) chunk->entry++;
     return chunk->entry < chunk->size || invalid(chunk, chunk->entry, error, "missing body");
+}
+
+static bool conditional_jump(ZyOpcode op)
+{
+    return op == ZY_BC_JUMP_IF_FALSE || op == ZY_BC_NEXT_OR_JUMP;
 }
 
 /* During the structural pass a zero marks an operand byte and UINT32_MAX
@@ -137,7 +151,7 @@ static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
             return invalid(chunk, ip, error, "execution falls off end of code");
         }
         depths[ip] = UINT32_MAX;
-        if (ins.op == ZY_BC_JUMP_IF_FALSE) (*branches)++;
+        if (conditional_jump(ins.op)) (*branches)++;
         if (ins.op == ZY_BC_ATTEMPT) chunk->rescue_count++;
         if (ins.op == ZY_BC_AWAIT) chunk->has_await = true;
     }
@@ -158,7 +172,7 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
     for (size_t ip = chunk->entry; ip < chunk->size;) {
         ZyInstruction ins;
         zy_decode(chunk, ip, &ins);
-        if ((ins.op == ZY_BC_JUMP || ins.op == ZY_BC_JUMP_IF_FALSE || ins.op == ZY_BC_ATTEMPT) &&
+        if ((ins.op == ZY_BC_JUMP || conditional_jump(ins.op) || ins.op == ZY_BC_ATTEMPT) &&
             (ins.argument >= chunk->size || !depths[ins.argument])) {
             return invalid(chunk, ip, error, "jump outside code or into an operand");
         }
@@ -179,10 +193,13 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
             zy_decode(chunk, ip, &ins);
             const ZyOpcodeInfo *info = &zy_opcodes[ins.op];
             size_t pops = info->pops;
-            if (ins.op == ZY_BC_CALL) pops += ins.argument;
+            if (ins.op == ZY_BC_CALL || ins.op == ZY_BC_BUILD_LIST || ins.op == ZY_BC_SPAN)
+                pops += ins.argument;
             if (ins.op == ZY_BC_BUILD_CLASS) pops += zy_class_operands(ins.argument);
             if (depth < pops) return invalid(chunk, ip, error, "stack underflow");
             if (ins.op == ZY_BC_TRIGGER) break;
+            if (ins.op == ZY_BC_EMIT && depth != 1)
+                return invalid(chunk, ip, error, "emit requires exactly one item");
             if (ins.op == ZY_BC_ATTEMPT && depth != 0) {
                 return invalid(chunk, ip, error, "attempt requires an empty stack");
             }
@@ -190,10 +207,11 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
                 if (depth != pops) return invalid(chunk, ip, error, "extra values at exit");
                 break;
             }
-            depth = depth - pops + info->pushes;
-            if (ins.op == ZY_BC_JUMP_IF_FALSE) {
+            depth -= pops;
+            if (conditional_jump(ins.op)) {
                 pending[count++] = (Path){ins.argument, (uint32_t)depth};
             }
+            depth += info->pushes;
             ip = ins.op == ZY_BC_JUMP ? ins.argument : ins.next;
         }
         if (depths[ip] != depth) return invalid(chunk, ip, error, "inconsistent stack depth");

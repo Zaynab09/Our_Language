@@ -1,0 +1,10 @@
+blueprint Score:
+    total = 0
+
+points = [2, 3, 4]
+bonus = 1
+bonus += 2
+points[1] *= bonus
+cycle point within points:
+    Score.total += point
+show(points, Score.total)

@@ -34,7 +34,7 @@ typedef struct {
     /* Derived from the bytecode prefix, never borrowed from the compiler. */
     size_t entry, capture_count;
     size_t parent_locals, parent_captures; /* minimum slots required by LOAD_FUNC */
-    bool is_async, has_await;
+    bool is_async, has_await, is_stream;
 } ZyChunk;
 
 typedef struct {

@@ -60,3 +60,18 @@ ZY_OP(ASYNC,         0x4b, 0, 0, 0)
 ZY_OP(AWAIT,         0x4c, 0, 1, 1)
 /* File id, start byte, line, column. Width of the ASCII keyword in bytes. */
 ZY_OP(SOURCE,        0x4d, 4, 4, 0)
+
+/* BUILD_LIST and SPAN consume the count encoded in their operand. */
+ZY_OP(BUILD_LIST,    0x50, 4, 0, 1)
+ZY_OP(GET_INDEX,     0x51, 0, 2, 1)
+ZY_OP(SET_INDEX,     0x52, 0, 3, 0)
+ZY_OP(DUP2,          0x53, 0, 2, 4)
+ZY_OP(SPAN,          0x54, 4, 0, 1)
+ZY_OP(ITER,          0x55, 0, 1, 1)
+ZY_OP(NEXT,          0x56, 0, 1, 1)
+/* On DONE the taken branch consumes the iterator without pushing an item. */
+ZY_OP(NEXT_OR_JUMP,  0x57, 4, 1, 1)
+/* STREAM, like ASYNC, is a function prefix after any captures. */
+ZY_OP(STREAM,        0x58, 0, 0, 0)
+ZY_OP(EMIT,          0x59, 0, 1, 0)
+ZY_OP(WITHIN,        0x5a, 0, 2, 1)

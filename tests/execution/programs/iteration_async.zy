@@ -1,0 +1,14 @@
+async func get(x):
+    give x
+func values():
+    emit [1]
+    emit [2]
+async func consume(s):
+    cycle item within s:
+        attempt:
+            item[0] += await get(10)
+            show(item)
+        ensure:
+            show(await get("done"))
+    give 42
+show(await consume(values()))

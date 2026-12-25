@@ -6,19 +6,10 @@
 
 /* Linker-wrapped allocation failures exercise the real scheduler, paused
  * frames, captured locals, and cleanup at each VM allocation boundary. */
-int main(void)
+static void check_allocations(const char *name, const char *source)
 {
-    const char source[] =
-        "func build(prefix):\n"
-        "    async func worker():\n"
-        "        attempt:\n            give prefix + await query()\n"
-        "        ensure:\n            await query()\n"
-        "    give worker\n"
-        "async func query():\n    give \"o\" + \"k\"\n"
-        "show(await build(\"answer \")())\n";
-    zy_test_start();
     ZyExecError error = {0};
-    ZyBytecode *m = zy_compile_source(source, sizeof source - 1, &error);
+    ZyBytecode *m = zy_compile_source(source, strlen(source), &error);
     ZY_CHECK(m && zy_gc_collect(m->heap, NULL));
     size_t live = zy_test_live_blocks(), baseline = zy_heap_count(m->heap);
     size_t allowed = 0;
@@ -38,6 +29,26 @@ int main(void)
     }
     zy_bytecode_free(m);
     ZY_CHECK(allowed > 0 && !zy_test_live_blocks());
-    printf("async VM: %zu allocation failures, zero live blocks\n", allowed);
+    printf("%s VM: %zu allocation failures, zero live blocks\n", name, allowed);
+}
+
+int main(void)
+{
+    zy_test_start();
+    check_allocations("async",
+        "func build(prefix):\n"
+        "    async func worker():\n"
+        "        attempt:\n            give prefix + await query()\n"
+        "        ensure:\n            await query()\n"
+        "    give worker\n"
+        "async func query():\n    give \"o\" + \"k\"\n"
+        "show(await build(\"answer \")())\n");
+    check_allocations("iteration",
+        "func items(xs):\n"
+        "    cycle x within xs:\n"
+        "        emit [x, x + 1]\n"
+        "cycle pair within items(span(1, 4)):\n"
+        "    pair[0] += pair[1]\n"
+        "    show(next(iter(pair)))\n");
     return 0;
 }

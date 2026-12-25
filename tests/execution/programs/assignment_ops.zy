@@ -1,0 +1,35 @@
+blueprint Counter:
+    n = 10
+x = 10
+a = [10]
+x += 5
+a[0] += 5
+Counter.n += 5
+show(x, a[0], Counter.n)
+x -= 3
+a[0] -= 3
+Counter.n -= 3
+show(x, a[0], Counter.n)
+x *= 2
+a[0] *= 2
+Counter.n *= 2
+show(x, a[0], Counter.n)
+x //= 5
+a[0] //= 5
+Counter.n //= 5
+show(x, a[0], Counter.n)
+x %= 3
+a[0] %= 3
+Counter.n %= 3
+show(x, a[0], Counter.n)
+x += 2
+a[0] += 2
+Counter.n += 2
+x **= 3
+a[0] **= 3
+Counter.n **= 3
+show(x, a[0], Counter.n)
+x /= 2
+a[0] /= 2
+Counter.n /= 2
+show(x, a[0], Counter.n)

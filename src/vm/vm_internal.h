@@ -5,9 +5,15 @@
 #include "zyron/async_rescue.h"
 #include "zyron/closure.h"
 #include "zyron/fault.h"
+#include "zyron/generator.h"
 #include "zyron/umed_adapter.h"
 
 typedef struct {
+    /* First member so the generator callback can recover its owning VM. */
+    ZyGeneratorStack generators;
+    size_t stream_slots;
+    unsigned stream_depth;
+    ZyIterStatus stream_status;
     ZyBytecode *module;
     ZyChunk *chunks;
     ZyHandler *handlers;
@@ -30,6 +36,9 @@ typedef struct {
 } VM;
 
 bool zy_vm_raise(VM *vm, const ZyError *diagnostic);
+bool zy_vm_reserve(VM *vm, size_t need);
+bool zy_vm_stream(VM *vm, const ZyChunk *chunk, size_t argc);
+bool zy_vm_iteration(VM *vm, ZyOpcode op, size_t argument);
 bool zy_vm_run_frames(VM *vm, size_t first, ZyValueStep *step);
 bool zy_vm_run_tasks(VM *vm);
 bool zy_vm_spawn(VM *vm);

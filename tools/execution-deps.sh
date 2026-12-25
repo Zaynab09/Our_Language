@@ -19,10 +19,10 @@ extract() {
     tar -xf "$stage/source.tar" -C "$stage/tree"
 }
 
-extract iteration ffaf3c5c12b3bacf2581ce48ed25cb8722236f48 prototypes/parser
-# Only the generated snapshot needs this bridge while the shared parser
-# catches up to the new AST fields for meta=, attempt/rescue/ensure and trigger.
-git apply --directory="$stage/tree" tools/execution-parser.patch
+extract iteration c6c5b0183452470ce3664626bcf360d76378ae88 prototypes/parser \
+    include/zyron/iter_status.h include/zyron/iterator.h include/zyron/generator.h \
+    src/runtime/iterator.c src/runtime/iterator_value.c src/runtime/iterator_internal.h \
+    src/runtime/generator.c
 extract classes 9416ed0c8039b3286377d530bd9994f1d732f177 prototypes/ast prototypes/classes
 extract functions-closures 987f75ce86a6ebcba6bea8f5940f7fd528c15776 include src tests/integration/test_parser_semantic.c
 # Match the async prototype's function flag, prefix await and cancel builtin.

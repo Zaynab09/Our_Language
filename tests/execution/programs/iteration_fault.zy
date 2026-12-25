@@ -1,0 +1,11 @@
+func failing():
+    attempt:
+        emit 1
+        trigger "stream fault"
+    ensure:
+        emit 2
+        show("cleaned")
+s = failing()
+show(next(s), next(s))
+cycle x within s:
+    show("unreachable")

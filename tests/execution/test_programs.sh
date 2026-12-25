@@ -59,3 +59,21 @@ program "$here/programs/async_many.zy" 'early\n1200 early\n'
 program "$here/programs/async_cancel_rescue.zy" 'true\ninterrupted\nensure ok\nrecovered false\n'
 program "$here/programs/async_meta.zy" 'create! Base\ncreate! Blocked\ncaught\nafter !\ntrue\n'
 program "$here/programs/async_recover.zy" 'discarded temporaries\ninner\nouter\nresult 17\n'
+
+# Direct execution and bytecode-only execution must agree on the order of
+# side effects as well as the result. All three assignment forms use the
+# same seven arithmetic operators.
+program "$examples/iteration.zy" 'created\nstarted\n10\nnil\n30\nfinished\nexhausted\n'
+program "$examples/compound.zy" '[2, 9, 4] 15\n'
+program "$here/programs/iteration_control.zy" 'true true\n10 nil 10\n40\nvalue 5\ndone 5\ndone 4\nvalue 3\ndone 3\ndone 2\nreturn\n4\n'
+program "$here/programs/iteration_nested.zy" '[10, 90] [10, 90] [11, 90]\nnil nil\n'
+program "$here/programs/iteration_fault.zy" '1 2\ncleaned\n' 'RuntimeError: stream fault at 4:9'
+program "$here/programs/iteration_async.zy" '[11]\ndone\n[12]\ndone\n42\n'
+program "$here/programs/assignment_once.zy" 'target\nindex\nrhs\n[[7], []]\nreceiver\nrhs\n20\nindex error\nunchanged 20\n'
+program "$here/programs/assignment_ops.zy" '15 15 15\n12 12 12\n24 24 24\n4 4 4\n1 1 1\n27 27 27\n13.5 13.5 13.5\n'
+for op in ITER NEXT NEXT_OR_JUMP STREAM EMIT; do
+    grep -Eq "[[:space:]]$op([[:space:]]|$)" "$tmp/iteration.asm"
+done
+for op in BUILD_LIST DUP2 GET_INDEX SET_INDEX GET_ATTR SET_ATTR; do
+    grep -Eq "[[:space:]]$op([[:space:]]|$)" "$tmp/compound.asm"
+done

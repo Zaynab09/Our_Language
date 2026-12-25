@@ -292,6 +292,10 @@ static bool binary(Compiler *c, const ZyAstSpec *spec)
 {
     ZySourceSpan op = spec->as.binary.op;
     if (!generate(c, spec->as.binary.left)) return false;
+    bool negate = spec->as.binary.code == ZY_AST_OP_NOT_WITHIN;
+    if (negate || matches(c, op, "within"))
+        return generate(c, spec->as.binary.right) && emit(c, ZY_BC_WITHIN, 0) &&
+               (!negate || emit(c, ZY_BC_NOT, 0));
     bool either = matches(c, op, "or");
     bool fallback = matches(c, op, "??");
     if (!either && !fallback && !matches(c, op, "and")) {
@@ -343,6 +347,89 @@ static bool name_operand(Compiler *c, ZyOpcode op, ZySourceSpan span)
 {
     ZyValue name = zy_nil();
     return text_value(c, span, false, &name) && constant(c, op, name);
+}
+
+/* A hidden local keeps the cursor live across emit, await and exception
+ * handlers. The body, including any ATTEMPT, starts with no temporaries. */
+static bool cycle(Compiler *c, const ZyAstSpec *spec)
+{
+    size_t cursor = c->chunk->fn.local_count++;
+    if (!generate(c, spec->as.cycle.source) || !emit(c, ZY_BC_ITER, 0) ||
+        !emit(c, ZY_BC_STORE, cursor)) return false;
+    Loop loop = {.start = c->chunk->size, .exits = UINT32_MAX};
+    Loop *outer = c->loop;
+    c->loop = &loop;
+    bool ok = emit(c, ZY_BC_LOAD, cursor) && jump(c, ZY_BC_NEXT_OR_JUMP, &loop.exits) &&
+              store_name(c, spec->as.cycle.name, NULL) && generate(c, spec->as.cycle.body) &&
+              emit(c, ZY_BC_JUMP, loop.start);
+    c->loop = outer;
+    if (!ok) return false;
+    patch(c, loop.exits);
+    return constant(c, ZY_BC_LOAD_CONST, zy_nil()) && emit(c, ZY_BC_STORE, cursor);
+}
+
+static bool assignment(Compiler *c, const ZyAstSpec *spec)
+{
+    const ZyAstSpec *target = zy_ast_view(spec->as.assign.target);
+    if (target->kind == ZY_AST_NAME)
+        return store_name(c, target->span, spec->as.assign.value);
+
+    /* Save the receiver (and index) below the old value. Even a call or
+     * await on the RHS cannot cause the target expression to run twice. */
+    bool index = target->kind == ZY_AST_INDEX;
+    if (index) {
+        if (!generate(c, target->as.index.object) || !generate(c, target->as.index.index))
+            return false;
+    } else if (target->kind == ZY_AST_MEMBER) {
+        if (!generate(c, target->as.member.object)) return false;
+    } else return zy_exec_error(c->error, target->span.begin, "CompileError: invalid target");
+
+    ZySourceSpan op = spec->as.assign.compound_op;
+    if (op.end) {
+        if (index) {
+            if (!emit(c, ZY_BC_DUP2, 0) || !emit(c, ZY_BC_GET_INDEX, 0)) return false;
+        } else if (!emit(c, ZY_BC_DUP, 0) ||
+                   !name_operand(c, ZY_BC_GET_ATTR, target->as.member.name)) return false;
+    }
+    if (!generate(c, spec->as.assign.value)) return false;
+    if (op.end) {
+        op.end--; /* the final '=' belongs to the assignment */
+        if (!operation(c, op, 2)) return false;
+    }
+    return index ? emit(c, ZY_BC_SET_INDEX, 0)
+                 : name_operand(c, ZY_BC_SET_ATTR, target->as.member.name);
+}
+
+static bool expressions(Compiler *c, ZyAstList list)
+{
+    for (size_t i = 0; i < list.count; i++)
+        if (!generate(c, list.items[i])) return false;
+    return true;
+}
+
+static bool call_expression(Compiler *c, const ZyAstSpec *spec)
+{
+    const ZyAstSpec *fn = zy_ast_view(spec->as.call.callee);
+    ZyAstList args = spec->as.call.args;
+    if (fn->kind == ZY_AST_NAME &&
+        zy_semantic_resolve(c->semantic, c->function->scope, fn->span).kind == ZY_NAME_BUILTIN) {
+        if (matches(c, fn->span, "span")) {
+            if (args.count != 2 && args.count != 3)
+                return zy_exec_error(c->error, fn->span.begin, "CompileError: span expects 2 or 3 arguments");
+            return expressions(c, args) && emit(c, ZY_BC_SPAN, args.count);
+        }
+        ZyOpcode op = matches(c, fn->span, "cancel") ? ZY_BC_CANCEL :
+                      matches(c, fn->span, "iter") ? ZY_BC_ITER :
+                      matches(c, fn->span, "next") ? ZY_BC_NEXT : ZY_BC_CALL;
+        if (op != ZY_BC_CALL) {
+            if (args.count != 1)
+                return zy_exec_error(c->error, fn->span.begin, "CompileError: %.80s expects 1 argument",
+                                     c->semantic->name);
+            return generate(c, args.items[0]) && emit(c, op, 0);
+        }
+    }
+    return generate(c, spec->as.call.callee) && expressions(c, args) &&
+           emit(c, ZY_BC_CALL, args.count);
 }
 
 static bool load_function(Compiler *c, const ZyAstNode *node)
@@ -486,10 +573,12 @@ static bool generate(Compiler *c, const ZyAstNode *node)
     switch (spec->kind) {
     case ZY_AST_MODULE:
     case ZY_AST_BLOCK:
-        for (size_t i = 0; i < spec->as.children.count; i++) {
-            if (!generate(c, spec->as.children.items[i])) return false;
-        }
-        return true;
+        return expressions(c, spec->as.children);
+    case ZY_AST_LIST:
+        return expressions(c, spec->as.children) && emit(c, ZY_BC_BUILD_LIST, spec->as.children.count);
+    case ZY_AST_INDEX:
+        return generate(c, spec->as.index.object) && generate(c, spec->as.index.index) &&
+               emit(c, ZY_BC_GET_INDEX, 0);
     case ZY_AST_LITERAL: {
         ZyValue value = zy_nil();
         return read_literal(c, spec->span, &value) && constant(c, ZY_BC_LOAD_CONST, value);
@@ -518,33 +607,16 @@ static bool generate(Compiler *c, const ZyAstNode *node)
         return generate(c, spec->as.unary.operand) && operation(c, spec->as.unary.op, 1);
     case ZY_AST_BINARY:
         return binary(c, spec);
-    case ZY_AST_ASSIGN: {
-        const ZyAstSpec *target = zy_ast_view(spec->as.assign.target);
-        if (target->kind == ZY_AST_MEMBER && !spec->as.assign.compound_op.end) {
-            return generate(c, target->as.member.object) && generate(c, spec->as.assign.value) &&
-                   name_operand(c, ZY_BC_SET_ATTR, target->as.member.name);
-        }
-        if (target->kind != ZY_AST_NAME) break;
-        return store_name(c, target->span, spec->as.assign.value);
-    }
-    case ZY_AST_CALL: {
-        const ZyAstSpec *fn = zy_ast_view(spec->as.call.callee);
-        if (fn->kind == ZY_AST_NAME && matches(c, fn->span, "cancel") &&
-            zy_semantic_resolve(c->semantic, c->function->scope, fn->span).kind == ZY_NAME_BUILTIN) {
-            if (spec->as.call.args.count != 1)
-                return zy_exec_error(c->error, fn->span.begin, "CompileError: cancel expects 1 argument");
-            return generate(c, spec->as.call.args.items[0]) && emit(c, ZY_BC_CANCEL, 0);
-        }
-        if (!generate(c, spec->as.call.callee)) return false;
-        for (size_t i = 0; i < spec->as.call.args.count; i++) {
-            if (!generate(c, spec->as.call.args.items[i])) return false;
-        }
-        return emit(c, ZY_BC_CALL, spec->as.call.args.count);
-    }
+    case ZY_AST_ASSIGN:
+        return assignment(c, spec);
+    case ZY_AST_CALL:
+        return call_expression(c, spec);
     case ZY_AST_FUNC:
         return load_function(c, node) && store_name(c, spec->as.func.name, NULL);
     case ZY_AST_GIVE:
         return generate(c, spec->as.single.expr) && leave(c, GIVE);
+    case ZY_AST_EMIT:
+        return generate(c, spec->as.single.expr) && emit(c, ZY_BC_EMIT, 0);
     case ZY_AST_EXPR_STMT:
         return generate(c, spec->as.single.expr) && emit(c, ZY_BC_POP, 0);
     case ZY_AST_USE:
@@ -554,6 +626,8 @@ static bool generate(Compiler *c, const ZyAstNode *node)
         return conditional(c, spec);
     case ZY_AST_UNTIL:
         return until(c, spec);
+    case ZY_AST_CYCLE:
+        return cycle(c, spec);
     case ZY_AST_STOP:
         if (!c->loop) break;
         return leave(c, STOP);
@@ -573,9 +647,9 @@ static bool compile_chunk(Compiler *c, size_t index)
 {
     const ZySemanticFunction *fn = &c->semantic->functions[index];
     const ZyAstSpec *spec = zy_ast_view(fn->node);
-    if (fn->is_stream) {
+    if (index && fn->is_stream && spec->as.func.is_async) {
         return zy_exec_error(c->error, spec->span.begin,
-                             "CompileError: streams are not supported yet");
+                             "SyntaxError: emit in async function");
     }
     c->function = fn;
     c->chunk = &c->module->chunks[index];
@@ -597,6 +671,7 @@ static bool compile_chunk(Compiler *c, size_t index)
                   (size_t)capture.index)) return false;
     }
     if (spec->as.func.is_async && !emit(c, ZY_BC_ASYNC, 0)) return false;
+    if (fn->is_stream && !emit(c, ZY_BC_STREAM, 0)) return false;
     /* CALL leaves the arguments in local slots. Check all of them before
      * the first statement, even when the body never reads a parameter. */
     for (size_t slot = 0; slot < fn->arity; slot++) {

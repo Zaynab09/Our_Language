@@ -5,7 +5,7 @@
 #include <string.h>
 
 /* LANGUAGE_SPEC.md, section 14 */
-static const char *const builtins[] = {"show", "iter",  "next", "span", "input",
+static const char *const builtins[] = {"show", "iter",  "next", "span", "input", "cancel",
                                        "len",  "type", "whole", "real", "text"};
 
 static const char *name_text(ZySemantic *semantic, ZySourceSpan span)

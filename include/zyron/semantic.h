@@ -21,7 +21,7 @@ typedef enum {
     ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE,
     ZY_SEMANTIC_SEALED_REASSIGNED, /* x = 2 after seal x */
     ZY_SEMANTIC_SEAL_DECLARED,     /* seal x when x already exists here */
-    ZY_SEMANTIC_BLUEPRINT_BODY,    /* only methods and null for now */
+    ZY_SEMANTIC_BLUEPRINT_BODY,    /* only methods, name = value and null */
     ZY_SEMANTIC_METHOD_THIS,       /* the first parameter must be this */
     ZY_SEMANTIC_LEAVES_ENSURE      /* give, stop or skip would leave an ensure block */
 } ZySemanticStatus;

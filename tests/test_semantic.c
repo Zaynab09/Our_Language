@@ -223,8 +223,14 @@ static const ZyAstNode *statement(size_t indent)
         size_t count = 0;
         while (!take(')')) {
             assert(count < 8);
-            params[count++] =
+            const ZyAstNode *item =
                 make((ZyAstSpec){.kind = ZY_AST_NAME, .span = word()});
+            if (spec.kind == ZY_AST_BLUEPRINT && take('=')) { /* meta=Name */
+                spec.as.blueprint.meta =
+                    make((ZyAstSpec){.kind = ZY_AST_NAME, .span = word()});
+                continue;
+            }
+            params[count++] = item;
             take(',');
         }
         const ZyAstNode *content = body(indent);
@@ -653,10 +659,51 @@ static void test_blueprint(void)
                  ZY_SEMANTIC_UNKNOWN_NAME, "run");
     expect_error("seal Dog = 1\nblueprint Dog():\n    null\n",
                  ZY_SEMANTIC_SEALED_REASSIGNED, "Dog");
-    expect_error("blueprint Dog():\n    legs = 4\n",
-                 ZY_SEMANTIC_BLUEPRINT_BODY, "legs = 4");
     expect_error("cycle i within span(0, 5):\n    blueprint Dog():\n        stop\n",
                  ZY_SEMANTIC_BLUEPRINT_BODY, "stop");
+}
+
+static void test_class_fields(void)
+{
+    /* A field belongs to the class: it takes no slot and captures as usual. */
+    assert(analyze("func make(n):\n"
+                   "    blueprint Dog():\n"
+                   "        legs = n + 1\n"
+                   "        func count(this):\n"
+                   "            give this.legs + n\n"
+                   "    give Dog\n") == ZY_SEMANTIC_OK);
+    assert(semantic.functions[1].scope->count == 2); /* n and Dog */
+    assert(same(last(2, "n"), ZY_NAME_CAPTURE, 0));
+    finish();
+    /* It may share its name with a sealed variable outside. */
+    expect_ok("seal legs = 2\nblueprint Dog():\n    legs = legs + 2\n");
+
+    expect_error("blueprint Dog():\n    legs = f1\n", ZY_SEMANTIC_UNKNOWN_NAME, "f1");
+    /* It is reached through this or the class, not by its bare name. */
+    expect_error("blueprint Dog():\n    legs = 4\n    func count(this):\n        give legs\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "legs");
+    expect_error("blueprint Dog():\n    legs = 4\nshow(legs)\n", ZY_SEMANTIC_UNKNOWN_NAME,
+                 "legs");
+    /* Only a plain name can be a field. */
+    expect_error("d = 1\nblueprint Dog():\n    d.legs = 4\n", ZY_SEMANTIC_BLUEPRINT_BODY,
+                 "d.legs = 4");
+    expect_error("blueprint Dog():\n    seal legs = 4\n", ZY_SEMANTIC_BLUEPRINT_BODY,
+                 "seal legs = 4");
+    expect_error("blueprint Dog():\n    show(1)\n", ZY_SEMANTIC_BLUEPRINT_BODY, "show(1)");
+}
+
+static void test_metaclass(void)
+{
+    assert(analyze("func make(Meta):\n"
+                   "    func inner():\n"
+                   "        blueprint Dog(meta=Meta):\n"
+                   "            null\n"
+                   "    give inner\n") == ZY_SEMANTIC_OK);
+    assert(same(last(2, "Meta"), ZY_NAME_CAPTURE, 0));
+    finish();
+    expect_ok("blueprint Audit():\n    null\nblueprint User():\n    null\n"
+              "blueprint Student(User, meta=Audit):\n    null\n");
+    expect_error("blueprint Dog(meta=m1):\n    null\n", ZY_SEMANTIC_UNKNOWN_NAME, "m1");
 }
 
 static void test_method_this(void)
@@ -742,9 +789,11 @@ int main(void)
     test_attempt();
     test_leaving_ensure();
     test_blueprint();
+    test_class_fields();
+    test_metaclass();
     test_method_this();
     test_empty_source();
     test_bad_input_and_depth();
-    puts("semantic: 16 tests passed");
+    puts("semantic: 18 tests passed");
     return 0;
 }

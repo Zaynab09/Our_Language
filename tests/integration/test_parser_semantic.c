@@ -92,6 +92,7 @@ static void test_blueprints(void)
                    "dog = Dog()\ndog.speak()\n") == ZY_SEMANTIC_OK);
     assert(semantic.count == 3 && semantic.functions[1].arity == 1);
     finish();
+    expect_ok("blueprint Dog:\n    legs = 4\n    func count(this):\n        give this.legs\n");
     expect_error("blueprint Dog:\n    func speak():\n        null\n",
                  ZY_SEMANTIC_METHOD_THIS, "speak");
     expect_error("show(this)\n", ZY_SEMANTIC_UNKNOWN_NAME, "this");
@@ -111,7 +112,8 @@ static void test_errors(void)
     expect_error("seal PI = 3.14159\ns = \"\xd1\x91\xd0\xb6\"\nPI = 10\n",
                  ZY_SEMANTIC_SEALED_REASSIGNED, "PI");
     expect_error("x = 1\r\nseal x = 2\r\n", ZY_SEMANTIC_SEAL_DECLARED, "x");
-    expect_error("blueprint Dog:\n    legs = 4\n", ZY_SEMANTIC_BLUEPRINT_BODY, "legs = 4");
+    expect_error("blueprint Dog:\n    seal legs = 4\n", ZY_SEMANTIC_BLUEPRINT_BODY,
+                 "seal legs = 4");
 }
 
 int main(void)

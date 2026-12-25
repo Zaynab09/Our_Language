@@ -205,22 +205,29 @@ static bool takes_this(ZySemantic *semantic, const ZyAstSpec *method)
            strcmp(name_text(semantic, zy_ast_view(params.items[0])->span), "this") == 0;
 }
 
-/* Methods belong to the class, so their names are not declared in the scope. */
+/* Methods and fields belong to the class: their names are not declared in the scope. */
 static ZySemanticStatus visit_blueprint(ZySemantic *semantic, size_t function,
                                         const ZyAstSpec *spec, int depth)
 {
     ZySemanticStatus status =
         visit_all(semantic, function, spec->as.blueprint.bases, 0, depth);
+    if (status == ZY_SEMANTIC_OK && spec->as.blueprint.meta != NULL) {
+        status = visit(semantic, function, spec->as.blueprint.meta, 0, depth);
+    }
     ZyAstList body = statements_of(spec->as.blueprint.body);
     for (size_t i = 0; i < body.count && status == ZY_SEMANTIC_OK; i++) {
         const ZyAstSpec *item = zy_ast_view(body.items[i]);
         if (item->kind == ZY_AST_FUNC && !takes_this(semantic, item)) {
             return fail(semantic, ZY_SEMANTIC_METHOD_THIS, item->as.func.name);
         }
-        /* shortcut: no class fields, add them when section 11 defines them. */
-        status = item->kind == ZY_AST_FUNC || item->kind == ZY_AST_NULL
-                     ? visit(semantic, function, body.items[i], 0, depth)
-                     : fail(semantic, ZY_SEMANTIC_BLUEPRINT_BODY, item->span);
+        if (item->kind == ZY_AST_ASSIGN && !item->as.assign.is_sealed &&
+            zy_ast_view(item->as.assign.target)->kind == ZY_AST_NAME) {
+            status = visit(semantic, function, item->as.assign.value, 0, depth);
+        } else if (item->kind == ZY_AST_FUNC || item->kind == ZY_AST_NULL) {
+            status = visit(semantic, function, body.items[i], 0, depth);
+        } else {
+            status = fail(semantic, ZY_SEMANTIC_BLUEPRINT_BODY, item->span);
+        }
     }
     return status;
 }

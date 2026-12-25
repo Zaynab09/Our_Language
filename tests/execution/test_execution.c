@@ -58,8 +58,8 @@ static void runtime_error(const char *source, const char *message)
     zy_bytecode_free(m);
 }
 
-/* Supply the resolved bindings without changing the team's parser or AST.
- * The module's x and the function's x deliberately have different types. */
+/* The embedding API can still type unannotated names. The module's x
+ * and the function's x deliberately have different types. */
 static ZyType annotation(const void *context, const ZyAstNode *owner, const char *name)
 {
     if (!strcmp(name, "x")) return owner == context ? ZY_TYPE_WHOLE : ZY_TYPE_REAL;
@@ -134,8 +134,44 @@ static void check_types(void)
     type_failure("x = 1\ns = \"bad\"\nx = s\n", "TypeError: expected whole, got text");
     type_failure("byte = 1 + 4\n", "TypeError: expected octet, got whole");
     type_failure("func f(x, count):\n    show(x)\nf(1, false)\n", "TypeError: expected whole");
+    /* A declared type, even dynamic, takes priority over the callback. */
+    m = typed("x: text = \"ok\"\nprice: dynamic = false\nshow(x, price)\n", &error);
+    assert(m);
+    output(m, "ok false\n");
+    zy_bytecode_free(m);
     assert(strstr(zy_exec_value_message(ZY_VAL_TOO_DEEP), "RecursionError"));
     assert(strstr(zy_exec_value_message(ZY_VAL_UNHASHABLE), "TypeError"));
+}
+
+static void source_annotations(void)
+{
+    /* The parser must pass every annotation through to the operand of
+     * CHECK_TYPE, including those whose values require another module. */
+    for (unsigned type = ZY_TYPE_DYNAMIC; type <= ZY_TYPE_TASK; type++) {
+        char source[128];
+        snprintf(source, sizeof source, "func f(x: %s):\n    give x\n",
+                 zy_type_name((ZyType)type));
+        ZyBytecode *m = compile(source);
+        assert(m->chunk_count == 2);
+        const ZyChunk *f = &m->chunks[1];
+        ZyInstruction ins;
+        assert(zy_decode(f, 0, &ins) && ins.op == ZY_BC_LOAD && ins.argument == 0);
+        assert(zy_decode(f, ins.next, &ins));
+        if (type == ZY_TYPE_DYNAMIC) {
+            assert(ins.op == ZY_BC_RETURN);
+        } else {
+            assert(ins.op == ZY_BC_CHECK_TYPE && ins.argument == type);
+            assert(zy_decode(f, ins.next, &ins) && ins.op == ZY_BC_STORE && ins.argument == 0);
+        }
+        zy_bytecode_free(m);
+    }
+    example("n: octet = 0\nn = +255\nx: real = 1\nx: real = 2\n"
+            "a: dynamic = nil\na = true\nshow(n, x, a)\n", "255 2.0 true\n");
+    compile_error("x = false\nx: whole = 1\n", "expected whole, got logic");
+    compile_error("x: octet = -1\n", "OverflowError");
+    compile_error("blueprint C:\n    n: whole = nil\n", "expected whole, got nil");
+    compile_error("func f(x: whole):\n    x: real = 1\n", "conflicting type annotation");
+    runtime_error("func f():\n    give 5\nx: octet = f()\n", "expected octet, got whole");
 }
 
 static void lifetime(void)
@@ -247,6 +283,7 @@ int main(void)
     lifetime();
     iteration();
     check_types();
+    source_annotations();
 
     compile_error("show(unknown)\n", "NameError");
     compile_error("seal x = 1\nx = 2\n", "sealed");

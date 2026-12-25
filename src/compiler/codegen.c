@@ -187,18 +187,25 @@ static bool load_name(Compiler *c, ZySourceSpan span)
 
 static bool slot_type(Compiler *c, size_t slot, ZyType *type)
 {
-    const char *name = c->function->scope->symbols[slot].name;
-    *type = c->binding_type ? c->binding_type(c->type_context, c->function->node, name)
-                            : ZY_TYPE_DYNAMIC;
+    const ZySymbol *symbol = &c->function->scope->symbols[slot];
+    /* A source annotation applies to the whole scope, even to earlier
+     * stores. The embedding API may supply types for unannotated names. */
+    *type = symbol->type;
+    if (!symbol->annotated && c->binding_type)
+        *type = c->binding_type(c->type_context, c->function->node, symbol->name);
     return (unsigned)*type <= ZY_TYPE_TASK ||
            zy_exec_error(c->error, zy_ast_view(c->function->node)->span.begin,
-                         "CompileError: invalid type for %.80s", name);
+                         "CompileError: invalid type for %.80s", symbol->name);
+}
+
+static bool check_type(Compiler *c, ZyType type)
+{
+    return type == ZY_TYPE_DYNAMIC || emit(c, ZY_BC_CHECK_TYPE, (size_t)type);
 }
 
 static bool store_slot(Compiler *c, size_t slot, ZyType type)
 {
-    return (type == ZY_TYPE_DYNAMIC || emit(c, ZY_BC_CHECK_TYPE, (size_t)type)) &&
-           emit(c, ZY_BC_STORE, slot);
+    return check_type(c, type) && emit(c, ZY_BC_STORE, slot);
 }
 
 /* The positive magnitude of INT64_MIN does not fit in a whole. */
@@ -485,8 +492,17 @@ static bool blueprint(Compiler *c, const ZyAstSpec *spec)
                 !load_function(c, body.items[i])) return false;
         } else if (member->kind == ZY_AST_ASSIGN) {
             const ZyAstSpec *field = zy_ast_view(member->as.assign.target);
+            /* A field belongs to the class namespace, not the enclosing
+             * function's symbol table. Check it before invoking the factory. */
+            ZySourceSpan annotation = member->as.assign.type_name;
+            ZyType type = ZY_TYPE_DYNAMIC;
+            if (annotation.end &&
+                !zy_type_from_name(c->semantic->source + annotation.begin,
+                                   annotation.end - annotation.begin, &type))
+                return zy_exec_error(c->error, annotation.begin, "TypeError: unknown field type");
             if (!name_operand(c, ZY_BC_LOAD_CONST, field->span) ||
-                !generate(c, member->as.assign.value)) return false;
+                !assigned_value(c, type, member->as.assign.value) || !check_type(c, type))
+                return false;
         } else {
             return zy_exec_error(c->error, member->span.begin,
                                  "CompileError: expected a field or method");
@@ -703,6 +719,7 @@ static const char *semantic_error(ZySemanticStatus status)
     case ZY_SEMANTIC_BLUEPRINT_BODY: return "SyntaxError: invalid blueprint body";
     case ZY_SEMANTIC_METHOD_THIS: return "SyntaxError: expected this parameter";
     case ZY_SEMANTIC_LEAVES_ENSURE: return "SyntaxError: cannot leave ensure";
+    case ZY_SEMANTIC_OCTET_RANGE: return "OverflowError: octet literal out of range (0..255)";
     default: return "CompileError: invalid AST or source";
     }
 }
@@ -726,7 +743,16 @@ ZyBytecode *zy_compile_typed_ast(const ZyAstNode *root, const char *source, size
                   .binding_type = binding_type, .type_context = context};
     ZyItemType key = zy_value_item_type();
     key.equal = same_constant;
-    if (status != ZY_SEMANTIC_OK) {
+    if (status == ZY_SEMANTIC_UNKNOWN_TYPE || status == ZY_SEMANTIC_TYPE_CONFLICT) {
+        ZySourceSpan span = semantic.error;
+        size_t n = span.end - span.begin;
+        zy_exec_error(error, span.begin, "TypeError: %s '%.*s'",
+                      status == ZY_SEMANTIC_UNKNOWN_TYPE ? "unknown type" : "conflicting type annotation",
+                      (int)(n < 80 ? n : 80), source + span.begin);
+    } else if (status == ZY_SEMANTIC_TYPE_MISMATCH) {
+        zy_exec_error(error, semantic.error.begin, "TypeError: expected %s, got %s",
+                      zy_type_name(semantic.expected), zy_type_name(semantic.found));
+    } else if (status != ZY_SEMANTIC_OK) {
         zy_exec_error(error, semantic.error.begin, "%s", semantic_error(status));
     } else if (zy_map_new(key, sizeof(uint32_t), &c.indices) != ZY_COLL_OK) {
         zy_exec_error(error, 0, "MemoryError: constant index");

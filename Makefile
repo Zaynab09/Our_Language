@@ -4,7 +4,7 @@ DEPS := build/deps
 OBJ := $(BUILD)/obj
 INCLUDES := -DZY_AST_WITH_MEMORY -Iinclude -I$(DEPS)/include \
             -I$(DEPS)/prototypes/ast -I$(DEPS)/prototypes/parser \
-            -I$(DEPS)/prototypes/classes -I$(DEPS)/modules/metaclasses/include \
+            -I$(DEPS)/prototypes/classes -Imodules/metaclasses/include \
             -I$(DEPS)/prototypes/async -Iprototypes/memory
 WARNINGS := -std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow
 CFLAGS ?= -O2
@@ -21,7 +21,7 @@ async := $(DEPS)/prototypes/async/async.c $(DEPS)/prototypes/async/async_frame.c
 iteration := $(addprefix $(DEPS)/src/runtime/,iterator.c iterator_value.c generator.c) \
              prototypes/memory/collection_roots.c prototypes/memory/value_items.c
 classes := $(DEPS)/prototypes/classes/classes.c \
-           $(addprefix $(DEPS)/modules/metaclasses/src/,class_factory.c umed_adapter.c \
+           $(addprefix modules/metaclasses/src/,class_factory.c umed_adapter.c \
              diagnostic.c value_diagnostic.c fault.c async_rescue.c)
 value := src/runtime/value.c src/runtime/collection.c src/runtime/conversion.c \
          src/runtime/number.c src/runtime/operations.c src/runtime/show.c \
@@ -34,9 +34,10 @@ execution := src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c \
              src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c src/vm/iteration.c
 cli := src/cli/main.c src/cli/loader.c
 parser_test := $(DEPS)/tests/integration/test_parser_semantic.c
+semantic_test := $(DEPS)/tests/test_semantic.c
 units := test_execution test_file test_validator test_metaclasses test_async
-tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test)
-programs := $(addprefix $(BUILD)/,zyron test_parser_semantic $(units))
+tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test) $(semantic_test)
+programs := $(addprefix $(BUILD)/,zyron test_parser_semantic test_semantic $(units))
 objects = $(patsubst %.c,$(OBJ)/%.o,$(1))
 core := $(call objects,$(shared) $(classes) $(async) $(iteration) $(execution))
 
@@ -45,6 +46,7 @@ core := $(call objects,$(shared) $(classes) $(async) $(iteration) $(execution))
 all: $(BUILD)/zyron
 
 test: $(programs)
+	$(BUILD)/test_semantic
 	$(BUILD)/test_parser_semantic
 	$(BUILD)/test_execution
 	$(BUILD)/test_file
@@ -61,15 +63,16 @@ sanitize:
 $(BUILD)/zyron: $(core) $(call objects,$(cli))
 $(addprefix $(BUILD)/,$(units)): $(BUILD)/%: $(core) $(OBJ)/tests/execution/%.o
 $(BUILD)/test_parser_semantic: $(call objects,$(shared) $(parser_test))
+$(BUILD)/test_semantic: $(call objects,$(shared) $(semantic_test))
 
 $(programs):
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -lm -o $@
 
-$(DEPS)/.ready: tools/execution-deps.sh tools/execution-async.patch
+$(DEPS)/.ready: tools/execution-deps.sh
 	sh $<
 
 # Declare generated sources even when the checkout has no build directory yet.
-$(team) $(classes) $(filter $(DEPS)/%,$(async) $(iteration)) $(parser_test): | $(DEPS)/.ready
+$(filter $(DEPS)/%,$(shared) $(classes) $(async) $(iteration) $(tests)): | $(DEPS)/.ready
 
 # Tests use assert even when the caller selects release flags.
 $(call objects,$(tests)): private_flags := -UNDEBUG

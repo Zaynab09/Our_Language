@@ -61,8 +61,9 @@ const ZyAstNode *zy_parse_source(ZyAstArena *arena, const char *source,
                                  size_t length, ZyExecError *error);
 ZyBytecode *zy_compile_ast(const ZyAstNode *root, const char *source,
                            size_t length, ZyExecError *error);
-/* Resolved annotations are scoped by the owning MODULE or FUNC. Return
- * ZY_TYPE_DYNAMIC for unannotated names. Names and nodes are borrowed. */
+/* Optional fallback for names without a source annotation. An explicit
+ * annotation (including dynamic) always wins. Return ZY_TYPE_DYNAMIC for
+ * unknown names. The owning MODULE or FUNC and the name are borrowed. */
 typedef ZyType (*ZyBindingType)(const void *context, const ZyAstNode *owner, const char *name);
 ZyBytecode *zy_compile_typed_ast(const ZyAstNode *root, const char *source, size_t length,
                                 ZyBindingType binding_type, const void *context, ZyExecError *error);

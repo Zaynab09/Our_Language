@@ -43,6 +43,20 @@ grep -Eq 'LOAD_CONST +0 +; 10$' "$tmp/listing"
 grep -Eq 'LOAD_CONST +1 +; 20$' "$tmp/listing"
 grep -Eq ' ADD$' "$tmp/listing"
 
+# Static type errors must identify the offending token and never create
+# an output file. Replacing the source on each try exercises both commands.
+bad_type() {
+    printf '%b\n' "$1" > "$tmp/invalid.zy"
+    expect_error "invalid.zy:$2" run "$tmp/invalid.zy"
+    expect_error "invalid.zy:$2" compile "$tmp/invalid.zy"
+    test ! -e "$tmp/invalid.zybc"
+}
+bad_type 'x: Whole = 1' "1:4: TypeError: unknown type 'Whole'"
+bad_type 'x: whole = 1\nx: text = "bad"' "2:4: TypeError: conflicting type annotation 'text'"
+bad_type 'x: real = "bad"' '1:11: TypeError: expected real, got text'
+bad_type 'id: octet = 256' '1:13: OverflowError: octet literal out of range (0..255)'
+bad_type 'b: octet = 5\nb += 1' '2:1: TypeError: expected octet, got whole'
+
 # Parser c6c5b01 lowers NAME updates to a read, operation and store.
 printf 'x = 5\nx *= 2 + 3\nx += 5\nshow(x)\n' > "$tmp/assign.zy"
 expect_output 30 run "$tmp/assign.zy"

@@ -77,3 +77,11 @@ done
 for op in BUILD_LIST DUP2 GET_INDEX SET_INDEX GET_ATTR SET_ATTR; do
     grep -Eq "[[:space:]]$op([[:space:]]|$)" "$tmp/compound.asm"
 done
+
+program "$examples/types.zy" '5.0 15.0 255\nexpected a whole number\n'
+program "$here/programs/typed_bindings.zy" '1.0\nkept 3.0\n10 3.0\n1.0\n2.0\nstopped 2.0\nouter 4.0 7\nbad field\n'
+program "$here/programs/typed_async.zy" '12.0 8.0\nbad parameter\ndone\n'
+program "$here/programs/typed_failure.zy" '' 'TypeError: expected whole, got text'
+grep -Eq 'CHECK_TYPE +3 +; real$' "$tmp/types.asm"
+grep -Eq 'CHECK_TYPE +7 +; octet$' "$tmp/types.asm"
+grep -Fq 'octet(255)' "$tmp/types.asm"

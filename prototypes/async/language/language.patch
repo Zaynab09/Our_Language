@@ -525,7 +525,7 @@ index f7eb50b..dd1879b 100644
          return zy_exec_error(vm->error, vm->ip, "IOError: show failed");
      }
      vm->stack[slot] = zy_nil();
-@@ -120,12 +219,186 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
+@@ -120,12 +219,187 @@ static bool operate(VM *vm, const ZyOpcodeInfo *info)
      return true;
  }
  
@@ -576,6 +576,7 @@ index f7eb50b..dd1879b 100644
 +            }
 +            if (!n || ch == '\n') {
 +                done = true;
++                if (n && j->used && j->buf[j->used - 1] == '\r') --j->used;
 +                if (!n && !j->used) j->result = zy_nil();
 +                else failed = zy_text_new(root->module->heap, j->buf ? j->buf : "",
 +                                          j->used, &j->result) != ZY_VAL_OK;
@@ -715,7 +716,7 @@ index f7eb50b..dd1879b 100644
      for (;;) {
          ZyCallFrame *frame = zy_call_current(&vm->calls);
          vm->ip = frame->ip;
-@@ -140,7 +413,76 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -140,7 +414,76 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
          }
          frame->ip = ins.next;
          size_t arg = ins.argument;
@@ -792,7 +793,7 @@ index f7eb50b..dd1879b 100644
          case ZY_BC_LOAD_CONST:
              vm->stack[vm->top++] = module->constants[arg];
              break;
-@@ -160,12 +502,13 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -160,12 +503,13 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
          }
          case ZY_BC_LOAD:
          case ZY_BC_LOAD_GLOBAL: {
@@ -809,7 +810,7 @@ index f7eb50b..dd1879b 100644
              break;
          }
          case ZY_BC_STORE: {
-@@ -232,6 +575,10 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -232,6 +576,10 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
              size_t slot = zy_call_leave(&vm->calls);
              vm->stack[slot] = vm->stack[vm->top - 1];
              vm->top = slot + 1;
@@ -820,7 +821,7 @@ index f7eb50b..dd1879b 100644
              break;
          }
          case ZY_BC_HALT:
-@@ -246,6 +593,55 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
+@@ -246,6 +594,55 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
      }
  }
  
@@ -876,7 +877,7 @@ index f7eb50b..dd1879b 100644
  bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
                 void *context, ZyExecError *error)
  {
-@@ -258,9 +654,45 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
+@@ -258,9 +655,45 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
      }
      vm->module = module;
      vm->out = out;

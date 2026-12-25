@@ -290,6 +290,60 @@ static void test_handler_boundary(ZyAsyncStack *vm, bool handled)
     collect(vm->heap, 0);
 }
 
+static ZyValueStep await_twice(ZyAsyncStack *vm, void *context, ZySignal signal,
+                               ZyValue input)
+{
+    ZyValueTask *sources = context;
+    ZyCallFrame *call = zy_call_current(vm->calls);
+    if (call->ip == 0) {
+        assert(signal == ZY_START);
+        call->ip = 1;
+        return (ZyValueStep){.action = ZY_AWAIT, .target = &sources[0].gc.task};
+    }
+    assert(signal == ZY_VALUE && zy_is_text(input));
+    if (call->ip == 1) {
+        call->ip = 2;
+        return (ZyValueStep){.action = ZY_AWAIT, .target = &sources[1].gc.task};
+    }
+    assert(call->ip == 2);
+    return (ZyValueStep){ZY_RETURN, NULL, input};
+}
+
+static void test_consumed_value(ZyAsyncStack *vm, bool cancel)
+{
+    ZyEventLoop loop = {0};
+    ZyValueTask sources[2] = {0}, reader_task = {0};
+    enter(vm);
+    assert(zy_async_value(&loop, &reader_task, vm, await_twice, sources));
+    enter(vm);
+    assert(zy_async_value(&loop, &sources[0], vm, send_text, NULL));
+    assert(zy_run_batch(&loop, 2));
+    ZyTask *task = &reader_task.gc.task;
+    assert(task->state == ZY_READY && zy_is_text(reader_task.value));
+    assert(zy_async_detach(&sources[0]));
+    collect(vm->heap, 2);
+    if (cancel) {
+        assert(zy_cancel(task));
+        collect(vm->heap, 0);
+        assert(task->state == ZY_CANCELLED && !task->result.payload);
+        assert(reader_task.value.tag == ZY_VALUE_NIL);
+    } else {
+        enter(vm);
+        assert(zy_async_value(&loop, &sources[1], vm, send_text, NULL));
+        assert(zy_run_batch(&loop, 1));
+        assert(task->state == ZY_WAITING);
+        /* Only the two saved frames may survive this collection. */
+        collect(vm->heap, 2);
+        assert(!task->result.payload && reader_task.value.tag == ZY_VALUE_NIL);
+        assert(zy_run(&loop) && task->state == ZY_DONE);
+        assert(zy_async_detach(&sources[1]));
+        collect(vm->heap, 1);
+        assert(zy_is_text(reader_task.value));
+    }
+    assert(zy_async_detach(&reader_task));
+    collect(vm->heap, 0);
+}
+
 static void test_value_edges(ZyAsyncStack *vm)
 {
     ZyEventLoop loop = {0};
@@ -341,9 +395,11 @@ int main(void)
     test_value(&vm, true);
     test_handler_boundary(&vm, true);
     test_handler_boundary(&vm, false);
+    test_consumed_value(&vm, true);
+    test_consumed_value(&vm, false);
     test_value_edges(&vm);
     test_failures(&vm);
     zy_heap_destroy(heap);
-    puts("async + frames + values + GC: 9 test groups passed");
+    puts("async + frames + values + GC: 11 test groups passed");
     return 0;
 }

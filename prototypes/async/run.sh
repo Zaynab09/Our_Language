@@ -4,11 +4,11 @@ cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 
-frames=74d179223470ad50cb122af0a1eb6a7b36c3b49b
-memory=5ffa8d08585f1dc5647619f39306ace838c65d4e
-values=d2ccc180d3bcb73600b68e50a82f2ee465cfbcb8
+frames=93ada065b89571b7548c47477d1bf0dbbceebc94
+memory=f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb
+values=f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb
 ast=c54b8c01f87bb8334eab1f58971d206586b15966
-collections=72bc3e909c7bb6b5db5a8f8d5789469e57fecc6d
+collections=f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb
 iteration=98278d4f2680645c6307f67c8f10d767061081b2
 extract() {
     git archive "$@" | tar -x -C "$out"
@@ -52,14 +52,14 @@ if [[ ${1:-} == --all ]]; then
     build_test memory "${mem[@]}" "$out"/tests/memory/*.c
     build_test values "${values_src[@]}" "${mem[@]}" "$out"/tests/value/*.c
 
-    # Only the external GC fixture uses a positional three-field ZyFunction.
-    "$cc" "${flags[@]}" -I"$out/prototypes/iteration" -Wno-error=missing-field-initializers \
+
+    "$cc" "${flags[@]}" -I"$out/prototypes/iteration" \
         -c "$out/tests/memory/integration/test_runtime_roots.c" -o "$out/roots.o"
     build_test roots "$out/prototypes/iteration/iterator.c" "$async/async.c" "$roots" \
         "$out/tests/memory/tracker.c" "$out/roots.o" "${vm[@]}" "${mem[@]}" "$out/src/runtime/closure.c"
 
-    # Six new AST kinds are pending in the upstream semantic analyzer.
-    "$cc" "${flags[@]}" -I"$out/prototypes/ast" -Wno-error=switch \
+
+    "$cc" "${flags[@]}" -I"$out/prototypes/ast" \
         -c "$out/src/compiler/semantic.c" -o "$out/semantic.o"
     for test in "$out"/tests/test_*.c; do
         build_test "$(basename "$test" .c)" -I"$out/prototypes/ast" "$test" \

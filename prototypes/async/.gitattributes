@@ -1,1 +1,4 @@
-run.sh text eol=lf
+*.sh text eol=lf
+*.patch text eol=lf
+*.zy text eol=lf
+*.py text eol=lf

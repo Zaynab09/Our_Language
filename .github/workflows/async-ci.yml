@@ -1,4 +1,4 @@
-name: Async runtime CI
+name: Async language and VM
 on:
   push:
     branches: [feature/async]
@@ -13,11 +13,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch pending team modules
+        run: git fetch --no-tags https://github.com/Zaynab09/Our_Language.git '+refs/heads/feature/*:refs/remotes/team/feature/*'
+      - run: bash prototypes/async/run.sh --all
+      - run: bash prototypes/async/run_vm.sh
       - run: bash prototypes/async/language/build.sh
+      - run: bash prototypes/async/language/test.sh
       - run: python3 prototypes/async/language/test_streams.py build/zyron-async
       - run: |
           SANITIZE=1 bash prototypes/async/language/build.sh
-          ASAN_OPTIONS=detect_leaks=0 python3 prototypes/async/language/test_streams.py build/zyron-async
+          bash prototypes/async/language/test.sh
+          python3 prototypes/async/language/test_streams.py build/zyron-async
+  cmake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git fetch --no-tags https://github.com/Zaynab09/Our_Language.git '+refs/heads/feature/*:refs/remotes/team/feature/*'
+      - run: bash prototypes/async/run_cmake.sh
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -28,6 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64

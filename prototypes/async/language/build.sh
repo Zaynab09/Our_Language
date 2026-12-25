@@ -91,7 +91,7 @@ source_file 5 src/runtime/value.c src/runtime/value.c
 source_file 4 src/vm/frame.c src/vm/frame.c
 source_file 4 src/vm/suspend.c src/vm/suspend.c
 source_file 3 src/vm/vm.c src/vm/vm.c
-git apply --whitespace=nowarn "$here/language.patch"
+git -c core.autocrlf=false apply --whitespace=nowarn "$here/language.patch"
 flags=(-std=c17 -DZY_AST_WITH_MEMORY -Iparser -Iinclude -I"$here/.." -Wall -Wextra -Werror)
 if [[ ${SANITIZE:-0} == 1 ]]; then
     flags+=(-g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -DZY_EXEC_GC_BUDGET=1)

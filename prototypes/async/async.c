@@ -40,11 +40,16 @@ static void zy_remove(ZyTaskQueue *queue, ZyTask *task)
     task->next = NULL;
 }
 
+static void zy_set_input(ZyTask *task, ZyResult input)
+{
+    task->result = task->copy_input ? task->copy_input(task->coroutine.frame, input) : input;
+}
+
 static void zy_schedule(ZyTask *task, ZyResult input)
 {
     task->state = ZY_READY;
     task->waiting_on = NULL;
-    task->result = task->copy_input ? task->copy_input(task->coroutine.frame, input) : input;
+    zy_set_input(task, input);
     zy_enqueue(&task->loop->ready, task);
 }
 
@@ -67,7 +72,11 @@ ZyStep zy_await(ZyTask *target)
 static void zy_finish(ZyTask *task, ZyTaskState state, ZyResult result)
 {
     task->state = state;
-    task->result = result;
+    if (state == ZY_CANCELLED) {
+        zy_set_input(task, result);
+    } else {
+        task->result = result;
+    }
     task->waiting_on = NULL;
     if (task->cleanup) {
         task->cleanup(task->coroutine.frame);
@@ -129,6 +138,7 @@ static void zy_suspend(ZyTask *task, ZyTask *target)
         zy_schedule(task, target->result);
         return;
     }
+    zy_set_input(task, (ZyResult){ZY_START, NULL});
     task->state = ZY_WAITING;
     task->waiting_on = target;
     zy_enqueue(&target->waiters, task);
@@ -154,6 +164,7 @@ bool zy_run_batch(ZyEventLoop *loop, unsigned budget)
         ZyStep step = task->coroutine.resume(task->coroutine.frame, task->result);
         switch (step.action) {
         case ZY_PARK:
+            zy_set_input(task, (ZyResult){ZY_START, NULL});
             task->state = ZY_WAITING;
             break;
         case ZY_ABORT:

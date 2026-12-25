@@ -66,7 +66,7 @@ static ZyStep zy_resume_async(void *address, ZyResult input)
         vm->top = frame->start;
         return step;
     }
-    if (step.action == ZY_AWAIT || step.action == ZY_YIELD) {
+    if (step.action == ZY_AWAIT || step.action == ZY_YIELD || step.action == ZY_PARK) {
         frame->paused = zy_frame_suspend(vm->heap, vm->calls, vm->stack, &vm->top);
         if (frame->paused) {
             if (frame->owner) {
@@ -128,6 +128,8 @@ static ZyResult zy_copy_input(void *address, ZyResult input)
     if (input.signal == ZY_VALUE || input.signal == ZY_ERROR) {
         owner->value = *(const ZyValue *)input.payload;
         input.payload = &owner->value;
+    } else {
+        owner->value = zy_nil();
     }
     return input;
 }

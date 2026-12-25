@@ -7,7 +7,7 @@ trap 'rm -rf -- "$out"' EXIT
 extract() {
     git archive "$@" | tar -x -C "$out"
 }
-extract 028eb75452546c5e6a5fe164ca784ff094ff9542 include src/memory src/runtime src/collections prototypes/memory
+extract f38d413d9650a7fbbc2792bac0dcc927c8b7c3cb include src/memory src/runtime src/collections prototypes/memory
 extract 9483c96fc2fc310856e68c30634587f05ceeae07 include/zyron/{frame,suspend,closure}.h src/vm/{frame,suspend}.c src/runtime/closure.c
 extract af271c0eb39d2599ea2ba8b5667c3b057ef50ad9 include/zyron/{execution.h,bytecode.h,opcodes.def} src/vm/vm.c src/bytecode/{chunk,validator}.c
 extract c54b8c01f87bb8334eab1f58971d206586b15966 prototypes/ast/ast.h

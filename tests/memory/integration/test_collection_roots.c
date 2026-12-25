@@ -1,7 +1,7 @@
 #include "collection_roots.h"
 #include "collections/span.h"
 #include "runtime_roots.h"
-#include "iterator.h"
+#include "zyron/iterator.h"
 #include "zyron/closure.h"
 #include "zyron/collection.h"
 #include "zyron/text.h"
@@ -314,15 +314,6 @@ static ZyStep zy_return_result(void *frame, ZyResult input) {
     return (ZyStep){ZY_RETURN, NULL, frame};
 }
 
-static ZyIterResult zy_list_read(const void *source, size_t index) {
-    const void *item;
-    ZyCollStatus status = zy_list_get(source, index, &item);
-    if (status == ZY_COLL_OK) {
-        return (ZyIterResult){ZY_ITER_OK, item};
-    }
-    return (ZyIterResult){status == ZY_COLL_INDEX ? ZY_ITER_DONE : ZY_ITER_ERROR, NULL};
-}
-
 static void zy_async_list_iterator(ZyHeap *heap) {
     ZyValue result = zy_object(zy_gc_value_list_new(heap));
     ZyList *list = zy_gc_collection_data(result.as.object);
@@ -341,19 +332,19 @@ static void zy_async_list_iterator(ZyHeap *heap) {
     zy_sweep(heap, 0, 2);
 
     const ZyValue *received = task.task.result.payload;
-    ZyGcObject *owner = received->as.object;
-    ZY_CHECK(zy_gc_retain(heap, owner));
-    ZyIterator cursor = zy_iter((ZyIterable){zy_gc_collection_data(owner), zy_list_read});
+    ZyValue cursor, item;
+    ZY_CHECK(zy_iter(heap, *received, &cursor) == ZY_ITER_OK);
+    ZY_CHECK(zy_gc_add_root(heap, &cursor.as.object));
     ZY_CHECK(zy_gc_task_detach(&task));
-    zy_sweep(heap, 0, 2);
-    ZyIterResult item = zy_next(&cursor);
-    ZY_CHECK(item.status == ZY_ITER_OK);
-    const ZyValue *value = item.item;
-    const ZyCell *borrowed = zy_gc_data(value->as.object);
-    ZY_CHECK(zy_object_kind(*value) == ZY_OBJ_CELL);
-    ZY_CHECK(borrowed->value.as.whole == 73);
-    ZY_CHECK(zy_next(&cursor).status == ZY_ITER_DONE);
-    ZY_CHECK(zy_gc_release(heap, owner));
+    zy_sweep(heap, 0, 3); /* cursor -> list -> cell */
+    ZY_CHECK(zy_next(cursor, &item) == ZY_ITER_OK);
+    ZY_CHECK(zy_object_kind(item) == ZY_OBJ_CELL);
+    ZY_CHECK(zy_gc_add_source(heap, &item, zy_gc_trace_value));
+    ZY_CHECK(zy_next(cursor, &item) == ZY_ITER_DONE);
+    zy_sweep(heap, 1, 2); /* the result stays alive independently of the list */
+    ZY_CHECK(((const ZyCell *)zy_gc_data(item.as.object))->value.as.whole == 73);
+    ZY_CHECK(zy_gc_remove_root(heap, &item));
+    ZY_CHECK(zy_gc_remove_root(heap, &cursor.as.object));
     zy_sweep(heap, 2, 0);
 }
 

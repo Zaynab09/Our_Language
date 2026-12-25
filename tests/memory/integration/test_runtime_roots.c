@@ -1,6 +1,7 @@
 #include "../test.h"
 
-#include "iterator.h"
+#include "zyron/collection.h"
+#include "zyron/iterator.h"
 #include "runtime_roots.h"
 #include "zyron/closure.h"
 #include "zyron/suspend.h"
@@ -174,31 +175,24 @@ static void zy_test_registration(void) {
     ZY_CHECK(tracker.live == 0);
 }
 
-static ZyIterResult zy_read_item(const void *source, size_t index) {
-    if (index != 0) {
-        return (ZyIterResult){ZY_ITER_DONE, NULL};
-    }
-    const ZyValue *value = source;
-    return (ZyIterResult){ZY_ITER_OK, zy_gc_data(value->as.object)};
-}
-
-static void zy_test_borrowed_iterator(void) {
+static void zy_test_retained_iterator(void) {
     ZyTracker tracker = {0};
     ZyHeap *heap = zy_heap_create(zy_test_allocator(&tracker));
-    ZyGcObject *source = zy_heap_alloc(heap, sizeof(ZyValue), zy_gc_trace_value, NULL);
+    ZyGcObject *source = zy_heap_alloc(heap, sizeof(ZySpanObject), NULL, NULL);
     ZY_CHECK(source);
-    ZyValue *value = zy_gc_data(source);
-    *value = zy_object_value(zy_number_cell(heap, 99));
-    ZY_CHECK(zy_gc_retain(heap, source));
-    ZyIterator cursor = zy_iter((ZyIterable){value, zy_read_item});
+    ZySpanObject *value = zy_gc_data(source);
+    value->header.kind = ZY_OBJ_SPAN;
+    ZY_CHECK(zy_span_new(99, 100, 1, &value->span) == ZY_COLL_OK);
+    ZyValue cursor, item;
+    ZY_CHECK(zy_iter(heap, zy_from_object(source), &cursor) == ZY_ITER_OK);
+    ZY_CHECK(zy_gc_retain(heap, cursor.as.object));
     zy_collect_expect(heap, 0, 2);
-    ZyIterResult item = zy_next(&cursor);
-    ZY_CHECK(item.status == ZY_ITER_OK);
-    zy_collect_expect(heap, 0, 2);
-    ZY_CHECK(((const ZyCell *)item.item)->value.as.whole == 99);
-    ZY_CHECK(zy_next(&cursor).status == ZY_ITER_DONE);
-    ZY_CHECK(zy_gc_release(heap, source));
-    zy_collect_expect(heap, 2, 0);
+    ZY_CHECK(zy_next(cursor, &item) == ZY_ITER_OK);
+    ZY_CHECK(item.tag == ZY_VALUE_WHOLE && item.as.whole == 99);
+    ZY_CHECK(zy_next(cursor, &item) == ZY_ITER_DONE);
+    zy_collect_expect(heap, 1, 1); /* DONE releases the source first. */
+    ZY_CHECK(zy_gc_release(heap, cursor.as.object));
+    zy_collect_expect(heap, 1, 0);
     zy_heap_destroy(heap);
     ZY_CHECK(tracker.live == 0);
 }
@@ -208,7 +202,7 @@ int main(void) {
     zy_test_await(true, false);
     zy_test_await(false, true);
     zy_test_registration();
-    zy_test_borrowed_iterator();
+    zy_test_retained_iterator();
     puts("GC integration: 5 scenarios passed");
     return EXIT_SUCCESS;
 }

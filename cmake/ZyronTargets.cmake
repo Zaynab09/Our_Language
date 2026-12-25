@@ -50,13 +50,13 @@ function(zy_add_library name)
 endfunction()
 
 # zy_add_test(<name> SOURCES <file>... [LINK <target>...] [INCLUDE <dir>...]
-#             [DEFINE <macro>...] [WRAP <function>...])
+#             [DEFINE <macro>...] [WRAP <function>...] [ARGS <argument>...])
 # Builds one program with its own main() and registers it in CTest.
 # WRAP lets a test replace functions such as malloc through the GNU linker.
 # The module sources then go to SOURCES, so that they get the same flags.
 # A test with a missing source is skipped, so the other modules still build.
 function(zy_add_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;LINK;INCLUDE;DEFINE;WRAP")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;LINK;INCLUDE;DEFINE;WRAP;ARGS")
     string(REPLACE "." "_" target "test_${name}")
     list(TRANSFORM ARG_SOURCES PREPEND "${PROJECT_SOURCE_DIR}/")
     foreach(source IN LISTS ARG_SOURCES)
@@ -77,7 +77,7 @@ function(zy_add_test name)
         target_compile_options(${target} PRIVATE -fno-builtin-${function})
         target_link_options(${target} PRIVATE LINKER:--wrap=${function})
     endforeach()
-    add_test(NAME ${name} COMMAND ${target})
+    add_test(NAME ${name} COMMAND ${target} ${ARG_ARGS})
     set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endfunction()
 

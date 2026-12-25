@@ -37,7 +37,7 @@ ctest --test-dir build/make --output-on-failure
 cmake -P cmake/check.cmake
 ```
 
-Для общей сборки перед слиянием добавьте строгий режим: `cmake -DSTRICT=ON -P cmake/check.cmake`. Параметр `-DSANITIZE=ON` включает санитайзеры в Linux. Если что-то не собралось или тест не прошёл, команда завершается с ошибкой, но сначала показывает результаты остальных модулей. Отчёты JUnit лежат в `build/check-debug/test-results.xml` и `build/check-release/test-results.xml`.
+Для общей сборки перед слиянием добавьте строгий режим: `cmake -DSTRICT=ON -P cmake/check.cmake`. Параметр `-DSANITIZE=ON` включает санитайзеры в Linux. Если что-то не собралось или тест не прошёл, команда завершается с ошибкой. В строгом режиме ошибкой считается и пропущенный или отключённый тест. Команда не останавливается на первой ошибке, а показывает результаты всех модулей. Отчёты JUnit лежат в `build/check-debug/test-results.xml` и `build/check-release/test-results.xml`.
 
 ### Docker
 
@@ -65,7 +65,7 @@ setarch -R cmake -DSANITIZE=thread -P cmake/check.cmake
 | `ZYRON_SANITIZE` | `OFF` | AddressSanitizer и UBSan. В MinGW не работает, нужен Linux |
 | `ZYRON_SANITIZE_THREAD` | `OFF` | ThreadSanitizer. Не сочетается с `ZYRON_SANITIZE`, предупреждения не останавливают сборку |
 | `ZYRON_REQUIRE_ALL` | `OFF` | Строгий режим: отсутствие обязательного модуля или пропуск его части останавливает настройку |
-| `ZYRON_REQUIRED_MODULES` | 12 модулей | Список обязательных модулей |
+| `ZYRON_REQUIRED_MODULES` | Все 14 модулей | Список обязательных модулей |
 | `BUILD_TESTING` | `ON` | Сборка тестов |
 
 ## Модули
@@ -80,14 +80,16 @@ setarch -R cmake -DSANITIZE=thread -P cmake/check.cmake
 | `classes` | Umedjon | `classes.unit` | `memory` |
 | `lexer` | Firuz | `lexer.unit` | — |
 | `collections` | Firuz | `collections.unit` | — |
-| `functions` | Behruz | `functions.symtable`, `functions.frame`, `functions.closure`, `functions.calls`, `functions.suspend`, `functions.unwind`, `functions.semantic` | Первым двум ничего; `functions.semantic` — `ast` и `memory`; остальным — `value` |
-| `iteration` | Zaynab | `iteration.unit`, `iteration.generator` | — |
-| `parser` | Zaynab | `parser.pratt`, `parser.descent` | — |
+| `functions` | Behruz | `functions.symtable`, `functions.frame`, `functions.closure`, `functions.calls`, `functions.suspend`, `functions.unwind`, `functions.semantic` | Первым двум ничего; `functions.semantic` — `ast` и `value`; остальным — `value` |
+| `iteration` | Zaynab | `iteration.unit`, `iteration.stream`, `iteration.generator`, `iteration.values` | `functions` и `value`; `iteration.values` — ещё `classes` |
+| `parser` | Zaynab | `parser.syntax`, `parser.semantics`, `functions.parser` | `lexer` и `ast`; последним двум — ещё `functions` |
+| `execution` | Yusuf | `execution.pipeline`, `execution.file`, `execution.validator`, `execution.cli` | `parser`, `functions`, `value` |
 | `async` | Shohrux | `async.unit` | — |
-| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots` | Модули, которые соединяет тест |
+| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `async.stress`, `async.vm`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots`, `integration.vm_roots` | Модули, которые соединяет тест |
+| `metaclasses` | Ziyodullo | `metaclasses.*`, `async.fault` | `value`, `classes`, `functions`, `async` |
 | `concurrency` | Nozim | `concurrency.sync`, `concurrency.isolation`, `concurrency.race_detected` | `memory` и `async` для `concurrency.isolation` |
 
-Модули `execution` (Yusuf) и `metaclasses` (Ziyodullo) показаны как отсутствующие, пока их кода нет в репозитории. В список обязательных они войдут вместе с кодом.
+У `metaclasses` свой `CMakeLists.txt`. Общая сборка подключает его и передаёт ему настоящие модули команды, поэтому вместе с тестами на заглушках запускаются и тесты с настоящими классами, кучей и планировщиком. Файл `execution.cmake` приходит вместе с кодом VM из ветки Yusuf.
 
 Тест `build.toolchain` проверяет, что код собирается как C17 и что `assert` в тестах работает и в Release.
 

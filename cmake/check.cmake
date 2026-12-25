@@ -1,6 +1,7 @@
 # Builds the project and runs CTest in Debug and Release, then prints a summary.
 #   cmake [-DSTRICT=ON] [-DSANITIZE=ON|thread] [-DBUILD_ROOT=<dir>] -P cmake/check.cmake
-# STRICT turns on ZYRON_REQUIRE_ALL, SANITIZE turns on
+# STRICT turns on ZYRON_REQUIRE_ALL and also fails when CTest skips or disables
+# a test. SANITIZE turns on
 # ZYRON_SANITIZE, or ZYRON_SANITIZE_THREAD for the value "thread".
 cmake_minimum_required(VERSION 3.21)
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -57,7 +58,7 @@ foreach(config IN ITEMS Debug Release)
     file(REMOVE "${junit}")
     execute_process(
         COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure
-                --no-tests=error --output-junit "${junit}"
+                --no-tests=error --timeout 120 --output-junit "${junit}"
         RESULT_VARIABLE test_result)
 
     set(line "${config}: build OK")
@@ -82,6 +83,10 @@ foreach(config IN ITEMS Debug Release)
         math(EXPR good "${total} - ${bad_count}")
         string(APPEND line ", tests passed ${good} of ${total}")
         if(bad)
+            # CTest itself exits with 0 when a test was only skipped or disabled.
+            if(STRICT)
+                set(failed TRUE)
+            endif()
             list(JOIN bad ", " bad)
             string(APPEND line " (not passed: ${bad})")
         endif()

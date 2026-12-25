@@ -15,6 +15,15 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/prototypes/async/async_frame.c")
     if(BUILD_TESTING)
         zy_add_test(integration.async_frame
             SOURCES prototypes/async/test_async_frame.c LINK zy_async_frame)
+        zy_add_test(async.stress
+            SOURCES prototypes/async/test_stress.c LINK zy_async_frame)
+        if(TARGET zy_execution)
+            zy_add_test(async.vm
+                SOURCES prototypes/async/test_async_vm.c LINK zy_execution zy_async_frame
+                ARGS async-vm-test.zybc)
+        else()
+            zy_skip(async.vm "needs the execution module")
+        endif()
     endif()
 else()
     zy_skip(integration.async_frame "needs async_frame.c")
@@ -45,12 +54,14 @@ set(zy_wrap_all malloc calloc realloc free)
 # Lexer, parser, AST and semantic analyzer on one source text.
 if(TARGET zy_lexer AND TARGET zy_parser AND TARGET zy_semantic)
     zy_add_test(integration.front_end
-        SOURCES ${zy_memory_sources} src/lexer/lexer.c
+        SOURCES ${zy_memory_sources} ${zy_collections_sources} ${zy_value_sources}
+                src/lexer/lexer.c
                 prototypes/parser/pratt.c prototypes/parser/descent.c prototypes/ast/ast.c
                 src/compiler/symtable.c src/compiler/semantic.c
                 tests/support/alloc.c tests/memory/integration/test_semantic_memory.c
         INCLUDE tests prototypes/parser prototypes/ast
         DEFINE ZY_AST_WITH_MEMORY
+        LINK m
         WRAP ${zy_wrap_all})
 else()
     zy_skip(integration.front_end "needs the lexer, parser, ast and functions modules")
@@ -59,13 +70,26 @@ endif()
 if(TARGET zy_collections AND TARGET zy_iteration)
     zy_add_test(integration.collection_roots
         SOURCES ${zy_memory_sources} ${zy_collections_sources} ${zy_value_sources}
-                prototypes/async/async.c prototypes/iteration/iterator.c
-                src/vm/frame.c src/runtime/closure.c
+                ${zy_iteration_sources} prototypes/async/async.c
+                src/vm/frame.c src/vm/suspend.c src/runtime/closure.c
                 prototypes/memory/runtime_roots.c prototypes/memory/collection_roots.c
+                prototypes/memory/value_items.c
                 tests/support/alloc.c tests/memory/integration/test_collection_roots.c
-        INCLUDE tests prototypes/async prototypes/iteration prototypes/memory
+        INCLUDE tests prototypes/async prototypes/memory
         LINK m
         WRAP ${zy_wrap_all})
 else()
     zy_skip(integration.collection_roots "needs the collections and iteration modules")
+endif()
+
+# The VM with a garbage collection between almost all instructions.
+if(TARGET zy_execution)
+    zy_add_test(integration.vm_roots
+        SOURCES src/vm/vm.c tests/support/alloc.c tests/memory/integration/test_vm_roots.c
+        INCLUDE tests
+        DEFINE ZY_EXEC_GC_BUDGET=1
+        LINK zy_execution
+        WRAP ${zy_wrap_all})
+else()
+    zy_skip(integration.vm_roots "needs the execution module")
 endif()

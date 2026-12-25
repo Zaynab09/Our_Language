@@ -72,12 +72,33 @@ if(BUILD_TESTING)
     endforeach()
     # Optional integration tests: actual shared implementation and dependencies.
     set(ZYRON_TYPE_RUNTIME_LIBRARIES "" CACHE STRING "Real Value API libraries/targets (including dependencies)")
+    set(ZYRON_UMED_RUNTIME_LIBRARIES "" CACHE STRING "Real Umed and GC library targets")
     if(ZYRON_REAL_TYPE_API AND ZYRON_TYPE_RUNTIME_LIBRARIES)
         add_executable(zyron_type_integration_tests tests/test_type_adapter.c)
         target_link_libraries(zyron_type_integration_tests PRIVATE zyron_metaclasses ${ZYRON_TYPE_RUNTIME_LIBRARIES})
         set_target_properties(zyron_type_integration_tests PROPERTIES
             C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
         add_test(NAME metaclasses.type_real_integration COMMAND zyron_type_integration_tests)
+    endif()
+    # Behruz's actual frame code + shared Value/GC, no fixture include paths.
+    set(ZYRON_FUNCTIONS_SOURCE_ROOT "" CACHE PATH "Checkout of Behruz's functions branch")
+    if(ZYRON_REAL_VALUE_API AND ZYRON_TYPE_RUNTIME_LIBRARIES AND ZYRON_FUNCTIONS_SOURCE_ROOT)
+        add_executable(zyron_fault_integration_tests tests/test_runtime_integration.c
+            "${ZYRON_FUNCTIONS_SOURCE_ROOT}/src/vm/frame.c")
+        target_include_directories(zyron_fault_integration_tests PRIVATE
+            "${ZYRON_FUNCTIONS_SOURCE_ROOT}/include")
+        target_link_libraries(zyron_fault_integration_tests PRIVATE
+            zyron_metaclasses ${ZYRON_TYPE_RUNTIME_LIBRARIES})
+        set_target_properties(zyron_fault_integration_tests PROPERTIES
+            C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+        add_test(NAME metaclasses.real_value_faults COMMAND zyron_fault_integration_tests real_value_faults)
+        add_test(NAME metaclasses.real_trigger_unwind COMMAND zyron_fault_integration_tests real_trigger_unwind)
+        add_test(NAME metaclasses.real_oom COMMAND zyron_fault_integration_tests real_oom)
+        if(ZYRON_REAL_UMED_API AND ZYRON_UMED_RUNTIME_LIBRARIES)
+            target_compile_definitions(zyron_fault_integration_tests PRIVATE ZYRON_REAL_CLASS_FAULT_TEST=1)
+            target_link_libraries(zyron_fault_integration_tests PRIVATE ${ZYRON_UMED_RUNTIME_LIBRARIES})
+            add_test(NAME metaclasses.real_hook_fault_rollback COMMAND zyron_fault_integration_tests real_hook_fault_rollback)
+        endif()
     endif()
     add_executable(zyron_umed_adapter_tests tests/test_umed_adapter.c
         tests/fixtures/mock_classes.c tests/fixtures/mock_runtime.c
@@ -89,7 +110,6 @@ if(BUILD_TESTING)
         add_test(NAME metaclasses.${umed_case} COMMAND zyron_umed_adapter_tests ${umed_case})
     endforeach()
     # Optional genuine class + heap integration. May point to a separate checkout.
-    set(ZYRON_UMED_RUNTIME_LIBRARIES "" CACHE STRING "Real Umed and GC library targets")
     set(ZYRON_UMED_SOURCE_ROOT "" CACHE PATH "Checkout of Umed's feature/classes branch")
     if(ZYRON_REAL_UMED_API AND (ZYRON_UMED_RUNTIME_LIBRARIES OR ZYRON_UMED_SOURCE_ROOT))
         add_executable(zyron_umed_integration_tests tests/test_umed_adapter.c)

@@ -4,7 +4,7 @@
 Проверенный контракт: [classes.h](https://github.com/Zaynab09/Our_Language/blob/6a8236c70b1f2cb748d226544785f83cedfe73ef/prototypes/classes/classes.h),
 [classes.c](https://github.com/Zaynab09/Our_Language/blob/6a8236c70b1f2cb748d226544785f83cedfe73ef/prototypes/classes/classes.c).
 GC: [gc.h](https://github.com/Zaynab09/Our_Language/blob/feature/classes/include/memory/gc.h).
-Адаптер реализован в нашей ветке; совместная нативная сборка ещё не подтверждена.
+Обновлённый контракт хранения метакласса: [425ab9a](https://github.com/Zaynab09/Our_Language/commit/425ab9acd43fe9e252c04d7bd24fb1cec4643ab1), проверен на снимке feature/classes `9416ed0`. Нативная совместная сборка с реальными классами и GC успешно проверена.
 
 ## Граница ответственности
 
@@ -16,10 +16,10 @@ GC: [gc.h](https://github.com/Zaynab09/Our_Language/blob/feature/classes/include
   в синхронные callbacks. Yusuf согласился с 13 предложениями и уточнил:
   совместим тот же метакласс или его потомок; иначе MetaclassError до хуков.
   Адаптер реализует эту проверку по MRO. Когда meta= отсутствует, выбирается
-  переданный inherited_metaclass. Umed должен подтвердить добавление
-  GC-трассируемой ссылки на метакласс в ZyClass и её getter/setter (либо
-  иной согласованный интерфейс). Пока VM передаёт inherited_metaclass
-  явно; автоматическое чтение/запись поля в ZyClass не реализованы.
+  метакласс, читаемый из base через `zy_class_metaclass`. Umed реализовал
+  GC-трассируемую ссылку и `zy_class_set_metaclass`; адаптер сохраняет
+  выбранный метакласс до after_create. Поле inherited_metaclass оставлено
+  как необязательная проверка согласованности прежнего контракта, обычно NULL.
   Имена и привязка языковых методов к callbacks остаются работой VM.
 
 ## API (zyron/umed_adapter.h)
@@ -34,12 +34,12 @@ GC: [gc.h](https://github.com/Zaynab09/Our_Language/blob/feature/classes/include
 
 Спецификация ZyMetaClassSpec передаёт имя, один необязательный base, массив
 ZyMetaMember (имя и настоящий ZyMember Umed), необязательный явный метакласс (metaclass), метакласс родителя
-(inherited_metaclass, NULL при его отсутствии), исходную позицию. Один прямой базовый класс — действующее ограничение нашего
+(inherited_metaclass, необязательная проверка, обычно NULL), исходную позицию. Один прямой базовый класс — действующее ограничение нашего
 v0.1; C3 Umed уже поддерживает несколько баз, но адаптер это не открывает.
 
 ## Порядок создания и GC
 
-1. Проверить имя/массив и закрепить base, явный и унаследованный метаклассы и object-значения
+1. Проверить имя/массив, закрепить base и прочитать его метакласс через getter; закрепить явный и унаследованный метаклассы и object-значения
    всех членов через zy_gc_retain. Внешний код обязан передать живые handles
    из одной кучи и неизменяемые данные на время вызова.
 2. Выбрать явный метакласс или унаследованный. Если указаны оба, явный
@@ -50,7 +50,8 @@ v0.1; C3 Umed уже поддерживает несколько баз, но а
 3. before_create получает ZyClassDeclaration; namespace_data указывает на
    заимствованный ZyMetaNamespace с массивом членов и count.
 4. Вызвать zy_class_new, удержать создаваемый класс до любых последующих
-   действий. Передать каждый член в zy_class_define в исходном порядке
+   действий. Вызвать `zy_class_set_metaclass` для выбранного метакласса.
+   Передать каждый член в zy_class_define в исходном порядке
    (замена одноимённого члена по контракту Umed).
 5. after_create получает живой класс с установленными членами; может
    добавить/изменить атрибуты через API Umed. Хуки не могут публиковать или
@@ -73,10 +74,9 @@ v0.1; C3 Umed уже поддерживает несколько баз, но а
                                    &created, &diagnostic);
 
 При ok VM сохраняет zy_class_value(created) в GC-visible слот и затем
-вызывает zy_meta_class_release(heap, created). До публикации VM/Umed должны
-сохранить выбранный метакласс как трассируемую ссылку нового класса через
-будущий согласованный class API. Пока такой setter отсутствует; не
-эмулировать его публичным атрибутом или внешней нетрассируемой таблицей.
+вызывает zy_meta_class_release(heap, created). Метакласс уже сохранён
+адаптером через class API Umed; отдельный setter из VM больше не требуется.
+VM также не должна самостоятельно вычислять inherited_metaclass: передать NULL.
 
 При !ok created == NULL. Если пользовательский hook вызвал исходный fault,
 VM должен сохранить этот ZyValue в своём GC-rooted pending exception
@@ -127,6 +127,8 @@ Umed checkout в соседней папке umed-classes):
 сохранение графа и освобождение после rollback. В общей сборке вместо исходников
 можно передать ZYRON_UMED_RUNTIME_LIBRARIES (цели классов и памяти).
 
-Нативные тесты в текущей среде не запускались; необходим C17/CMake/Docker
-и реальный checkout Umed. Для полноценного запуска blueprint/meta=Meta
-остаются Parser/Compiler/VM и согласование resolver/метакласс-наследования.
+25.12.2026: 6/6 тестов прошли с настоящими classes.c/GC на Windows x64
+(Clang C17, -Werror). Проверены GC внутри callbacks, автоматическое наследование,
+хранение метакласса до after_create и после GC, конфликт до хуков и rollback.
+Для полноценного запуска blueprint/meta=Meta остаётся подключение Parser/Compiler/VM
+и языковой resolver. См. [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md).

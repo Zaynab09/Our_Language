@@ -7,6 +7,8 @@ struct ZyClass {
     ZyHeap *heap;
     ZyGcObject *object;
     ZyClass *base;
+    ZyClass *metaclass;
+    bool metaclass_bound;
     char name[64];
     size_t count;
     struct { char name[64]; ZyMember member; } entries[8];
@@ -27,6 +29,7 @@ ZyClassStatus zy_class_new(ZyHeap *heap, const char *name, ZyClass *const *bases
     cls->heap = heap;
     cls->object = object;
     cls->base = count ? bases[0] : NULL;
+    cls->metaclass = cls->base ? cls->base->metaclass : NULL;
     strcpy(cls->name, name);
     *out = cls;
     return ZY_CLASS_OK;
@@ -39,6 +42,21 @@ size_t zy_class_mro_size(const ZyClass *cls) {
 }
 const ZyClass *zy_class_mro_at(const ZyClass *cls, size_t index) {
     return cls == NULL || index == 0 ? cls : zy_class_mro_at(cls->base, index - 1);
+}
+
+ZyClass *zy_class_metaclass(const ZyClass *cls) { return cls ? cls->metaclass : NULL; }
+ZyClassStatus zy_class_set_metaclass(ZyClass *cls, ZyClass *meta)
+{
+    if (!cls || cls == meta || (meta && meta->heap != cls->heap)) return ZY_CLASS_BAD_INPUT;
+    if (cls->metaclass_bound) return cls->metaclass == meta ? ZY_CLASS_OK : ZY_CLASS_READ_ONLY;
+    if (cls->metaclass) {
+        ZyClass *p = meta;
+        while (p && p != cls->metaclass) p = p->base;
+        if (!p) return ZY_CLASS_BAD_INPUT;
+    }
+    cls->metaclass = meta;
+    cls->metaclass_bound = true;
+    return ZY_CLASS_OK;
 }
 
 ZyClassStatus zy_class_define(ZyClass *cls, const char *name, ZyMember member)

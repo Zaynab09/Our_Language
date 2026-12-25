@@ -106,6 +106,7 @@ static bool after(void *context, const ZyClassDeclaration *decl, ZyClass *create
     HookContext *ctx = context;
     CHECK(ctx->stage == 2 && check_inputs(ctx));
     CHECK(refs(created) == 1);
+    CHECK(zy_class_metaclass(created) == ctx->meta);
     ctx->provisional = created;
     CHECK(collect(ctx->heap));
     ZyMember member;
@@ -161,6 +162,8 @@ static bool test_umed_hooks(ZyHeap *heap)
     CHECK(out == ctx.provisional && refs(out) == 1 && ctx.stage == 3);
     CHECK(refs(ctx.base) == 0 && refs(ctx.meta) == 0 && refs(ctx.member_class) == 0);
     CHECK(collect(heap));
+    CHECK(zy_class_metaclass(out) == ctx.meta);
+    CHECK(strcmp(zy_class_name(zy_class_metaclass(out)), "Meta") == 0);
     ZyMember found;
     CHECK(zy_class_lookup(out, "finalized", &found) == ZY_CLASS_OK && found.value.as.whole == 42);
     CHECK(zy_class_lookup(out, "payload", &found) == ZY_CLASS_OK &&
@@ -253,7 +256,11 @@ static bool test_umed_metaclass_compatibility(ZyHeap *heap)
     CHECK(unknown != NULL);
     ZyMetaClassSpec meta_spec = {.name="SubMeta", .base=parent_meta};
     CHECK(zy_meta_class_create(heap, &meta_spec, NULL, NULL, &sub, NULL));
-    spec.inherited_metaclass = parent_meta;
+    CHECK(zy_meta_class_release(heap, ctx.base));
+    CHECK(zy_class_new(heap, "BoundBase", NULL, 0, &ctx.base) == ZY_CLASS_OK);
+    CHECK(zy_gc_retain(heap, zy_class_object(ctx.base)));
+    CHECK(zy_class_set_metaclass(ctx.base, parent_meta) == ZY_CLASS_OK);
+    spec.base = ctx.base;
     ZyClass *out = NULL;
     ZyError error;
     /* Without explicit meta, inherit; then allow same class or its descendant. */
@@ -264,6 +271,7 @@ static bool test_umed_metaclass_compatibility(ZyHeap *heap)
         ctx.stage = 0;
         CHECK(zy_meta_class_create(heap, &spec, resolve, &ctx, &out, &error));
         CHECK(out != NULL && ctx.stage == 3 && !zy_error_present(&error));
+        CHECK(zy_class_metaclass(out) == ctx.meta);
         CHECK(zy_meta_class_release(heap, out));
         CHECK(collect(heap));
     }
@@ -273,10 +281,18 @@ static bool test_umed_metaclass_compatibility(ZyHeap *heap)
     ctx.stage = 0;
     CHECK(!zy_meta_class_create(heap, &spec, resolve, &ctx, &out, &error));
     CHECK(out == NULL && ctx.stage == 0 && error.code == ZY_ERROR_METACLASS);
+    CHECK(zy_meta_class_release(heap, ctx.base));
+    CHECK(zy_class_new(heap, "SpecializedBase", NULL, 0, &ctx.base) == ZY_CLASS_OK);
+    CHECK(zy_gc_retain(heap, zy_class_object(ctx.base)));
+    CHECK(zy_class_set_metaclass(ctx.base, sub) == ZY_CLASS_OK);
+    spec.base = ctx.base;
     spec.inherited_metaclass = sub;
     spec.metaclass = parent_meta;
     CHECK(!zy_meta_class_create(heap, &spec, resolve, &ctx, &out, &error));
     CHECK(out == NULL && ctx.stage == 0 && error.code == ZY_ERROR_METACLASS);
+    spec.inherited_metaclass = parent_meta;
+    CHECK(!zy_meta_class_create(heap, &spec, resolve, &ctx, &out, &error));
+    CHECK(out == NULL && ctx.stage == 0 && error.code == ZY_ERROR_INTERNAL);
     CHECK(refs(parent_meta) == 1 && refs(sub) == 1 && refs(unknown) == 1);
     CHECK(refs(ctx.base) == 1 && refs(ctx.member_class) == 1);
     CHECK(zy_meta_class_release(heap, parent_meta));

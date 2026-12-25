@@ -54,8 +54,11 @@ choose a compiler and `--target` for an optional Clang target triple.
 
 Verified 2026-12-25: Windows x64, Clang 20.1.3 (Windhawk), C17,
 19/19 suites passed in both Debug (-O0) and Release (-O2), with -Werror.
-This is a direct native run, not an invocation of CTest. Shared runtime
-integration tests with real Value, classes, GC and VM are not covered.
+This is a direct native run, not an invocation of CTest. The 19 standalone
+suites do not cover the real runtime. A separate native run has verified
+13/13 integration scenarios in both Debug and Release against actual Umed
+classes, Value, GC and Behruz call frames. See [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md)
+for commands, tested revisions and remaining VM tasks.
 
 The standalone CMake project can later be added to the team build by Nozim;
 no root build file, compiler instructions, runtime type layout or VM has been
@@ -176,7 +179,8 @@ inheritance, MRO, descriptors and allocation. Selected syntax is `blueprint User
 The production bridge in `zyron/umed_adapter.h` delegates actual class
 creation, member definition and MRO to Umed's classes API. It retains the
 input object values and provisional class across native callbacks, releases
-on rollback, and transfers one external reference on success. See
+on rollback, automatically inherits and binds the GC-traced metaclass via
+Umed's getter/setter, and transfers one external reference on success. See
 [UMED_INTEGRATION.md](UMED_INTEGRATION.md) for the native and optional real
 GC/class tests and the remaining VM resolver contract.
 
@@ -205,4 +209,5 @@ conversion, including deterministic allocation failure.
 These are native module tests. Actual `blueprint` and `attempt/rescue/ensure`
 examples from the language specification must become integration tests when the
 parser, class model, compiler and VM are connected. The standalone tests
-are verified; the full language integration is not yet verified.
+and real class/Value/GC/frame C API tests are verified; the full language
+integration is not yet verified.

@@ -21,7 +21,7 @@ typedef struct ZyMetaClassSpec {
     const ZyMetaMember *members;
     size_t member_count;
     ZyClass *metaclass; /* explicit meta=, NULL when omitted */
-    ZyClass *inherited_metaclass; /* base's stored meta, supplied by VM/Umed */
+    ZyClass *inherited_metaclass; /* optional assertion of base's stored meta; normally NULL */
     ZyDiagnosticSpan span;
 } ZyMetaClassSpec;
 
@@ -33,7 +33,8 @@ typedef bool (*ZyMetaResolveFn)(void *context, ZyClass *metaclass,
 
 /* Inputs (including name/member array) are live, stable and borrowed until
  * return. This routine retains the base, metaclass and each object member
- * before any callback. The inherited metaclass is used when explicit meta is
+ * before any callback. The inherited metaclass is read from the base using
+ * Umed's GC-traced accessor and bound before after_create. It is used when explicit meta is
  * omitted; replacement must be the same class or a descendant (MRO).
  * Conflict returns MetaclassError before resolution or hooks. On success *out owns one external GC reference: publish
  * to a traced root, then call zy_meta_class_release. On failure *out is NULL

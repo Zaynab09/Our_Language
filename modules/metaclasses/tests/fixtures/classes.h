@@ -23,6 +23,8 @@ typedef struct {
     } as;
 } ZyMember;
 ZyClassStatus zy_class_new(ZyHeap *, const char *, ZyClass *const *, size_t, ZyClass **);
+ZyClass *zy_class_metaclass(const ZyClass *);
+ZyClassStatus zy_class_set_metaclass(ZyClass *, ZyClass *);
 ZyValue zy_class_value(const ZyClass *);
 ZyGcObject *zy_class_object(const ZyClass *);
 const char *zy_class_name(const ZyClass *);

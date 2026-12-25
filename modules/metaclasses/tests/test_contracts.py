@@ -144,7 +144,8 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(len(cases), 6)
         source = read(MODULE / "src/umed_adapter.c")
         for call in ("zy_class_new", "zy_class_define", "zy_gc_retain", "zy_gc_release",
-                     "zy_class_factory_create", "zy_class_mro_at"):
+                     "zy_class_factory_create", "zy_class_mro_at", "zy_class_metaclass",
+                     "zy_class_set_metaclass"):
             self.assertIn(call + "(", source)
         self.assertNotIn("struct ZyClass {", source)
         self.assertIn('target_sources(zyron_metaclasses PRIVATE src/umed_adapter.c)', cmake)

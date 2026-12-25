@@ -3,6 +3,7 @@
 typedef struct ZyMetaBackendContext {
     ZyHeap *heap;
     const ZyMetaClassSpec *spec;
+    ZyClass *selected_meta;
 } ZyMetaBackendContext;
 
 ZyErrorCode zy_meta_class_status_error(ZyClassStatus status,
@@ -77,6 +78,11 @@ static bool zy_meta_backend_create(void *context, const ZyClassDeclaration *decl
     }
     /* The factory owns rollback from this point, including partial namespace. */
     *out = created;
+    status = zy_class_set_metaclass(created, ctx->selected_meta);
+    if (status != ZY_CLASS_OK) {
+        zy_meta_class_status_error(status, decl->span, error);
+        return false;
+    }
     for (size_t i = 0; i < spec->member_count; ++i) {
         status = zy_class_define(created, spec->members[i].name, spec->members[i].member);
         if (status != ZY_CLASS_OK) {
@@ -155,11 +161,13 @@ bool zy_meta_class_create(ZyHeap *heap, const ZyMetaClassSpec *spec,
     }
     bool base_held = false, meta_held = false, inherited_held = false, ok = false;
     size_t members_held = 0;
+    ZyClass *inherited = NULL;
     if (spec->base != NULL) {
         if (!zy_gc_retain(heap, zy_class_object(spec->base))) {
             goto invalid_root;
         }
         base_held = true;
+        inherited = zy_class_metaclass(spec->base);
     }
     if (spec->metaclass != NULL) {
         if (!zy_gc_retain(heap, zy_class_object(spec->metaclass))) {
@@ -167,28 +175,28 @@ bool zy_meta_class_create(ZyHeap *heap, const ZyMetaClassSpec *spec,
         }
         meta_held = true;
     }
-    if (spec->inherited_metaclass != NULL) {
-        if (spec->base == NULL) {
-            zy_error_set(result, ZY_ERROR_INTERNAL, ZY_PHASE_RUNTIME, span,
-                         "inherited metaclass requires a base class");
-            goto cleanup;
-        }
-        if (!zy_gc_retain(heap, zy_class_object(spec->inherited_metaclass))) {
+    /* Keep the former VM-supplied field as an optional consistency check. */
+    if (spec->inherited_metaclass != NULL && spec->inherited_metaclass != inherited) {
+        zy_error_set(result, ZY_ERROR_INTERNAL, ZY_PHASE_RUNTIME, span,
+                     "inherited metaclass does not match base class");
+        goto cleanup;
+    }
+    if (inherited != NULL) {
+        if (!zy_gc_retain(heap, zy_class_object(inherited))) {
             goto invalid_root;
         }
         inherited_held = true;
     }
-    /* Check compatibility before calling the resolver or any user hook.
-     * The VM gets inherited_metaclass from Umed's eventual class accessor. */
-    if (spec->metaclass != NULL && spec->inherited_metaclass != NULL &&
-        zy_meta_class_compatible(NULL, spec->inherited_metaclass,
+    /* Check compatibility before calling the resolver or any user hook. */
+    if (spec->metaclass != NULL && inherited != NULL &&
+        zy_meta_class_compatible(NULL, inherited,
                                  spec->metaclass) != ZY_META_TYPE_YES) {
         zy_error_set(result, ZY_ERROR_METACLASS, ZY_PHASE_RUNTIME, span,
                      "explicit metaclass must be the inherited metaclass or its descendant");
         goto cleanup;
     }
     ZyClass *selected_meta = spec->metaclass != NULL ? spec->metaclass
-                                                    : spec->inherited_metaclass;
+                                                    : inherited;
     for (; members_held < spec->member_count; ++members_held) {
         if (!zy_meta_hold_value(heap, spec->members[members_held].member.value)) {
             goto invalid_root;
@@ -218,7 +226,8 @@ bool zy_meta_class_create(ZyHeap *heap, const ZyMetaClassSpec *spec,
         .namespace_data = &namespace_view,
         .span = span
     };
-    ZyMetaBackendContext backend_context = {.heap = heap, .spec = spec};
+    ZyMetaBackendContext backend_context = {.heap = heap, .spec = spec,
+                                           .selected_meta = selected_meta};
     ZyClassBackend backend = {
         .context = &backend_context,
         .create = zy_meta_backend_create,
@@ -236,7 +245,7 @@ cleanup:
         zy_meta_release_value(heap, spec->members[i].member.value);
     }
     if (inherited_held) {
-        (void)zy_meta_class_release(heap, spec->inherited_metaclass);
+        (void)zy_meta_class_release(heap, inherited);
     }
     if (meta_held) {
         (void)zy_meta_class_release(heap, spec->metaclass);

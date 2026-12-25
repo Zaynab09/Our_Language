@@ -98,6 +98,20 @@ static Node *attempt(Parser *p, ZyAstSpec spec, unsigned depth)
     return zy_parser_make(p, spec);
 }
 
+/* Optional ": type" after a name. The analyzer resolves the spelling. */
+static bool annotation(Parser *p, ZySourceSpan *type_name)
+{
+    if (peek(p).code != ZY_D_COLON) return true;
+    zy_parser_advance(p);
+    /* nil is both a value keyword and a type name. */
+    if (peek(p).kind != ZY_T_NAME && peek(p).code != ZY_KW_NIL) {
+        zy_parser_fail(p, "expected type name");
+        return false;
+    }
+    *type_name = zy_parser_advance(p).span;
+    return true;
+}
+
 static bool name_list(Parser *p, NodeList *names, bool params, Node **meta)
 {
     zy_parser_advance(p); /* Opening parenthesis. */
@@ -137,6 +151,7 @@ static bool name_list(Parser *p, NodeList *names, bool params, Node **meta)
                 return false;
             }
             ZyAstSpec name = {.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span};
+            if (params && !annotation(p, &name.as.name.type_name)) return false;
             if (!zy_parser_append(p, names, zy_parser_make(p, name))) return false;
             if (peek(p).code != ZY_D_COMMA) break;
             zy_parser_advance(p);
@@ -198,18 +213,22 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
     if (sealed) {
         if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected sealed name");
         spec.as.assign.target = zy_parser_make(p, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span});
-        if (!spec.as.assign.target || !zy_parser_expect(p, ZY_OP_ASSIGN, "expected =")) return NULL;
+        if (!spec.as.assign.target || !annotation(p, &spec.as.assign.type_name) ||
+            !zy_parser_expect(p, ZY_OP_ASSIGN, "expected =")) return NULL;
         spec.as.assign.is_sealed = true;
     } else {
         Node *lhs = zy_parser_expression(p, 0, 0);
         if (!lhs) return NULL;
         ZyToken op = peek(p);
         bool compound = arithmetic_assignment(op.code);
-        if (op.code != ZY_OP_ASSIGN && !compound) {
+        bool annotated = op.code == ZY_D_COLON;
+        if (op.code != ZY_OP_ASSIGN && !compound && !annotated) {
             spec.kind = ZY_AST_EXPR_STMT;
             spec.as.single.expr = lhs;
         } else {
             ZyAstKind kind = zy_ast_view(lhs)->kind;
+            if (annotated && kind != ZY_AST_NAME)
+                return zy_parser_fail(p, "only a name can have a type");
             if (kind != ZY_AST_NAME && kind != ZY_AST_MEMBER && kind != ZY_AST_INDEX) {
                 zy_parser_fail(p, "invalid assignment target");
                 p->result.span = zy_ast_view(lhs)->span;
@@ -223,7 +242,12 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
                     spec.as.assign.compound_op = op.span;
                 }
             }
-            zy_parser_advance(p);
+            if (annotated) {
+                if (!annotation(p, &spec.as.assign.type_name) ||
+                    !zy_parser_expect(p, ZY_OP_ASSIGN, "expected =")) return NULL;
+            } else {
+                zy_parser_advance(p);
+            }
             spec.as.assign.target = lhs;
         }
     }

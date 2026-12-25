@@ -218,6 +218,61 @@ static void blueprint_meta(void)
     }
 }
 
+static void check_text(ZySource src, ZySourceSpan span, const char *expected)
+{
+    assert(span.end - span.begin == strlen(expected));
+    assert(memcmp(src.bytes + span.begin, expected, strlen(expected)) == 0);
+}
+
+static void annotations(void)
+{
+    ZySource src = source("x: whole = 1 + 2\n"
+                          "seal y : real = x\n"
+                          "z = nil\n"
+                          "func f(a: text, b, c: nil):\n    d: list = [a]\n    give d\n"
+                          "blueprint P:\n    age: octet = 7\n"
+                          "    func g(this, n: whole):\n        give n\n");
+    ZyAstArena arena = {.limit = 512};
+    ZyParseResult r = zy_parse_program(src, &arena);
+    assert(r.root && !r.error);
+    ZyAstList list = view(r.root, ZY_AST_MODULE)->as.children;
+    assert(list.count == 5);
+
+    const ZyAstSpec *x = view(list.items[0], ZY_AST_ASSIGN);
+    check_span(x->span, 0, 16);
+    check_span(view(x->as.assign.target, ZY_AST_NAME)->span, 0, 1);
+    check_span(x->as.assign.type_name, 3, 8);
+    view(x->as.assign.value, ZY_AST_BINARY);
+    assert(!x->as.assign.is_sealed);
+    const ZyAstSpec *y = view(list.items[1], ZY_AST_ASSIGN);
+    assert(y->as.assign.is_sealed);
+    check_text(src, y->as.assign.type_name, "real");
+    assert(view(list.items[2], ZY_AST_ASSIGN)->as.assign.type_name.end == 0);
+
+    const ZyAstSpec *f = view(list.items[3], ZY_AST_FUNC);
+    assert(f->as.func.params.count == 3);
+    const ZyAstSpec *a = view(f->as.func.params.items[0], ZY_AST_NAME);
+    check_text(src, a->span, "a"); /* the name only, without its type */
+    check_text(src, a->as.name.type_name, "text");
+    assert(view(f->as.func.params.items[1], ZY_AST_NAME)->as.name.type_name.end == 0);
+    check_text(src, view(f->as.func.params.items[2], ZY_AST_NAME)->as.name.type_name, "nil");
+    check_text(src, view(child(f->as.func.body, 0), ZY_AST_ASSIGN)->as.assign.type_name, "list");
+
+    const ZyAstSpec *type = view(list.items[4], ZY_AST_BLUEPRINT);
+    check_text(src, view(child(type->as.blueprint.body, 0), ZY_AST_ASSIGN)->as.assign.type_name,
+               "octet");
+    const ZyAstSpec *g = view(child(type->as.blueprint.body, 1), ZY_AST_FUNC);
+    check_text(src, view(g->as.func.params.items[1], ZY_AST_NAME)->as.name.type_name, "whole");
+
+    size_t allocations = arena.used;
+    test_reset(&arena);
+    for (arena.limit = 0; arena.limit < allocations; arena.limit++) {
+        r = zy_parse_program(src, &arena);
+        assert(!r.root && strcmp(r.error, "out of memory") == 0);
+        test_reset(&arena);
+    }
+}
+
 static void errors(void)
 {
     const struct { const char *text, *error; size_t begin, end; } cases[] = {
@@ -229,7 +284,16 @@ static void errors(void)
         {"seal x.y = 1", "expected =", 6, 7}, {"1 = x", "invalid assignment target", 0, 1},
         {"a<b<c", "chained comparison", 3, 4}, {"a + not b", "expected operand", 4, 7},
         {"emit @", "invalid token", 5, 6}, {"give\r\n", "expected operand", 4, 6},
-        {"x = ", "expected operand", 4, 4}, {"f(1,)", "expected operand", 4, 5}
+        {"x = ", "expected operand", 4, 4}, {"f(1,)", "expected operand", 4, 5},
+        {"x: = 1", "expected type name", 3, 4}, {"x: 5 = 1", "expected type name", 3, 4},
+        {"x: whole", "expected =", 8, 8}, {"x: whole += 1", "expected =", 9, 11},
+        {"seal x: = 1", "expected type name", 8, 9}, {"seal x: whole", "expected =", 13, 13},
+        {"a.b: whole = 1", "only a name can have a type", 3, 4},
+        {"a[0]: whole = 1", "only a name can have a type", 4, 5},
+        {"f(x): whole = 1", "only a name can have a type", 4, 5},
+        {"func f(a:):", "expected type name", 9, 10},
+        {"func f(a: whole b):", "expected )", 16, 17},
+        {"blueprint B(A: whole):", "expected )", 13, 14}
     };
     ZyAstArena arena = {.limit = 512};
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
@@ -254,6 +318,7 @@ int main(void)
     blueprint();
     compound_assignments();
     attempts();
+    annotations();
     errors();
     puts("Parser integration tests passed");
 }

@@ -59,6 +59,36 @@ static ZyValueStatus pow_whole(int64_t base, int64_t exponent, int64_t *out)
     }
 }
 
+static uint64_t magnitude(int64_t a)
+{
+    return a < 0 ? 0 - (uint64_t)a : (uint64_t)a;
+}
+
+/* a / b rounded once. Converting the operands first would round large ones too. */
+static double div_whole(int64_t a, int64_t b)
+{
+    uint64_t divisor = magnitude(b);
+    uint64_t quotient = magnitude(a) / divisor;
+    uint64_t rest = magnitude(a) % divisor;
+    int exponent = 0;
+    /* 55 bits: the 53 of a real, one to round by and one for the remainder.
+     * rest < divisor <= 2^63, so doubling it cannot wrap. */
+    while (rest != 0 && quotient < UINT64_C(1) << 54) {
+        rest *= 2;
+        quotient *= 2;
+        if (rest >= divisor) {
+            rest -= divisor;
+            quotient++;
+        }
+        exponent--;
+    }
+    if (rest != 0) {
+        quotient |= 1; /* above a tie, if it looks like one */
+    }
+    double result = ldexp((double)quotient, exponent);
+    return (a < 0) != (b < 0) ? -result : result;
+}
+
 static int64_t shift_right(int64_t a, int64_t count)
 {
     /* >> of a negative number is implementation-defined. */
@@ -90,7 +120,7 @@ static ZyValueStatus binary_whole(ZyBinary op, int64_t a, int64_t b, ZyValue *ou
         if (b == 0) {
             return ZY_VAL_ZERO_DIVIDE;
         }
-        *out = zy_real((double)a / (double)b);
+        *out = zy_real(div_whole(a, b));
         return ZY_VAL_OK;
     case ZY_BINARY_FLOOR:
         if (b == 0) {
@@ -115,7 +145,9 @@ static ZyValueStatus binary_whole(ZyBinary op, int64_t a, int64_t b, ZyValue *ou
             if (a == 0) {
                 return ZY_VAL_ZERO_DIVIDE;
             }
-            *out = zy_real(pow((double)a, (double)b));
+            /* The sign comes from b itself: a large odd b becomes an even real. */
+            double power = pow(fabs((double)a), (double)b);
+            *out = zy_real(a < 0 && b % 2 != 0 ? -power : power);
             return ZY_VAL_OK;
         }
         status = pow_whole(a, b, &result);

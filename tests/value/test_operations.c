@@ -23,6 +23,11 @@ static ZyValueStatus fails(ZyBinary op, ZyValue a, ZyValue b)
     CHECK(zy_value_identical(run(op, zy_whole(a), zy_whole(b)), zy_whole(expected)))
 #define REAL(op, a, b, expected) \
     CHECK(zy_value_identical(run(op, zy_real(a), zy_real(b)), zy_real(expected)))
+/* Two whole operands, a real result. */
+#define DIVIDES(a, b, expected) \
+    CHECK(zy_value_identical(run(ZY_BINARY_DIV, zy_whole(a), zy_whole(b)), zy_real(expected)))
+#define POWER(a, b, expected) \
+    CHECK(zy_value_identical(run(ZY_BINARY_POW, zy_whole(a), zy_whole(b)), zy_real(expected)))
 #define FAILS(op, a, b, status) CHECK(fails(op, zy_whole(a), zy_whole(b)) == (status))
 #define HOLDS(op, a, b) CHECK(run(op, a, b).as.logic)
 
@@ -42,6 +47,16 @@ void test_operations(void)
     FAILS(ZY_BINARY_MUL, INT64_C(4294967296), INT64_C(2147483648), ZY_VAL_OVERFLOW);
 
     CHECK(zy_value_identical(run(ZY_BINARY_DIV, zy_whole(10), zy_whole(4)), zy_real(2.5)));
+    /* Rounded once, from the exact quotient: neither operand fits in a real. */
+    DIVIDES(INT64_C(9007199254740993), INT64_C(9007199254740993), 1.0);
+    DIVIDES(INT64_C(9007199254740993), INT64_C(9007199254740992), 1.0);
+    DIVIDES(INT64_C(9007199254740993), 3, 3002399751580331.0);
+    DIVIDES(INT64_C(-9007199254740993), 3, -3002399751580331.0);
+    DIVIDES(INT64_MAX, INT64_MIN, -1.0);
+    DIVIDES(INT64_MIN, INT64_MIN, 1.0);
+    DIVIDES(INT64_MIN, -1, 9223372036854775808.0);
+    DIVIDES(1, INT64_MIN, -0x1p-63);
+    DIVIDES(0, INT64_MIN, -0.0);
     WHOLE(ZY_BINARY_FLOOR, 10, 4, 2);
     WHOLE(ZY_BINARY_FLOOR, -7, 2, -4);
     WHOLE(ZY_BINARY_FLOOR, 7, -2, -4);
@@ -68,6 +83,16 @@ void test_operations(void)
     FAILS(ZY_BINARY_POW, 3, INT64_MAX, ZY_VAL_OVERFLOW);
     FAILS(ZY_BINARY_POW, 0, -1, ZY_VAL_ZERO_DIVIDE);
     CHECK(zy_value_identical(run(ZY_BINARY_POW, zy_whole(2), zy_whole(-2)), zy_real(0.25)));
+
+    /* These exponents are odd, but the nearest real is even. */
+    POWER(-1, INT64_C(-9007199254740993), -1.0);
+    POWER(-1, INT64_MIN + 1, -1.0);
+    POWER(-2, INT64_C(-9007199254740993), -0.0);
+    POWER(-1, INT64_MIN, 1.0);
+    POWER(-1, INT64_C(-9007199254740994), 1.0);
+    POWER(1, INT64_C(-9007199254740993), 1.0);
+    POWER(-2, -3, -0.125);
+    POWER(-2, -2, 0.25);
 
     /* A negative base needs an integral exponent: there are no complex numbers. */
     CHECK(fails(ZY_BINARY_POW, zy_real(-8.0), zy_real(0.5)) == ZY_VAL_BAD_VALUE);

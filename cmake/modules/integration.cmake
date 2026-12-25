@@ -82,6 +82,13 @@ else()
     zy_skip(integration.collection_roots "needs the collections and iteration modules")
 endif()
 
+# Async programs run through the real interpreter, from source and bytecode.
+set(zy_rescue_script "${PROJECT_SOURCE_DIR}/prototypes/async/rescue_e2e/run.sh")
+if(TARGET zyron AND EXISTS "${zy_rescue_script}")
+    add_test(NAME async.rescue_programs COMMAND bash "${zy_rescue_script}" "$<TARGET_FILE:zyron>")
+    set_tests_properties(async.rescue_programs PROPERTIES TIMEOUT 120)
+endif()
+
 # The VM with a garbage collection between almost all instructions.
 if(TARGET zy_execution)
     zy_add_test(integration.vm_roots

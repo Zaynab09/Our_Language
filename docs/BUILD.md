@@ -83,9 +83,9 @@ setarch -R cmake -DSANITIZE=thread -P cmake/check.cmake
 | `functions` | Behruz | `functions.symtable`, `functions.frame`, `functions.closure`, `functions.calls`, `functions.suspend`, `functions.unwind`, `functions.semantic` | Первым двум ничего; `functions.semantic` — `ast` и `value`; остальным — `value` |
 | `iteration` | Zaynab | `iteration.unit`, `iteration.stream`, `iteration.generator`, `iteration.values` | `functions` и `value`; `iteration.values` — ещё `classes` |
 | `parser` | Zaynab | `parser.syntax`, `parser.semantics`, `functions.parser` | `lexer` и `ast`; последним двум — ещё `functions` |
-| `execution` | Yusuf | `execution.pipeline`, `execution.file`, `execution.validator`, `execution.cli` | `parser`, `functions`, `value` |
+| `execution` | Yusuf | `execution.pipeline`, `execution.file`, `execution.validator`, `execution.metaclasses`, `execution.async`, `execution.async_oom`, `execution.cli`, `execution.programs` | `parser`, `functions`, `classes`, `value`, `async`, `metaclasses` |
 | `async` | Shohrux | `async.unit` | — |
-| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `async.stress`, `async.vm`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots`, `integration.vm_roots` | Модули, которые соединяет тест |
+| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `async.stress`, `async.vm`, `async.rescue_programs`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots`, `integration.vm_roots` | Модули, которые соединяет тест |
 | `metaclasses` | Ziyodullo | `metaclasses.*`, `async.fault` | `value`, `classes`, `functions`, `async` |
 | `concurrency` | Nozim | `concurrency.sync`, `concurrency.isolation`, `concurrency.race_detected` | `memory` и `async` для `concurrency.isolation` |
 

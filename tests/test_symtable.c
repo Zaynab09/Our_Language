@@ -249,6 +249,10 @@ static void test_capacity_limits(void)
     assert(zy_next_capacity(0, INT_MAX, 1) == INT_MAX);
     assert(zy_next_capacity(0, (size_t)INT_MAX + 1, 1) == 0);
 
+    /* Items of size zero are refused, not divided by. */
+    assert(zy_next_capacity(0, 8, 0) == 0);
+    assert(zy_next_capacity(8, 8, 0) == 0);
+
     /* The size in bytes must fit in size_t. */
     assert(zy_next_capacity(4, 4, SIZE_MAX / 8) == 8);
     assert(zy_next_capacity(4, 4, SIZE_MAX / 8 + 1) == 0);

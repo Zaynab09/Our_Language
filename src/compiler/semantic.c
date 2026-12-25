@@ -116,6 +116,15 @@ static ZySemanticStatus declare_all(ZySemantic *semantic, ZyScope *scope,
                 status = declare_all(semantic, scope,
                                      statements_of(spec->as.when.else_body), depth + 1);
             }
+        } else if (spec->kind == ZY_AST_ATTEMPT) {
+            const ZyAstNode *blocks[] = {spec->as.attempt.body, spec->as.attempt.rescue,
+                                         spec->as.attempt.ensure};
+            for (size_t b = 0; b < 3 && status == ZY_SEMANTIC_OK; b++) {
+                if (blocks[b] != NULL) {
+                    status = declare_all(semantic, scope, statements_of(blocks[b]),
+                                         depth + 1);
+                }
+            }
         }
         if (status != ZY_SEMANTIC_OK) {
             return status;
@@ -124,15 +133,18 @@ static ZySemanticStatus declare_all(ZySemantic *semantic, ZyScope *scope,
     return ZY_SEMANTIC_OK;
 }
 
+/* Where a statement is, inside its own function. */
+enum { IN_CYCLE = 1, IN_ENSURE = 2 };
+
 static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
-                              const ZyAstNode *node, bool in_cycle, int depth);
+                              const ZyAstNode *node, unsigned place, int depth);
 
 static ZySemanticStatus visit_all(ZySemantic *semantic, size_t function,
-                                  ZyAstList list, bool in_cycle, int depth)
+                                  ZyAstList list, unsigned place, int depth)
 {
     ZySemanticStatus status = ZY_SEMANTIC_OK;
     for (size_t i = 0; i < list.count && status == ZY_SEMANTIC_OK; i++) {
-        status = visit(semantic, function, list.items[i], in_cycle, depth);
+        status = visit(semantic, function, list.items[i], place, depth);
     }
     return status;
 }
@@ -182,7 +194,7 @@ static ZySemanticStatus analyze_function(ZySemantic *semantic, ZyScope *parent,
 
     ZySemanticStatus status = declare_all(semantic, scope, statements, depth);
     return status == ZY_SEMANTIC_OK
-               ? visit_all(semantic, index, statements, false, depth + 1)
+               ? visit_all(semantic, index, statements, 0, depth + 1)
                : status;
 }
 
@@ -198,7 +210,7 @@ static ZySemanticStatus visit_blueprint(ZySemantic *semantic, size_t function,
                                         const ZyAstSpec *spec, int depth)
 {
     ZySemanticStatus status =
-        visit_all(semantic, function, spec->as.blueprint.bases, false, depth);
+        visit_all(semantic, function, spec->as.blueprint.bases, 0, depth);
     ZyAstList body = statements_of(spec->as.blueprint.body);
     for (size_t i = 0; i < body.count && status == ZY_SEMANTIC_OK; i++) {
         const ZyAstSpec *item = zy_ast_view(body.items[i]);
@@ -207,14 +219,24 @@ static ZySemanticStatus visit_blueprint(ZySemantic *semantic, size_t function,
         }
         /* shortcut: no class fields, add them when section 11 defines them. */
         status = item->kind == ZY_AST_FUNC || item->kind == ZY_AST_NULL
-                     ? visit(semantic, function, body.items[i], false, depth)
+                     ? visit(semantic, function, body.items[i], 0, depth)
                      : fail(semantic, ZY_SEMANTIC_BLUEPRINT_BODY, item->span);
     }
     return status;
 }
 
+/* For stop and skip. */
+static ZySemanticStatus leave_cycle(ZySemantic *semantic, unsigned place,
+                                    ZySemanticStatus outside, ZySourceSpan span)
+{
+    if (place & IN_CYCLE) {
+        return ZY_SEMANTIC_OK;
+    }
+    return fail(semantic, place & IN_ENSURE ? ZY_SEMANTIC_LEAVES_ENSURE : outside, span);
+}
+
 static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
-                              const ZyAstNode *node, bool in_cycle, int depth)
+                              const ZyAstNode *node, unsigned place, int depth)
 {
     const ZyAstSpec *spec = zy_ast_view(node);
     if (depth >= ZY_SEMANTIC_MAX_DEPTH) {
@@ -238,55 +260,64 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
     case ZY_AST_USE:
         return ZY_SEMANTIC_OK;
     case ZY_AST_UNARY:
-        return visit(semantic, function, spec->as.unary.operand, in_cycle, depth + 1);
+        return visit(semantic, function, spec->as.unary.operand, place, depth + 1);
     case ZY_AST_BINARY:
-        status = visit(semantic, function, spec->as.binary.left, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.binary.left, place, depth + 1);
         return status == ZY_SEMANTIC_OK
-                   ? visit(semantic, function, spec->as.binary.right, in_cycle, depth + 1)
+                   ? visit(semantic, function, spec->as.binary.right, place, depth + 1)
                    : status;
     case ZY_AST_CALL:
-        status = visit(semantic, function, spec->as.call.callee, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.call.callee, place, depth + 1);
         return status == ZY_SEMANTIC_OK
-                   ? visit_all(semantic, function, spec->as.call.args, in_cycle, depth + 1)
+                   ? visit_all(semantic, function, spec->as.call.args, place, depth + 1)
                    : status;
     case ZY_AST_INDEX:
-        status = visit(semantic, function, spec->as.index.object, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.index.object, place, depth + 1);
         return status == ZY_SEMANTIC_OK
-                   ? visit(semantic, function, spec->as.index.index, in_cycle, depth + 1)
+                   ? visit(semantic, function, spec->as.index.index, place, depth + 1)
                    : status;
     case ZY_AST_MEMBER:
-        return visit(semantic, function, spec->as.member.object, in_cycle, depth + 1);
+        return visit(semantic, function, spec->as.member.object, place, depth + 1);
     case ZY_AST_ASSIGN:
         /* A NAME target is already declared, so this only checks a[i] and a.b. */
-        status = visit(semantic, function, spec->as.assign.target, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.assign.target, place, depth + 1);
         if (status != ZY_SEMANTIC_OK) {
             return status;
         }
-        return visit(semantic, function, spec->as.assign.value, in_cycle, depth + 1);
+        return visit(semantic, function, spec->as.assign.value, place, depth + 1);
     case ZY_AST_LIST:
     case ZY_AST_BLOCK:
     case ZY_AST_MODULE:
-        return visit_all(semantic, function, spec->as.children, in_cycle, depth + 1);
+        return visit_all(semantic, function, spec->as.children, place, depth + 1);
     case ZY_AST_CYCLE:
-        status = visit(semantic, function, spec->as.cycle.source, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.cycle.source, place, depth + 1);
         return status == ZY_SEMANTIC_OK
-                   ? visit(semantic, function, spec->as.cycle.body, true, depth + 1)
+                   ? visit(semantic, function, spec->as.cycle.body, place | IN_CYCLE, depth + 1)
                    : status;
     case ZY_AST_UNTIL:
-        status = visit(semantic, function, spec->as.until.condition, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.until.condition, place, depth + 1);
         return status == ZY_SEMANTIC_OK
-                   ? visit(semantic, function, spec->as.until.body, true, depth + 1)
+                   ? visit(semantic, function, spec->as.until.body, place | IN_CYCLE, depth + 1)
                    : status;
     case ZY_AST_WHEN:
-        status = visit(semantic, function, spec->as.when.condition, in_cycle, depth + 1);
+        status = visit(semantic, function, spec->as.when.condition, place, depth + 1);
         if (status == ZY_SEMANTIC_OK) {
-            status = visit(semantic, function, spec->as.when.body, in_cycle, depth + 1);
+            status = visit(semantic, function, spec->as.when.body, place, depth + 1);
         }
         if (status == ZY_SEMANTIC_OK) {
-            status = visit_all(semantic, function, spec->as.when.maybe, in_cycle, depth + 1);
+            status = visit_all(semantic, function, spec->as.when.maybe, place, depth + 1);
         }
         return status == ZY_SEMANTIC_OK && spec->as.when.else_body != NULL
-                   ? visit(semantic, function, spec->as.when.else_body, in_cycle, depth + 1)
+                   ? visit(semantic, function, spec->as.when.else_body, place, depth + 1)
+                   : status;
+    case ZY_AST_ATTEMPT:
+        status = visit(semantic, function, spec->as.attempt.body, place, depth + 1);
+        if (status == ZY_SEMANTIC_OK && spec->as.attempt.rescue != NULL) {
+            status = visit(semantic, function, spec->as.attempt.rescue, place, depth + 1);
+        }
+        /* A cycle around the statement cannot be left from ensure. */
+        return status == ZY_SEMANTIC_OK && spec->as.attempt.ensure != NULL
+                   ? visit(semantic, function, spec->as.attempt.ensure, IN_ENSURE, depth + 1)
                    : status;
     case ZY_AST_BLUEPRINT:
         return visit_blueprint(semantic, function, spec, depth + 1);
@@ -300,6 +331,9 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
                                                   : ZY_SEMANTIC_EMIT_OUTSIDE_FUNC,
                         spec->span);
         }
+        if (spec->kind == ZY_AST_GIVE && (place & IN_ENSURE)) {
+            return fail(semantic, ZY_SEMANTIC_LEAVES_ENSURE, spec->span);
+        }
         /* A stream only emits, whichever of the two comes first. */
         ZySemanticFunction *current = &semantic->functions[function];
         if (spec->kind == ZY_AST_EMIT) {
@@ -310,15 +344,14 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
         if (current->is_stream && current->give.end != 0) {
             return fail(semantic, ZY_SEMANTIC_GIVE_IN_STREAM, current->give);
         }
-        return visit(semantic, function, spec->as.single.expr, in_cycle, depth + 1);
+        return visit(semantic, function, spec->as.single.expr, place, depth + 1);
     case ZY_AST_EXPR_STMT:
-        return visit(semantic, function, spec->as.single.expr, in_cycle, depth + 1);
+    case ZY_AST_TRIGGER:
+        return visit(semantic, function, spec->as.single.expr, place, depth + 1);
     case ZY_AST_STOP:
-        return in_cycle ? ZY_SEMANTIC_OK
-                        : fail(semantic, ZY_SEMANTIC_STOP_OUTSIDE_CYCLE, spec->span);
+        return leave_cycle(semantic, place, ZY_SEMANTIC_STOP_OUTSIDE_CYCLE, spec->span);
     case ZY_AST_SKIP:
-        return in_cycle ? ZY_SEMANTIC_OK
-                        : fail(semantic, ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE, spec->span);
+        return leave_cycle(semantic, place, ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE, spec->span);
     }
     return fail(semantic, ZY_SEMANTIC_BAD_INPUT, spec->span);
 }

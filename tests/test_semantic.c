@@ -178,8 +178,10 @@ static const ZyAstNode *statement(size_t indent)
     ZySourceSpan first = word();
     if (is(first, "stop") || is(first, "skip")) {
         spec.kind = is(first, "stop") ? ZY_AST_STOP : ZY_AST_SKIP;
-    } else if (is(first, "give") || is(first, "emit")) {
-        spec.kind = is(first, "give") ? ZY_AST_GIVE : ZY_AST_EMIT;
+    } else if (is(first, "give") || is(first, "emit") || is(first, "trigger")) {
+        spec.kind = is(first, "give")   ? ZY_AST_GIVE
+                    : is(first, "emit") ? ZY_AST_EMIT
+                                        : ZY_AST_TRIGGER;
         spec.as.single.expr = expression();
     } else if (is(first, "null")) {
         spec.kind = ZY_AST_NULL;
@@ -191,6 +193,15 @@ static const ZyAstNode *statement(size_t indent)
         spec.as.assign.value = expression();
     } else if (is(first, "when")) {
         return when(indent, first.begin);
+    } else if (is(first, "attempt")) {
+        spec.kind = ZY_AST_ATTEMPT;
+        spec.as.attempt.body = body(indent);
+        if (take_line(indent, "rescue")) {
+            spec.as.attempt.rescue = body(indent);
+        }
+        if (take_line(indent, "ensure")) {
+            spec.as.attempt.ensure = body(indent);
+        }
     } else if (is(first, "until")) {
         spec.kind = ZY_AST_UNTIL;
         spec.as.until.condition = expression();
@@ -555,6 +566,67 @@ static void test_list(void)
     finish();
 }
 
+static void test_attempt(void)
+{
+    /* No block makes a scope, so every name stays visible afterwards. */
+    assert(analyze("attempt:\n    a = 1\n    trigger a\n"
+                   "rescue:\n    b = 2\nensure:\n    c = 3\n"
+                   "show(a + b + c)\n") == ZY_SEMANTIC_OK);
+    assert(semantic.functions[0].scope->count == 3);
+    finish();
+    expect_ok("attempt:\n    null\nensure:\n    null\n");
+
+    expect_error("trigger e1\n", ZY_SEMANTIC_UNKNOWN_NAME, "e1");
+    expect_error("attempt:\n    show(e2)\nrescue:\n    null\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "e2");
+    expect_error("attempt:\n    null\nrescue:\n    show(e3)\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "e3");
+    expect_error("attempt:\n    null\nensure:\n    show(e4)\n",
+                 ZY_SEMANTIC_UNKNOWN_NAME, "e4");
+
+    /* give, stop and skip may leave attempt and rescue. */
+    expect_ok("func f():\n"
+              "    cycle i within span(0, 5):\n"
+              "        attempt:\n            stop\n"
+              "        rescue:\n            skip\n"
+              "    attempt:\n        give 1\n"
+              "    rescue:\n        give 2\n");
+    expect_error("attempt:\n    stop\nrescue:\n    null\n",
+                 ZY_SEMANTIC_STOP_OUTSIDE_CYCLE, "stop");
+}
+
+static void test_leaving_ensure(void)
+{
+    expect_error("func f():\n    attempt:\n        null\n"
+                 "    ensure:\n        give 1\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "give 1");
+    expect_error("cycle i within span(0, 5):\n    attempt:\n        null\n"
+                 "    ensure:\n        stop\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "stop");
+    expect_error("cycle i within span(0, 5):\n    attempt:\n        null\n"
+                 "    ensure:\n        when i:\n            skip\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "skip");
+    /* A cycle or an attempt inside ensure does not make give possible. */
+    expect_error("func f():\n    attempt:\n        null\n    ensure:\n"
+                 "        until 1:\n            give 2\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "give 2");
+    expect_error("func f():\n    attempt:\n        null\n    ensure:\n"
+                 "        cycle i within span(0, 5):\n            give i\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "give i");
+    expect_error("func f():\n    attempt:\n        null\n    ensure:\n"
+                 "        attempt:\n            give 3\n"
+                 "        rescue:\n            null\n",
+                 ZY_SEMANTIC_LEAVES_ENSURE, "give 3");
+    /* These stay inside ensure: its own cycle and its own function. */
+    expect_ok("cycle i within span(0, 5):\n    attempt:\n        null\n    ensure:\n"
+              "        cycle j within span(0, 5):\n"
+              "            when j:\n                skip\n            stop\n"
+              "        func g():\n            give 4\n");
+    /* The ban ends together with the block. */
+    expect_ok("func f():\n    attempt:\n        null\n    ensure:\n        null\n"
+              "    give 5\n");
+}
+
 static void test_blueprint(void)
 {
     /* LANGUAGE_SPEC.md 11 */
@@ -667,10 +739,12 @@ int main(void)
     test_seal();
     test_index_and_member();
     test_list();
+    test_attempt();
+    test_leaving_ensure();
     test_blueprint();
     test_method_this();
     test_empty_source();
     test_bad_input_and_depth();
-    puts("semantic: 14 tests passed");
+    puts("semantic: 16 tests passed");
     return 0;
 }

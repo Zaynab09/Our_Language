@@ -1,6 +1,8 @@
 #ifndef ZY_ASYNC_FRAME_H
 #define ZY_ASYNC_FRAME_H
 
+#define ZY_ASYNC_CALLBACK_RESCUE 1
+
 #include "async.h"
 #include "runtime_roots.h"
 #include "zyron/suspend.h"
@@ -52,6 +54,8 @@ typedef struct {
     void *context;
     ZyValue value;
     const char *failure; /* adapter diagnostic, separate from language errors */
+    /* Optional VM dispatcher handles all signals before any unwind. */
+    bool dispatch_errors_in_callback;
 } ZyValueTask;
 
 /* Zero initialize once. Await &owner->gc.task in the same loop and heap.

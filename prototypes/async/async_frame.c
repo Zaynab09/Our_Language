@@ -139,7 +139,7 @@ static ZyStep zy_execute_value(ZyAsyncFrame *frame, ZyResult input)
     ZyValueTask *owner = frame->context;
     ZyValue value = input.payload ? *(const ZyValue *)input.payload : zy_nil();
     ZyAsyncStack *vm = frame->vm;
-    if (input.signal == ZY_ERROR) {
+    if (input.signal == ZY_ERROR && !owner->dispatch_errors_in_callback) {
         /* The resumed call is the only frame owned by this coroutine. */
         size_t first = vm->calls->count - 1;
         size_t old_top = vm->top;

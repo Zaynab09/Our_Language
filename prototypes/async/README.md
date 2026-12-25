@@ -147,3 +147,14 @@ ZY_THROW. Внешние кадры не участвуют в поиске. О�
 Отмена снимает корень без повторного запуска тела корутины. Приостановить можно только верхний
 вызов. Экспериментальная VM отдельно поддерживает ensure, отмену и асинхронные
 потоки ввода и вывода. В этой сборке пока нет rescue и полноценного объекта fault.
+
+
+### Передача ошибок в Rescue
+
+Перед вызовом `zy_async_value` установите `task.dispatch_errors_in_callback = true`.
+Тогда callback получает исходный `ZY_ERROR` до раскрутки стека. Вызовите
+[`zy_async_rescue`](https://github.com/Zaynab09/Our_Language/blob/606dceb468a122698ccaccd21542a060dfffdf96/modules/metaclasses/ASYNC_RESCUE_API.md)
+один раз с позицией await. При HANDLED продолжайте с нового IP, ошибка уже
+на стеке. При UNHANDLED верните ZY_THROW с исходным fault.
+Для нулевого флага сохраняется прежняя автоматическая обработка ZY_ERROR.
+`bash prototypes/async/run.sh` проверяет оба режима на уровне C.

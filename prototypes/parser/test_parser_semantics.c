@@ -24,6 +24,8 @@ int main(void)
     check("blueprint B:\n    func f():\n        null\n", ZY_SEMANTIC_METHOD_THIS);
     check("blueprint B:\n    func f(x, this):\n        null\n", ZY_SEMANTIC_METHOD_THIS);
     check("func f(this):\n    give this\n", ZY_SEMANTIC_OK);
+    check("async func load(f, x):\n    give await f() + x\n", ZY_SEMANTIC_OK);
+    check("async func load():\n    give await missing()\n", ZY_SEMANTIC_UNKNOWN_NAME);
     check("show(this)\n", ZY_SEMANTIC_UNKNOWN_NAME);
     check("x = 0\nx += 1\n", ZY_SEMANTIC_OK);
     check("seal x = 0\nx += 1\n", ZY_SEMANTIC_SEALED_REASSIGNED);

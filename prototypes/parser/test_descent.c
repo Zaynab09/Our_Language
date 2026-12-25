@@ -48,6 +48,27 @@ static const ZyAstNode *child(const ZyAstNode *block, size_t index)
     return list.items[index];
 }
 
+static void async_function(void)
+{
+    ZySource src = source("async func load(f, x):\n    give await f() + x");
+    ZyAstArena arena = {.limit = 512};
+    ZyParseResult r = zy_parse_program(src, &arena);
+    assert(!r.error);
+    const ZyAstSpec *fn = view(view(r.root, ZY_AST_MODULE)->as.children.items[0], ZY_AST_FUNC);
+    assert(fn->as.func.is_async && fn->as.func.params.count == 2);
+    check_span(fn->span, 0, src.length);
+    check_span(fn->as.func.name, 11, 15);
+    const ZyAstSpec *give = view(child(fn->as.func.body, 0), ZY_AST_GIVE);
+    const ZyAstSpec *sum = view(give->as.single.expr, ZY_AST_BINARY);
+    check_span(sum->as.binary.op, 42, 43);
+    const ZyAstSpec *awaited = view(sum->as.binary.left, ZY_AST_UNARY);
+    check_span(awaited->as.unary.op, 32, 37);
+    check_span(awaited->span, 32, 41);
+    check_span(view(awaited->as.unary.operand, ZY_AST_CALL)->span, 38, 41);
+    check_span(view(sum->as.binary.right, ZY_AST_NAME)->span, 44, 45);
+    test_reset(&arena);
+}
+
 static void nested(void)
 {
     ZySource src = source("func f(items, x):\r\n"
@@ -68,7 +89,7 @@ static void nested(void)
     ZyAstList list = view(r.root, ZY_AST_MODULE)->as.children;
     assert(list.count == 4);
     const ZyAstSpec *fn = view(list.items[0], ZY_AST_FUNC);
-    assert(fn->as.func.params.count == 2);
+    assert(!fn->as.func.is_async && fn->as.func.params.count == 2);
     check_span(fn->as.func.name, 5, 6);
     check_span(view(fn->as.func.params.items[0], ZY_AST_NAME)->span, 7, 12);
     check_span(view(fn->as.func.params.items[1], ZY_AST_NAME)->span, 14, 15);
@@ -221,6 +242,10 @@ static void blueprint_meta(void)
 static void errors(void)
 {
     const struct { const char *text, *error; size_t begin, end; } cases[] = {
+        {"async", "expected func after async", 5, 5},
+        {"async load()", "expected func after async", 6, 10},
+        {"await", "expected operand", 5, 5},
+        {"x = await )", "expected operand", 10, 11},
         {"x +=", "expected operand", 4, 4},
         {"when x:\nx", "expected indent", 8, 9}, {"until x\n", "expected colon", 7, 8},
         {"func f(a,):", "expected parameter name", 9, 10},
@@ -247,6 +272,7 @@ static void errors(void)
 int main(void)
 {
     test_pratt();
+    async_function();
     aggregate_syntax();
     blueprint_meta();
     example();

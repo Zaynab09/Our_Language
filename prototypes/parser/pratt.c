@@ -135,7 +135,7 @@ list_done:
         Node *inside = zy_parser_expression(p, 0, depth + 1);
         return inside && close_delimiter(p, t, ZY_D_RPAREN, "expected )") ? inside : NULL;
     } else if (t.code == ZY_OP_PLUS || t.code == ZY_OP_MINUS || t.code == ZY_OP_BIT_NOT ||
-               (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {
+               t.code == ZY_KW_AWAIT || (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {
         zy_parser_advance(p);
         spec.kind = ZY_AST_UNARY;
         spec.as.unary.op = t.span;

@@ -250,6 +250,12 @@ static Node *statement(Parser *p, unsigned depth)
     ZyAstSpec spec = {.span = t.span};
     switch (t.code) {
     case ZY_KW_BLUEPRINT: spec.kind = ZY_AST_BLUEPRINT; break;
+    case ZY_KW_ASYNC:
+        zy_parser_advance(p);
+        if (peek(p).code != ZY_KW_FUNC) return zy_parser_fail(p, "expected func after async");
+        spec.kind = ZY_AST_FUNC;
+        spec.as.func.is_async = true;
+        break;
     case ZY_KW_FUNC: spec.kind = ZY_AST_FUNC; break;
     case ZY_KW_WHEN: spec.kind = ZY_AST_WHEN; break;
     case ZY_KW_UNTIL: spec.kind = ZY_AST_UNTIL; break;

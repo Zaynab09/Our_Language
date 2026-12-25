@@ -3,6 +3,7 @@
 #include "zyron/closure.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -216,6 +217,26 @@ static void test_out_of_memory(void)
     assert(counter.live == 0);
 }
 
+static void test_size_overflow(void)
+{
+    Counter counter = {0};
+    ZyHeap *heap = new_heap(&counter);
+    ZyValue locals[] = {object(zy_cell_new(heap, whole(1)))};
+
+    /* Without the check the first size wraps around to a small one. */
+    size_t max = (SIZE_MAX - sizeof(ZyClosure)) / sizeof(ZyGcObject *);
+    const size_t counts[] = {max + 1, max + 2, SIZE_MAX / sizeof(ZyGcObject *) + 1,
+                             SIZE_MAX};
+    long calls = counter.calls;
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+        assert(zy_closure_new(heap, &fn, first_local, counts[i], locals, NULL) == NULL);
+    }
+    assert(counter.calls == calls && zy_heap_count(heap) == 1);
+
+    zy_heap_destroy(heap);
+    assert(counter.live == 0);
+}
+
 int main(void)
 {
     test_outlives_the_outer_call();
@@ -224,6 +245,7 @@ int main(void)
     test_recursive_closure_is_collected();
     test_object_kinds();
     test_out_of_memory();
-    puts("closure: 6 tests passed");
+    test_size_overflow();
+    puts("closure: 7 tests passed");
     return 0;
 }

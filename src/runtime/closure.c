@@ -1,6 +1,7 @@
 #include "zyron/closure.h"
 
 #include <assert.h>
+#include <stdint.h>
 
 static void trace_cell(const void *data, ZyVisit visit, void *context)
 {
@@ -31,6 +32,9 @@ ZyGcObject *zy_closure_new(ZyHeap *heap, const ZyFunction *function,
                            const ZyCapture *captures, size_t capture_count,
                            const ZyValue *locals, const ZyClosure *enclosing)
 {
+    if (capture_count > (SIZE_MAX - sizeof(ZyClosure)) / sizeof(ZyGcObject *)) {
+        return NULL;
+    }
     size_t size = sizeof(ZyClosure) + capture_count * sizeof(ZyGcObject *);
     ZyGcObject *object = zy_heap_alloc(heap, size, trace_closure, NULL);
     if (object == NULL) {

@@ -7,12 +7,10 @@
 
 size_t zy_next_capacity(size_t capacity, size_t first, size_t item_size)
 {
-    if (capacity == 0) {
-        return first;
-    }
-    return capacity > INT_MAX / 2 || capacity > SIZE_MAX / 2 / item_size
+    size_t next = capacity == 0 ? first : capacity * 2;
+    return capacity > INT_MAX / 2 || next > INT_MAX || next > SIZE_MAX / item_size
                ? 0
-               : capacity * 2;
+               : next;
 }
 
 ZyScope *zy_scope_new(ZyScope *parent)

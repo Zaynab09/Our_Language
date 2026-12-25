@@ -242,10 +242,18 @@ static void test_capacity_limits(void)
     assert(zy_next_capacity(0, 8, sizeof(ZySymbol)) == 8);
     assert(zy_next_capacity(8, 8, sizeof(ZySymbol)) == 16);
 
+    /* The first capacity is checked too. */
+    assert(zy_next_capacity(0, SIZE_MAX, 2) == 0);
+    assert(zy_next_capacity(0, 4, SIZE_MAX / 4) == 4);
+    assert(zy_next_capacity(0, 4, SIZE_MAX / 4 + 1) == 0);
+    assert(zy_next_capacity(0, INT_MAX, 1) == INT_MAX);
+    assert(zy_next_capacity(0, (size_t)INT_MAX + 1, 1) == 0);
+
     /* The size in bytes must fit in size_t. */
     assert(zy_next_capacity(4, 4, SIZE_MAX / 8) == 8);
     assert(zy_next_capacity(4, 4, SIZE_MAX / 8 + 1) == 0);
     assert(zy_next_capacity(SIZE_MAX / 2 + 1, 4, 1) == 0);
+    assert(zy_next_capacity(SIZE_MAX / 2 + 2, 4, 1) == 0);
     assert(zy_next_capacity(SIZE_MAX, 4, 1) == 0);
 
     /* Slots are int, so the number of items must fit in int as well. */

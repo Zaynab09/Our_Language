@@ -4,6 +4,7 @@
 #include "zyron/suspend.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -146,6 +147,11 @@ static void test_errors_change_nothing(void)
     assert(zy_frame_suspend(heap, &calls, stack, &top) == NULL);
     refuse = false;
     assert(calls.count == 1 && top == 3 && is_whole(stack[1], 3));
+
+    /* Without the check this size wraps around to a small one. */
+    size_t huge = SIZE_MAX / sizeof(ZyValue) + 2;
+    assert(zy_frame_suspend(heap, &calls, stack, &huge) == NULL);
+    assert(calls.count == 1 && huge == SIZE_MAX / sizeof(ZyValue) + 2);
 
     ZyGcObject *paused = zy_frame_suspend(heap, &calls, stack, &top);
     assert(paused != NULL);

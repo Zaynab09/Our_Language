@@ -1,6 +1,7 @@
 #include "zyron/suspend.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <string.h>
 
 static void trace_suspended(const void *data, ZyVisit visit, void *context)
@@ -21,6 +22,9 @@ ZyGcObject *zy_frame_suspend(ZyHeap *heap, ZyCallStack *calls,
 
     size_t start = frame->base - 1; /* the callee slot moves too */
     size_t count = *stack_top - start;
+    if (count > (SIZE_MAX - sizeof(ZySuspendedFrame)) / sizeof(ZyValue)) {
+        return NULL;
+    }
     ZyGcObject *object =
         zy_heap_alloc(heap, sizeof(ZySuspendedFrame) + count * sizeof(ZyValue),
                       trace_suspended, NULL);

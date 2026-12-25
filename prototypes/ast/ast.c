@@ -51,7 +51,8 @@ static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
                kind == ZY_AST_CYCLE || kind == ZY_AST_FUNC || kind == ZY_AST_EMIT ||
                kind == ZY_AST_STOP || kind == ZY_AST_SKIP || kind == ZY_AST_USE ||
                kind == ZY_AST_GIVE || kind == ZY_AST_WHEN || kind == ZY_AST_UNTIL ||
-               kind == ZY_AST_NULL || kind == ZY_AST_BLUEPRINT;
+               kind == ZY_AST_NULL || kind == ZY_AST_BLUEPRINT ||
+               kind == ZY_AST_ATTEMPT || kind == ZY_AST_TRIGGER;
     case ZY_CHILD_NAME:
     case ZY_CHILD_PARAM:
         return kind == ZY_AST_NAME;
@@ -89,6 +90,23 @@ static bool zy_valid_assignment(const ZyAstArena *arena, const ZyAstSpec *spec)
     return zy_span_absent(op) ||
            (zy_token_span(span, op) && (op.end - op.begin == 2 || op.end - op.begin == 3) &&
             target->spec.span.end <= op.begin && op.end <= value->spec.span.begin);
+}
+
+static bool zy_valid_attempt(const ZyAstArena *arena, const ZyAstSpec *spec)
+{
+    const ZyAstNode *body = spec->as.attempt.body;
+    const ZyAstNode *rescue = spec->as.attempt.rescue;
+    const ZyAstNode *ensure = spec->as.attempt.ensure;
+    if ((!rescue && !ensure) || !zy_child(arena, spec->span, body, ZY_CHILD_BLOCK)) {
+        return false;
+    }
+    if (rescue && (!zy_child(arena, spec->span, rescue, ZY_CHILD_BLOCK) ||
+                   rescue->spec.span.begin < body->spec.span.end)) {
+        return false;
+    }
+    const ZyAstNode *previous = rescue ? rescue : body;
+    return !ensure || (zy_child(arena, spec->span, ensure, ZY_CHILD_BLOCK) &&
+                       previous->spec.span.end <= ensure->spec.span.begin);
 }
 
 /* Identify the one list, if any, in the local copy of the active variant. */
@@ -132,7 +150,10 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     case ZY_AST_EXPR_STMT:
     case ZY_AST_EMIT:
     case ZY_AST_GIVE:
+    case ZY_AST_TRIGGER:
         return zy_child(arena, span, spec->as.single.expr, ZY_CHILD_EXPR);
+    case ZY_AST_ATTEMPT:
+        return zy_valid_attempt(arena, spec);
     case ZY_AST_WHEN:
         if (!zy_child(arena, span, spec->as.when.condition, ZY_CHILD_EXPR) ||
             !zy_child(arena, span, spec->as.when.body, ZY_CHILD_BLOCK) ||

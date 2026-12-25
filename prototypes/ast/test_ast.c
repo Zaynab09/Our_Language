@@ -625,6 +625,109 @@ static void zy_test_nested_when(void)
     assert(!storage.live);
 }
 
+static void zy_test_attempt(void)
+{
+    const char source[] = "attempt:\n    trigger \"bad\"\nrescue:\n    null\nensure:\n    null\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *message = zy_leaf(arena, ZY_AST_LITERAL, 21, 26);
+    const ZyAstNode *trigger = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_TRIGGER, .span = zy_span(13, 26), .as.single.expr = message
+    });
+    const ZyAstNode *rescue = zy_null_block(arena, 39);
+    const ZyAstNode *ensure = zy_null_block(arena, 56);
+    ZyAstSpec spec = {.kind = ZY_AST_ATTEMPT, .span = zy_span(0, 60),
+                      .as.attempt = {zy_block(arena, trigger), rescue, ensure}};
+    const ZyAstNode *attempt = zy_build(arena, spec);
+    const ZyAstNode *module = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_MODULE, .span = zy_span(0, sizeof(source) - 1),
+        .as.children = {&attempt, 1}
+    });
+    const ZyAstSpec *stmt = zy_ast_view(zy_ast_view(module)->as.children.items[0]);
+    assert(stmt->kind == ZY_AST_ATTEMPT);
+    assert(zy_ast_view(stmt->as.attempt.body)->as.children.items[0] == trigger);
+    assert(zy_ast_view(trigger)->as.single.expr == message);
+    zy_text(source, zy_ast_view(message)->span, "\"bad\"");
+    assert(stmt->as.attempt.rescue == rescue && stmt->as.attempt.ensure == ensure);
+    zy_text(source, zy_ast_view(rescue)->span, "null");
+    zy_text(source, zy_ast_view(ensure)->span, "null");
+
+    storage.fail = true;
+    const ZyAstNode *out = attempt;
+    assert(zy_ast_make(arena, &spec, &out) == ZY_AST_OOM && !out);
+    assert(zy_ast_view(attempt)->as.attempt.ensure == ensure);
+    out = trigger;
+    assert(zy_ast_make(arena, zy_ast_view(trigger), &out) == ZY_AST_OOM && !out);
+    assert(zy_ast_view(trigger)->as.single.expr == message);
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_nested_attempt(void)
+{
+    const char source[] = "attempt:\n    attempt:\n        trigger err\n"
+                          "    ensure:\n        trigger cleanup()\nrescue:\n    null\n";
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *raised = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_TRIGGER, .span = zy_span(30, 41),
+        .as.single.expr = zy_leaf(arena, ZY_AST_NAME, 38, 41)
+    });
+    const ZyAstNode *call = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_CALL, .span = zy_span(70, 79),
+        .as.call.callee = zy_leaf(arena, ZY_AST_NAME, 70, 77)
+    });
+    const ZyAstNode *replacement = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_TRIGGER, .span = zy_span(62, 79), .as.single.expr = call
+    });
+    const ZyAstNode *ensure = zy_block(arena, replacement);
+    const ZyAstNode *inner = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_ATTEMPT, .span = zy_span(13, 79),
+        .as.attempt = {.body = zy_block(arena, raised), .ensure = ensure}
+    });
+    const ZyAstNode *rescue = zy_null_block(arena, 92);
+    const ZyAstNode *outer = zy_build(arena, (ZyAstSpec){
+        .kind = ZY_AST_ATTEMPT, .span = zy_span(0, 96),
+        .as.attempt = {.body = zy_block(arena, inner), .rescue = rescue}
+    });
+    const ZyAstSpec *first = zy_ast_view(outer);
+    const ZyAstSpec *second = zy_ast_view(zy_ast_view(first->as.attempt.body)->as.children.items[0]);
+    assert(first->as.attempt.rescue == rescue && !first->as.attempt.ensure);
+    assert(!second->as.attempt.rescue && second->as.attempt.ensure == ensure);
+    const ZyAstSpec *cleanup = zy_ast_view(second->as.attempt.ensure);
+    const ZyAstSpec *stmt = zy_ast_view(cleanup->as.children.items[0]);
+    assert(stmt->kind == ZY_AST_TRIGGER && stmt->as.single.expr == call);
+    zy_text(source, zy_ast_view(call)->span, "cleanup()");
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
+static void zy_test_ensure_context(void)
+{
+    /* The semantic analyzer diagnoses control transfers out of ensure. */
+    ZyTestStorage storage = {0};
+    ZyAstArena *arena = zy_test_arena(&storage);
+    const ZyAstNode *body = zy_null_block(arena, 13);
+    const ZyAstNode *statements[] = {
+        zy_build(arena, (ZyAstSpec){
+            .kind = ZY_AST_GIVE, .span = zy_span(30, 36),
+            .as.single.expr = zy_leaf(arena, ZY_AST_LITERAL, 35, 36)
+        }),
+        zy_leaf(arena, ZY_AST_STOP, 30, 34),
+        zy_leaf(arena, ZY_AST_SKIP, 30, 34)
+    };
+    for (size_t i = 0; i < sizeof(statements) / sizeof(statements[0]); ++i) {
+        const ZyAstNode *ensure = zy_block(arena, statements[i]);
+        const ZyAstNode *attempt = zy_build(arena, (ZyAstSpec){
+            .kind = ZY_AST_ATTEMPT, .span = zy_span(0, zy_ast_view(ensure)->span.end),
+            .as.attempt = {.body = body, .ensure = ensure}
+        });
+        assert(zy_ast_view(attempt)->as.attempt.ensure == ensure);
+    }
+    zy_arena_destroy(arena);
+    assert(!storage.live);
+}
+
 static void zy_test_annotations(void)
 {
     const char source[] = "seal x: real = 7\nfunc f(a: whole, b, c: Missing):\n    null\n";
@@ -899,6 +1002,12 @@ static void zy_test_bad_input(void)
         .kind = ZY_AST_GIVE, .span = all, .as.single.expr = literal
     });
     const ZyAstNode *noop = zy_leaf(arena, ZY_AST_NULL, 6, 10);
+    const ZyAstNode *body = zy_null_block(arena, 1);
+    const ZyAstNode *rescue = zy_null_block(arena, 10);
+    const ZyAstNode *ensure = zy_null_block(arena, 20);
+    const ZyAstNode *overlap = zy_null_block(arena, 4);
+    const ZyAstNode *foreign_block = zy_null_block(other, 10);
+    ZySourceSpan whole = zy_span(0, 24);
     const ZyAstNode *simple = zy_build(arena, (ZyAstSpec){
         .kind = ZY_AST_WHEN, .span = all, .as.when = {.condition = name, .body = block}
     });
@@ -915,6 +1024,24 @@ static void zy_test_bad_input(void)
     assert(zy_ast_view(module)->as.children.items[0] == give);
     ZyAstSpec invalid[] = {
         {.kind = (ZyAstKind)99, .span = all},
+        {.kind = ZY_AST_TRIGGER, .span = all, .as.single.expr = NULL},
+        {.kind = ZY_AST_TRIGGER, .span = all, .as.single.expr = block},
+        {.kind = ZY_AST_TRIGGER, .span = all, .as.single.expr = foreign_item},
+        {.kind = ZY_AST_TRIGGER, .span = zy_span(5, 10), .as.single.expr = literal},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {NULL, rescue, ensure}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, NULL, NULL}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {literal, rescue, ensure}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, noop, ensure}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, NULL, noop}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, foreign_block, NULL}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, ensure, rescue}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {rescue, body, NULL}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, overlap, NULL}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, NULL, overlap}},
+        {.kind = ZY_AST_ATTEMPT, .span = whole, .as.attempt = {body, rescue, rescue}},
+        {.kind = ZY_AST_ATTEMPT, .span = zy_span(2, 24), .as.attempt = {body, rescue, NULL}},
+        {.kind = ZY_AST_ATTEMPT, .span = all, .as.attempt = {body, rescue, NULL}},
+        {.kind = ZY_AST_ATTEMPT, .span = zy_span(0, 23), .as.attempt = {body, rescue, ensure}},
         {.kind = ZY_AST_NAME, .span = zy_span(1, 1)},
         {.kind = ZY_AST_EXPR_STMT, .span = {8, 0, 1}, .as.single.expr = name},
         {.kind = ZY_AST_LITERAL, .span = zy_span(6, 2)},
@@ -1036,6 +1163,9 @@ int main(void)
     zy_test_blueprint();
     zy_test_branches();
     zy_test_nested_when();
+    zy_test_attempt();
+    zy_test_nested_attempt();
+    zy_test_ensure_context();
     zy_test_annotations();
     zy_test_postfix_and_seal();
     zy_test_assignment_targets();
@@ -1046,6 +1176,6 @@ int main(void)
     zy_test_oom();
     puts("OK: AST structure, spans, copied lists, nested blocks, give, blueprint, when, until, null, "
          "index, member, seal, type annotations, list literals, compound assignments, "
-         "not within, bad input, OOM");
+         "attempt, rescue, ensure, trigger, not within, bad input, OOM");
     return 0;
 }

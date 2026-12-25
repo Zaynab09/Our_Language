@@ -28,7 +28,7 @@ typedef enum {
     ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
     ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE,
     ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER,
-    ZY_AST_BLUEPRINT, ZY_AST_LIST
+    ZY_AST_BLUEPRINT, ZY_AST_LIST, ZY_AST_ATTEMPT, ZY_AST_TRIGGER
 } ZyAstKind;
 
 /* A single token is identified by its exact span. The parser marks the
@@ -72,7 +72,8 @@ typedef struct {
              * Simple names keep the parser's existing ASSIGN + BINARY form. */
             ZySourceSpan compound_op;
         } assign;
-        struct { const ZyAstNode *expr; } single;  /* EXPR_STMT, EMIT, GIVE */
+        /* EXPR_STMT, EMIT, GIVE and TRIGGER require one expression. */
+        struct { const ZyAstNode *expr; } single;
         /* BLOCK and MODULE hold statements. LIST holds zero or more
          * expressions in source order. Its span includes both brackets. */
         ZyAstList children;
@@ -85,6 +86,10 @@ typedef struct {
         } when;
         /* Test the original condition before each iteration, looping while false. */
         struct { const ZyAstNode *condition, *body; } until;
+        /* ATTEMPT requires a body and at least one of rescue and ensure.
+         * Each present child is a BLOCK inside the statement, in source
+         * order without overlap. Use NULL for an omitted block. */
+        struct { const ZyAstNode *body, *rescue, *ensure; } attempt;
         struct { ZySourceSpan name; const ZyAstNode *source, *body; } cycle;
         struct { ZySourceSpan name; ZyAstList params; const ZyAstNode *body; } func;
         /* Ordered base NAMEs and a BLOCK. Methods are FUNCs with an explicit

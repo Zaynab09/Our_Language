@@ -1,0 +1,85 @@
+#include "zyron/bytecode.h"
+
+#include <assert.h>
+#include <math.h>
+#include <string.h>
+
+/* Use raw bytes so the emitter cannot mask malformed instructions. */
+static void check(ZyBytecode *m, size_t index, bool valid, uint8_t *code, size_t size)
+{
+    ZyChunk *chunk = &m->chunks[index];
+    chunk->code = code;
+    chunk->size = chunk->capacity = size;
+    ZyExecError error = {0};
+    assert(zy_validate(m, &error) == valid);
+    if (!valid) assert(strstr(error.message, "BytecodeError"));
+}
+
+#define CHECK(m, index, valid, ...) \
+    check(m, index, valid, (uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
+
+int main(void)
+{
+    ZyChunk chunks[] = {{.fn = {.name = "<module>"}}, {.fn = {.name = "f"}}};
+    ZyValue constant = zy_nil();
+    ZyBytecode m = {.heap = zy_heap_create(zy_default_allocator()),
+                    .chunks = chunks, .chunk_count = 1,
+                    .constants = &constant, .constant_count = 1, .constant_capacity = 1};
+    assert(m.heap);
+
+    /* A balanced backedge and a conditional exit, then the same loop with
+       a growing stack. Both layouts are structurally valid. */
+    CHECK(&m, 0, true, ZY_BC_LOAD_SHOW, ZY_BC_JUMP_IF_FALSE, 11, 0, 0, 0,
+          ZY_BC_JUMP, 0, 0, 0, 0, ZY_BC_HALT);
+    assert(chunks[0].max_stack == 1);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_JUMP_IF_FALSE, 12, 0, 0, 0,
+          ZY_BC_LOAD_SHOW, ZY_BC_JUMP, 0, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_JUMP_IF_FALSE, 7, 0, 0, 0,
+          ZY_BC_LOAD_SHOW, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_JUMP, 1, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_JUMP, 5, 0, 0, 0);
+    CHECK(&m, 0, false, ZY_BC_JUMP, 0, 0, 0);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_ADD, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_CALL, 1, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_POP);
+
+    /* An early exit must not hide malformed instructions. */
+    CHECK(&m, 0, false, ZY_BC_HALT, 0xff);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_JUMP, 3, 0, 0, 0);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_LOAD_CONST, 1, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_LOAD_FUNC, 0, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_CALL, 255, 255, 255, 255, ZY_BC_HALT);
+
+    CHECK(&m, 0, false, ZY_BC_IMPORT, 0, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    assert(zy_text_new(m.heap, "_lib2", 5, &constant) == ZY_VAL_OK);
+    CHECK(&m, 0, true, ZY_BC_IMPORT, 0, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    const char *invalid[] = {"", "../foo", "a.b", "2lib", "a/b", "a\\b"};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        assert(zy_text_new(m.heap, invalid[i], strlen(invalid[i]), &constant) == ZY_VAL_OK);
+        assert(!zy_validate(&m, NULL));
+    }
+    assert(zy_text_new(m.heap, "lib\0x", 5, &constant) == ZY_VAL_OK);
+    assert(!zy_validate(&m, NULL));
+    constant = zy_real(INFINITY);
+    CHECK(&m, 0, false, ZY_BC_HALT);
+    constant = zy_whole(1);
+
+    chunks[0].fn.local_count = ZY_EXEC_MAX_SLOTS - 1;
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, true, ZY_BC_HALT);
+    chunks[0].fn.local_count = 1;
+    m.chunk_count = 2;
+    chunks[1].fn.arity = chunks[1].fn.local_count = 2;
+    CHECK(&m, 1, true, ZY_BC_LOAD, 1, 0, 0, 0, ZY_BC_LOAD_GLOBAL, 0, 0, 0, 0,
+          ZY_BC_ADD, ZY_BC_RETURN);
+    assert(chunks[1].max_stack == 2);
+    CHECK(&m, 1, false, ZY_BC_LOAD_GLOBAL, 1, 0, 0, 0, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_LOAD, 2, 0, 0, 0, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_HALT);
+    CHECK(&m, 1, false, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    zy_heap_destroy(m.heap);
+    return 0;
+}

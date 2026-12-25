@@ -1,0 +1,72 @@
+# Standalone execution build while the remaining team modules await merge.
+BUILD := build
+DEPS := build/deps
+OBJ := $(BUILD)/obj
+INCLUDES := -DZY_AST_WITH_MEMORY -Iinclude -I$(DEPS)/include \
+            -I$(DEPS)/prototypes/ast -I$(DEPS)/prototypes/parser
+WARNINGS := -std=c17 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow
+CFLAGS ?= -O2
+SANITIZE ?= address,undefined
+SAN_DIR := $(if $(filter undefined,$(SANITIZE)),ubsan,sanitize)
+SAN_FLAGS := -O1 -g -fsanitize=$(SANITIZE) -fno-omit-frame-pointer \
+             -fno-sanitize-recover=all -DZY_EXEC_GC_BUDGET=1
+
+team := $(addprefix $(DEPS)/,prototypes/ast/ast.c prototypes/parser/pratt.c \
+        prototypes/parser/descent.c src/compiler/semantic.c src/compiler/symtable.c \
+        src/vm/frame.c src/vm/suspend.c src/runtime/closure.c src/runtime/value.c \
+        src/runtime/collection.c src/runtime/conversion.c src/runtime/number.c \
+        src/runtime/operations.c src/runtime/show.c src/runtime/text.c src/runtime/type.c)
+shared := $(team) src/lexer/lexer.c src/memory/allocator.c src/memory/arena.c \
+          src/memory/heap.c src/memory/gc.c src/collections/sequence.c \
+          src/collections/span.c src/collections/table.c
+execution := src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c \
+             src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c src/vm/vm.c
+cli := src/cli/main.c src/cli/loader.c
+parser_test := $(DEPS)/tests/integration/test_parser_semantic.c
+units := test_execution test_file test_validator
+tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test)
+programs := $(addprefix $(BUILD)/,zyron test_parser_semantic $(units))
+objects = $(patsubst %.c,$(OBJ)/%.o,$(1))
+core := $(call objects,$(shared) $(execution))
+
+.PHONY: all test sanitize
+.DELETE_ON_ERROR:
+all: $(BUILD)/zyron
+
+test: $(programs)
+	$(BUILD)/test_parser_semantic
+	$(BUILD)/test_execution
+	$(BUILD)/test_file
+	$(BUILD)/test_validator
+	sh tests/execution/test_cli.sh $(BUILD)/zyron
+	@echo "PASS  execution, bytecode, validator and CLI"
+
+sanitize:
+	$(MAKE) BUILD=$(BUILD)/$(SAN_DIR) CFLAGS="$(SAN_FLAGS)" test
+
+$(BUILD)/zyron: $(core) $(call objects,$(cli))
+$(addprefix $(BUILD)/,$(units)): $(BUILD)/%: $(core) $(OBJ)/tests/execution/%.o
+$(BUILD)/test_parser_semantic: $(call objects,$(shared) $(parser_test))
+
+$(programs):
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -lm -o $@
+
+$(DEPS)/.ready: tools/execution-deps.sh
+	sh $<
+
+# Declare generated sources even when the checkout has no build directory yet.
+$(team) $(parser_test): | $(DEPS)/.ready
+
+# Tests use assert even when the caller selects release flags.
+$(call objects,$(tests)): private_flags := -UNDEBUG
+
+# Clang warns about the assertion idiom assert(!"message") in this snapshot.
+ifneq (,$(findstring clang,$(shell $(CC) --version)))
+$(OBJ)/$(DEPS)/src/runtime/type.o: WARNINGS += -Wno-string-conversion
+endif
+
+$(OBJ)/%.o: %.c Makefile $(DEPS)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(INCLUDES) $(WARNINGS) $(CFLAGS) $(private_flags) -MMD -MP -c $< -o $@
+
+-include $(patsubst %.c,$(OBJ)/%.d,$(shared) $(execution) $(cli) $(tests))

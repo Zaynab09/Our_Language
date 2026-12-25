@@ -1,0 +1,39 @@
+# Owner: Yusuf (feature/execution)
+# Register after the parser and functions modules in the common CMakeLists.txt.
+set(zy_execution_deps zy_parser zy_semantic zy_closure zy_ast zy_lexer zy_frame
+                      zy_value zy_memory zy_collections)
+foreach(dep IN LISTS zy_execution_deps)
+    if(NOT TARGET ${dep})
+        zy_skip(execution "needs ${dep}")
+        return()
+    endif()
+endforeach()
+
+zy_add_library(zy_execution
+    SOURCES src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c
+            src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c
+            src/vm/vm.c
+    LINK ${zy_execution_deps})
+
+if(ZYRON_SANITIZE)
+    target_compile_definitions(zy_execution PRIVATE ZY_EXEC_GC_BUDGET=1)
+endif()
+
+if(BUILD_TESTING)
+    zy_add_test(execution.pipeline SOURCES tests/execution/test_execution.c LINK zy_execution)
+    zy_add_test(execution.file SOURCES tests/execution/test_file.c LINK zy_execution)
+    zy_add_test(execution.validator SOURCES tests/execution/test_validator.c LINK zy_execution)
+endif()
+
+# The prototype loader uses realpath and the CLI saves files via mkstemp.
+if(UNIX)
+    add_executable(zyron src/cli/main.c src/cli/loader.c)
+    target_link_libraries(zyron PRIVATE zy_options zy_execution)
+    if(BUILD_TESTING)
+        add_test(NAME execution.cli COMMAND sh "${PROJECT_SOURCE_DIR}/tests/execution/test_cli.sh"
+                 "$<TARGET_FILE:zyron>")
+        set_tests_properties(execution.cli PROPERTIES TIMEOUT 60)
+    endif()
+else()
+    zy_skip(execution.cli "needs POSIX file APIs")
+endif()

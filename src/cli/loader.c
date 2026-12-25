@@ -1,0 +1,161 @@
+#define _XOPEN_SOURCE 700
+
+#include "loader.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static ZyBytecode *compile_file(FILE *file, const char *path, ZyExecError *error)
+{
+    struct stat info;
+    if (fstat(fileno(file), &info) != 0 || !S_ISREG(info.st_mode) ||
+        info.st_size < 0 || info.st_size > ZY_EXEC_MAX_BYTES) {
+        zy_exec_error(error, 0, "%s: expected a regular source file of at most %u bytes",
+                      path, ZY_EXEC_MAX_BYTES);
+        return NULL;
+    }
+    size_t length = (size_t)info.st_size;
+    char *source = malloc(length + 1);
+    if (!source) {
+        zy_exec_error(error, 0, "MemoryError: cannot read %s", path);
+        return NULL;
+    }
+    if (fread(source, 1, length, file) != length || fgetc(file) != EOF || ferror(file)) {
+        zy_exec_error(error, 0, "%s: cannot read source or file changed while reading", path);
+        free(source);
+        return NULL;
+    }
+    source[length] = '\0';
+    ZyExecError diagnostic = {0};
+    ZyBytecode *module = zy_compile_source(source, length, &diagnostic);
+    if (!module) {
+        size_t line = 1, column = 1;
+        for (size_t i = 0; i < diagnostic.offset && i < length; i++) {
+            if (source[i] == '\n') {
+                line++;
+                column = 1;
+            } else {
+                column++;
+            }
+        }
+        zy_exec_error(error, diagnostic.offset, "%s:%zu:%zu: %s",
+                      path, line, column, diagnostic.message);
+    }
+    free(source);
+    return module;
+}
+
+ZyBytecode *zy_load_program(const char *path, bool binary, ZyExecError *error)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        zy_exec_error(error, 0, "%s: %s", path, strerror(errno));
+        return NULL;
+    }
+    ZyBytecode *module = binary ? zy_bytecode_read(file, error)
+                                : compile_file(file, path, error);
+    fclose(file);
+    return module;
+}
+
+/* Each run owns its cache. Entries stay active until their VM returns.
+ * A failed import aborts the whole run, so it can never be reused. */
+enum { MAX_DEPTH = 32 };
+typedef struct {
+    const char *const *dirs;
+    size_t dir_count;
+    char *loaded[ZY_EXEC_MAX_MODULES];
+    size_t count;
+    const char *active[MAX_DEPTH];
+    size_t depth;
+} Loader;
+
+static char *resolve(const Loader *loader, const char *name, ZyExecError *error)
+{
+    const char *parent = loader->active[loader->depth - 1];
+    /* All active paths are absolute. Search beside the importer first. */
+    for (size_t i = 0; i <= loader->dir_count; i++) {
+        const char *dir = i ? loader->dirs[i - 1] : parent;
+        size_t n = i ? strlen(dir) : (size_t)(strrchr(parent, '/') - parent);
+        char candidate[PATH_MAX];
+        if (n >= sizeof candidate ||
+            snprintf(candidate, sizeof candidate, "%.*s/%s.zy", (int)n, dir, name)
+                >= (int)sizeof candidate) {
+            zy_exec_error(error, 0, "ImportError: module path too long for %s", name);
+            return NULL;
+        }
+        char *path = realpath(candidate, NULL);
+        if (path) return path;
+        if (errno != ENOENT && errno != ENOTDIR) {
+            zy_exec_error(error, 0, "ImportError: %s: %s", candidate, strerror(errno));
+            return NULL;
+        }
+    }
+    zy_exec_error(error, 0, "ImportError: module '%s' not found (from %s)", name, parent);
+    return NULL;
+}
+
+static bool cycle(const Loader *loader, size_t start, ZyExecError *error)
+{
+    char chain[sizeof error->message];
+    size_t used = 0;
+    for (size_t i = start; i <= loader->depth; i++) {
+        const char *path = loader->active[i == loader->depth ? start : i];
+        const char *name = strrchr(path, '/') + 1;
+        size_t n = strcspn(name, ".");
+        int written = snprintf(chain + used, sizeof chain - used, "%s%.*s",
+                               i == start ? "" : " -> ", (int)n, name);
+        if (written < 0 || (size_t)written >= sizeof chain - used) break;
+        used += (size_t)written;
+    }
+    return zy_exec_error(error, 0, "ImportError: cyclic import: %s", chain);
+}
+
+static bool import_module(void *context, const char *name, size_t *id, ZyExecError *error)
+{
+    Loader *loader = context;
+    char *path = resolve(loader, name, error);
+    if (!path) return false;
+    for (size_t i = 0; i < loader->depth; i++) {
+        if (strcmp(loader->active[i], path) == 0) {
+            free(path);
+            return cycle(loader, i, error);
+        }
+    }
+    for (size_t i = 0; i < loader->count; i++) {
+        if (strcmp(loader->loaded[i], path) == 0) {
+            free(path);
+            *id = i;
+            return true;
+        }
+    }
+    if (loader->depth == MAX_DEPTH || loader->count == ZY_EXEC_MAX_MODULES) {
+        free(path);
+        return zy_exec_error(error, 0, "ImportError: module limit reached at '%s'", name);
+    }
+
+    *id = loader->count;
+    loader->loaded[loader->count++] = path;
+    loader->active[loader->depth++] = path;
+    ZyBytecode *module = zy_load_program(path, false, error);
+    if (!module) return false;
+    bool ok = zy_vm_run(module, stdout, import_module, loader, error);
+    zy_bytecode_free(module);
+    loader->depth--;
+    return ok;
+}
+
+bool zy_run_program(ZyBytecode *module, const char *path, const char *const *dirs,
+                    size_t count, ZyExecError *error)
+{
+    char *root = realpath(path, NULL);
+    if (!root) return zy_exec_error(error, 0, "%s: %s", path, strerror(errno));
+    Loader loader = {.dirs = dirs, .dir_count = count, .active = {root}, .depth = 1};
+    bool ok = zy_vm_run(module, stdout, import_module, &loader, error);
+    for (size_t i = 0; i < loader.count; i++) free(loader.loaded[i]);
+    free(root);
+    return ok;
+}

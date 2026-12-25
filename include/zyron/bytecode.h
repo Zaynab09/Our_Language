@@ -1,0 +1,35 @@
+#ifndef ZYRON_BYTECODE_H
+#define ZYRON_BYTECODE_H
+
+#include "zyron/execution.h"
+#include "zyron/operations.h"
+
+typedef enum {
+#define ZY_OP(name, byte, width, pops, pushes) ZY_BC_##name = byte,
+#define ZY_BINARY_OP(name, byte, spelling) ZY_OP(name, byte, 0, 2, 1)
+#define ZY_UNARY_OP(name, byte, spelling) ZY_OP(name, byte, 0, 1, 1)
+#include "zyron/opcodes.def"
+#undef ZY_OP
+#undef ZY_BINARY_OP
+#undef ZY_UNARY_OP
+} ZyOpcode;
+
+typedef struct {
+    const char *name;
+    uint8_t width, pops, pushes;
+    const char *spelling; /* NULL except for arithmetic/comparisons */
+    union { ZyBinary binary; ZyUnary unary; } operation;
+} ZyOpcodeInfo;
+
+extern const ZyOpcodeInfo zy_opcodes[256];
+
+typedef struct {
+    ZyOpcode op;
+    uint32_t argument;
+    size_t next;
+} ZyInstruction;
+
+bool zy_decode(const ZyChunk *chunk, size_t ip, ZyInstruction *instruction);
+bool zy_emit(ZyChunk *chunk, ZyOpcode op, uint32_t argument);
+
+#endif

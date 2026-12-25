@@ -1,0 +1,142 @@
+#include "zyron/bytecode.h"
+#include "memory/gc.h"
+
+#include <assert.h>
+#include <string.h>
+
+static ZyBytecode *compile(const char *source)
+{
+    ZyExecError error = {0};
+    ZyBytecode *m = zy_compile_source(source, strlen(source), &error);
+    if (!m) fprintf(stderr, "%s at %zu\n%s", error.message, error.offset, source);
+    assert(m);
+    return m;
+}
+
+static void output(ZyBytecode *m, const char *expected)
+{
+    FILE *file = tmpfile();
+    ZyExecError error = {0};
+    assert(file);
+    bool ok = zy_vm_run(m, file, NULL, NULL, &error);
+    if (!ok) fprintf(stderr, "%s at %zu\n", error.message, error.offset);
+    assert(ok);
+    rewind(file);
+    char bytes[256];
+    size_t count = fread(bytes, 1, sizeof bytes - 1, file);
+    bytes[count] = '\0';
+    if (strcmp(bytes, expected)) fprintf(stderr, "expected [%s], got [%s]\n", expected, bytes);
+    assert(feof(file) && count == strlen(expected) && !memcmp(bytes, expected, count));
+    fclose(file);
+}
+
+static void example(const char *source, const char *expected)
+{
+    ZyBytecode *m = compile(source);
+    output(m, expected);
+    zy_bytecode_free(m);
+}
+
+static void compile_error(const char *source, const char *message)
+{
+    ZyExecError error = {0};
+    assert(!zy_compile_source(source, strlen(source), &error));
+    if (!strstr(error.message, message)) fprintf(stderr, "%s\n", error.message);
+    assert(error.offset < strlen(source) && strstr(error.message, message));
+}
+
+static void runtime_error(const char *source, const char *message)
+{
+    ZyBytecode *m = compile(source);
+    FILE *file = tmpfile();
+    ZyExecError error = {0};
+    assert(file && !zy_vm_run(m, file, NULL, NULL, &error));
+    if (!strstr(error.message, message)) fprintf(stderr, "%s\n", error.message);
+    assert(strstr(error.message, message));
+    assert(zy_gc_collect(m->heap, NULL)); /* no stale VM root after failure */
+    fclose(file);
+    zy_bytecode_free(m);
+}
+
+static void lifetime(void)
+{
+    char source[] = "func combine(x):\n    give x + \"!\"\n"
+                    "show(combine(\"Hi\" + \"!\"), 1, 1.0, 1, \"Hi\")\n";
+    ZyExecError error = {0};
+    ZyAstArena *arena = zy_arena_create(zy_default_allocator(), 0);
+    assert(arena);
+    const ZyAstNode *root = zy_parse_source(arena, source, sizeof source - 1, &error);
+    assert(root);
+    ZyBytecode *m = zy_compile_ast(root, source, sizeof source - 1, &error);
+    zy_arena_destroy(arena);
+    memset(source, 'x', sizeof source);
+    assert(m && m->chunk_count == 2 && m->constant_count == 4);
+    assert(!strcmp(m->chunks[1].fn.name, "combine"));
+    assert(m->chunks[1].max_stack == 2);
+    for (int i = 0; i < 3; i++) {
+        assert(zy_gc_collect(m->heap, NULL) && zy_heap_count(m->heap) == 2);
+        output(m, "Hi!! 1 1.0 1 Hi\n");
+    }
+    /* Damage a function after compilation. The VM must validate again
+       before it executes the first instruction of the module. */
+    m->chunks[1].code[0] = 0xff;
+    FILE *file = tmpfile();
+    assert(file && !zy_vm_run(m, file, NULL, NULL, &error));
+    assert(ftell(file) == 0 && strstr(error.message, "BytecodeError"));
+    fclose(file);
+    zy_bytecode_free(m);
+}
+
+int main(void)
+{
+    example("", "");
+    example("x = 10 + 20\nshow(x)\nseal limit = 40\nx = limit - x\nshow(x)\n", "30\n10\n");
+    example("show(2 + 3 * 4, (2 + 3) * 4, 2 ** 3 ** 2, -7 // 3, -7 % 3, 7 / 2)\n",
+            "14 20 512 -3 2 3.5\n");
+    example("show(5 & 3, 5 | 3, 5 ^ 3, ~5, 5 shl 1, 5 shr 1)\n", "1 7 6 -6 10 2\n");
+    example("show(-9223372036854775808, 1e2, +2, nil, not true, 2 != 3)\n",
+            "-9223372036854775808 100.0 2 nil false true\n");
+    example("show(-09223372036854775808)\n", "-9223372036854775808\n");
+    example("show(\"Привет, \" + \"ZYRON!\", \"a\\tb\\n\\\"c\\\"\")\n",
+            "Привет, ZYRON! a\tb\n\"c\"\n");
+    example("show(false and 1 / 0, true or 1 / 0, 0 ?? 1 / 0, nil ?? 42)\n"
+            "show(1 and 10, 0 or 20, false ?? 5)\n", "false true 0 42\n10 20 false\n");
+    example("func factorial(n):\n    when n <= 1:\n        give 1\n"
+            "    give n * factorial(n - 1)\nshow(factorial(5))\n", "120\n");
+    example("x = 3\nfunc f(x):\n    local = x + 1\n    give local\n"
+            "func g(callable):\n    give callable(x)\nshow(g(f), x)\n", "4 3\n");
+    example("func noop():\n    null\nprint_line = show\nprint_line(noop())\n", "nil\n");
+    example("score = 80\nwhen score >= 90:\n    show(1)\nmaybe score >= 70:\n"
+            "    show(2)\nmaybe score >= 60:\n    show(3)\nelse:\n    show(4)\n", "2\n");
+    example("i = 0\nuntil i >= 5:\n    i = i + 1\n    when i == 2:\n        skip\n"
+            "    when i == 4:\n        stop\n    show(i)\nshow(i)\n", "1\n3\n4\n");
+    example("until true:\n    show(0)\nwhen false:\n    show(0)\nelse:\n    show(1)\n", "1\n");
+    example("func sum(n):\n    when n == 0:\n        give 0\n"
+            "    give n + sum(n - 1)\nshow(sum(150))\n", "11325\n");
+    lifetime();
+
+    compile_error("show(unknown)\n", "NameError");
+    compile_error("seal x = 1\nx = 2\n", "sealed");
+    compile_error("func f(x, x):\n    give x\n", "duplicate parameter");
+    compile_error("give 42\n", "outside function");
+    compile_error("stop\n", "outside loop");
+    compile_error("skip\n", "outside loop");
+    compile_error("emit 1\n", "outside function");
+    compile_error("use math_utils\nshow(math_utils.square(5))\n", "unsupported");
+    compile_error("show(\"\\q\")\n", "unknown escape");
+    compile_error("show(9223372036854775808)\n", "out of range");
+    compile_error("show(1 + )\n", "SyntaxError");
+    compile_error("show(\"oops)\n", "LexicalError");
+    compile_error("func outer(a):\n    func inner():\n        give a\n    give inner\n",
+                  "captured");
+    runtime_error("show(x)\nx = nil\n", "uninitialized");
+    runtime_error("func f(a):\n    give a\nf()\n", "expects 1");
+    runtime_error("x = 42\nx()\n", "not callable");
+    runtime_error("show(9223372036854775807 + 1)\n", "OverflowError");
+    runtime_error("show(1 / 0)\n", "ZeroDivisionError");
+    runtime_error("show(1 shl 64)\n", "shift outside");
+    runtime_error("show(1 + \"1\")\n", "TypeError");
+    runtime_error("func f():\n    give f()\nf()\n", "RecursionError");
+    runtime_error("use demo\n", "ImportError");
+    return 0;
+}

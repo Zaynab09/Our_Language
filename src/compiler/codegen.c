@@ -1,0 +1,416 @@
+#include "zyron/bytecode.h"
+#include "zyron/collection.h"
+#include "zyron/semantic.h"
+#include "collections/table.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    size_t start;
+    uint32_t exits;
+} Loop;
+
+typedef struct {
+    ZySemantic *semantic;
+    ZyBytecode *module;
+    ZyMap *indices;
+    ZyExecError *error;
+    ZyScope *scope;
+    ZyChunk *chunk;
+    Loop *loop;
+} Compiler;
+
+static bool generate(Compiler *c, const ZyAstNode *node);
+
+static bool matches(const Compiler *c, ZySourceSpan span, const char *word)
+{
+    size_t length = span.end - span.begin;
+    return strlen(word) == length &&
+           !memcmp(c->semantic->source + span.begin, word, length);
+}
+
+static bool emit(Compiler *c, ZyOpcode op, size_t argument)
+{
+    return (argument <= UINT32_MAX && zy_emit(c->chunk, op, (uint32_t)argument)) ||
+           zy_exec_error(c->error, 0, "CompileError: bytecode too large or out of memory");
+}
+
+/* Language equality would silently turn a real 1.0 into a whole 1.
+ * Only merge identical scalars and byte-for-byte equal UTF-8 strings. */
+static ZyCollStatus same_constant(const void *a, const void *b, void *context, bool *out)
+{
+    ZyValue x = *(const ZyValue *)a, y = *(const ZyValue *)b;
+    if (x.tag == ZY_VALUE_OBJECT && y.tag == ZY_VALUE_OBJECT) {
+        return zy_value_item_equal(a, b, context, out);
+    }
+    *out = zy_value_identical(x, y);
+    return ZY_COLL_OK;
+}
+
+static bool constant(Compiler *c, ZyOpcode op, ZyValue value)
+{
+    const void *found;
+    ZyCollStatus status = zy_map_get(c->indices, &value, &found);
+    if (status == ZY_COLL_OK) return emit(c, op, *(const uint32_t *)found);
+    ZyBytecode *module = c->module;
+    if (module->constant_count >= ZY_EXEC_MAX_CONSTANTS) {
+        return zy_exec_error(c->error, 0, "CompileError: too many constants");
+    }
+    if (module->constant_count == module->constant_capacity) {
+        size_t cap = module->constant_capacity ? 2 * module->constant_capacity : 16;
+        ZyValue *pool = realloc(module->constants, cap * sizeof *pool);
+        if (!pool) return zy_exec_error(c->error, 0, "MemoryError: constant pool");
+        module->constants = pool;
+        module->constant_capacity = cap;
+    }
+    uint32_t index = (uint32_t)module->constant_count;
+    if (status != ZY_COLL_NO_KEY || zy_map_set(c->indices, &value, &index) != ZY_COLL_OK) {
+        return zy_exec_error(c->error, 0, "MemoryError: constant index");
+    }
+    module->constants[module->constant_count++] = value;
+    return emit(c, op, index);
+}
+
+static bool text_constant(Compiler *c, ZyOpcode op, ZySourceSpan span)
+{
+    const char *source = c->semantic->source;
+    size_t n = span.end - span.begin;
+    const char *bytes = source + span.begin;
+    if (op == ZY_BC_LOAD_CONST) {
+        if (n < 2 || bytes[n - 1] != '"') {
+            return zy_exec_error(c->error, span.begin, "CompileError: invalid text literal");
+        }
+        char *buffer = c->semantic->name;
+        n = 0;
+        for (size_t i = span.begin + 1; i < span.end - 1; i++) {
+            char ch = source[i];
+            if (ch == '\\') {
+                i++;
+                if (i == span.end - 1) {
+                    return zy_exec_error(c->error, i, "CompileError: incomplete escape");
+                }
+                switch (source[i]) {
+                case 'n': ch = '\n'; break;
+                case 't': ch = '\t'; break;
+                case 'r': ch = '\r'; break;
+                case '0': ch = '\0'; break;
+                case '"': case '\\': case '\'': ch = source[i]; break;
+                default: return zy_exec_error(c->error, i, "CompileError: unknown escape");
+                }
+            }
+            buffer[n++] = ch;
+        }
+        bytes = buffer;
+    }
+    ZyValue value;
+    ZyValueStatus status = zy_text_new(c->module->heap, bytes, n, &value);
+    if (status != ZY_VAL_OK) {
+        return zy_exec_error(c->error, span.begin, status == ZY_VAL_OOM
+                             ? "MemoryError: text" : "CompileError: invalid UTF-8");
+    }
+    return constant(c, op, value);
+}
+
+static bool literal(Compiler *c, ZySourceSpan span)
+{
+    if (matches(c, span, "nil")) return constant(c, ZY_BC_LOAD_CONST, zy_nil());
+    if (matches(c, span, "true")) return constant(c, ZY_BC_LOAD_CONST, zy_logic(true));
+    if (matches(c, span, "false")) return constant(c, ZY_BC_LOAD_CONST, zy_logic(false));
+    size_t n = span.end - span.begin;
+    const char *source = c->semantic->source + span.begin;
+    if (n && *source == '"') return text_constant(c, ZY_BC_LOAD_CONST, span);
+    if (n && *source == '\'') {
+        return zy_exec_error(c->error, span.begin, "CompileError: rune literals are not supported yet");
+    }
+    /* Numeric tokens need a terminator. Source slices need not have one. */
+    char *token = c->semantic->name;
+    memcpy(token, source, n);
+    token[n] = '\0';
+    char *end;
+    errno = 0;
+    if (strpbrk(token, ".eE")) {
+        double number = strtod(token, &end);
+        if (end == token + n && isfinite(number) && !(errno == ERANGE && number == 0)) {
+            return constant(c, ZY_BC_LOAD_CONST, zy_real(number));
+        }
+    } else {
+        intmax_t number = strtoimax(token, &end, 10);
+        if (n && end == token + n && !errno && number >= INT64_MIN && number <= INT64_MAX) {
+            return constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)number));
+        }
+    }
+    return zy_exec_error(c->error, span.begin, "CompileError: number out of range");
+}
+
+static bool variable(Compiler *c, ZySourceSpan span, bool store)
+{
+    ZyNameRef ref = zy_semantic_resolve(c->semantic, c->scope, span);
+    ZyOpcode op = store ? ZY_BC_STORE : ZY_BC_LOAD;
+    switch (ref.kind) {
+    case ZY_NAME_GLOBAL:
+        if (c->chunk != c->module->chunks) op = ZY_BC_LOAD_GLOBAL;
+        return emit(c, op, (size_t)ref.index);
+    case ZY_NAME_LOCAL:
+        return emit(c, op, (size_t)ref.index);
+    case ZY_NAME_BUILTIN:
+        if (matches(c, span, "show")) return emit(c, ZY_BC_LOAD_SHOW, 0);
+        return zy_exec_error(c->error, span.begin, "CompileError: unsupported builtin %.80s",
+                             c->semantic->name);
+    case ZY_NAME_CAPTURE:
+        return zy_exec_error(c->error, span.begin, "CompileError: captured local");
+    case ZY_NAME_NO_MEMORY:
+        return zy_exec_error(c->error, span.begin, "MemoryError: resolving name");
+    default:
+        return zy_exec_error(c->error, span.begin, "NameError: unknown name");
+    }
+}
+
+static bool operation(Compiler *c, ZySourceSpan span, unsigned operands)
+{
+    for (unsigned i = 0; i < 256; i++) {
+        const ZyOpcodeInfo *info = &zy_opcodes[i];
+        if (info->spelling && info->pops == operands && matches(c, span, info->spelling)) {
+            return emit(c, (ZyOpcode)i, 0);
+        }
+    }
+    return zy_exec_error(c->error, span.begin, "CompileError: unsupported operator");
+}
+
+/* Unresolved jumps to the same target form a chain in their own operands.
+ * Patching uses offsets because emitting a branch body may move code. */
+static bool jump(Compiler *c, ZyOpcode op, uint32_t *head)
+{
+    uint32_t at = (uint32_t)c->chunk->size;
+    if (!emit(c, op, *head)) return false;
+    *head = at;
+    return true;
+}
+
+static void patch(Compiler *c, uint32_t head)
+{
+    while (head != UINT32_MAX) {
+        uint8_t *operand = c->chunk->code + head + 1;
+        head = zy_read_u32(operand);
+        zy_write_u32(operand, (uint32_t)c->chunk->size);
+    }
+}
+
+static bool binary(Compiler *c, const ZyAstSpec *spec)
+{
+    ZySourceSpan op = spec->as.binary.op;
+    if (!generate(c, spec->as.binary.left)) return false;
+    bool either = matches(c, op, "or");
+    bool fallback = matches(c, op, "??");
+    if (!either && !fallback && !matches(c, op, "and")) {
+        return generate(c, spec->as.binary.right) && operation(c, op, 2);
+    }
+
+    /* Test a copy. Keep the first operand if the right side is skipped. */
+    uint32_t done = UINT32_MAX;
+    if (!emit(c, ZY_BC_DUP, 0) || (either && !emit(c, ZY_BC_NOT, 0)) ||
+        (fallback && !emit(c, ZY_BC_IS_NIL, 0)) ||
+        !jump(c, ZY_BC_JUMP_IF_FALSE, &done) || !emit(c, ZY_BC_POP, 0) ||
+        !generate(c, spec->as.binary.right)) return false;
+    patch(c, done);
+    return true;
+}
+
+static bool conditional(Compiler *c, const ZyAstSpec *spec)
+{
+    uint32_t done = UINT32_MAX;
+    ZyAstList alternatives = spec->as.when.maybe;
+    for (size_t i = 0; i <= alternatives.count; i++) {
+        const ZyAstSpec *arm = i ? zy_ast_view(alternatives.items[i - 1]) : spec;
+        uint32_t next = UINT32_MAX;
+        if (!generate(c, arm->as.when.condition) || !jump(c, ZY_BC_JUMP_IF_FALSE, &next) ||
+            !generate(c, arm->as.when.body)) return false;
+        if ((i < alternatives.count || spec->as.when.else_body) &&
+            !jump(c, ZY_BC_JUMP, &done)) return false;
+        patch(c, next);
+    }
+    if (spec->as.when.else_body && !generate(c, spec->as.when.else_body)) return false;
+    patch(c, done);
+    return true;
+}
+
+static bool until(Compiler *c, const ZyAstSpec *spec)
+{
+    Loop loop = {.start = c->chunk->size, .exits = UINT32_MAX};
+    Loop *outer = c->loop;
+    c->loop = &loop;
+    bool ok = generate(c, spec->as.until.condition) && emit(c, ZY_BC_NOT, 0) &&
+              jump(c, ZY_BC_JUMP_IF_FALSE, &loop.exits) && generate(c, spec->as.until.body) &&
+              emit(c, ZY_BC_JUMP, loop.start);
+    c->loop = outer;
+    if (ok) patch(c, loop.exits);
+    return ok;
+}
+
+static bool generate(Compiler *c, const ZyAstNode *node)
+{
+    const ZyAstSpec *spec = zy_ast_view(node);
+    switch (spec->kind) {
+    case ZY_AST_MODULE:
+    case ZY_AST_BLOCK:
+        for (size_t i = 0; i < spec->as.children.count; i++) {
+            if (!generate(c, spec->as.children.items[i])) return false;
+        }
+        return true;
+    case ZY_AST_LITERAL:
+        return literal(c, spec->span);
+    case ZY_AST_NAME:
+        return variable(c, spec->span, false);
+    case ZY_AST_UNARY: {
+        const ZyAstSpec *operand = zy_ast_view(spec->as.unary.operand);
+        /* The positive magnitude alone would overflow an int64_t. */
+        if (matches(c, spec->as.unary.op, "-") && operand->kind == ZY_AST_LITERAL) {
+            ZySourceSpan digits = operand->span;
+            while (digits.begin < digits.end && c->semantic->source[digits.begin] == '0') {
+                digits.begin++;
+            }
+            if (matches(c, digits, "9223372036854775808")) {
+                return constant(c, ZY_BC_LOAD_CONST, zy_whole(INT64_MIN));
+            }
+        }
+        return generate(c, spec->as.unary.operand) && operation(c, spec->as.unary.op, 1);
+    }
+    case ZY_AST_BINARY:
+        return binary(c, spec);
+    case ZY_AST_ASSIGN: {
+        const ZyAstSpec *target = zy_ast_view(spec->as.assign.target);
+        if (target->kind != ZY_AST_NAME) break;
+        return generate(c, spec->as.assign.value) && variable(c, target->span, true);
+    }
+    case ZY_AST_CALL:
+        if (!generate(c, spec->as.call.callee)) return false;
+        for (size_t i = 0; i < spec->as.call.args.count; i++) {
+            if (!generate(c, spec->as.call.args.items[i])) return false;
+        }
+        return emit(c, ZY_BC_CALL, spec->as.call.args.count);
+    case ZY_AST_FUNC: {
+        const ZySemanticFunction *fn = zy_semantic_function(c->semantic, node);
+        if (!fn) break;
+        size_t index = (size_t)(fn - c->semantic->functions);
+        return emit(c, ZY_BC_LOAD_FUNC, index) && variable(c, spec->as.func.name, true);
+    }
+    case ZY_AST_GIVE:
+        return generate(c, spec->as.single.expr) && emit(c, ZY_BC_RETURN, 0);
+    case ZY_AST_EXPR_STMT:
+        return generate(c, spec->as.single.expr) && emit(c, ZY_BC_POP, 0);
+    case ZY_AST_USE:
+        return text_constant(c, ZY_BC_IMPORT, spec->as.module_name) &&
+               variable(c, spec->as.module_name, true);
+    case ZY_AST_WHEN:
+        return conditional(c, spec);
+    case ZY_AST_UNTIL:
+        return until(c, spec);
+    case ZY_AST_STOP:
+        if (!c->loop) break;
+        return jump(c, ZY_BC_JUMP, &c->loop->exits);
+    case ZY_AST_SKIP:
+        if (!c->loop) break;
+        return emit(c, ZY_BC_JUMP, c->loop->start);
+    case ZY_AST_NULL:
+        return true;
+    default:
+        break;
+    }
+    return zy_exec_error(c->error, spec->span.begin,
+                         "CompileError: unsupported construct in execution v0.1");
+}
+
+static bool compile_chunk(Compiler *c, size_t index)
+{
+    const ZySemanticFunction *fn = &c->semantic->functions[index];
+    const ZyAstSpec *spec = zy_ast_view(fn->node);
+    if (fn->is_stream || fn->scope->capture_count) {
+        return zy_exec_error(c->error, spec->span.begin,
+                             "CompileError: streams and captured locals are not supported yet");
+    }
+    c->scope = fn->scope;
+    c->chunk = &c->module->chunks[index];
+    const char *name = "<module>";
+    size_t length = strlen(name);
+    if (index) {
+        name = c->semantic->source + spec->as.func.name.begin;
+        length = spec->as.func.name.end - spec->as.func.name.begin;
+    }
+    char *copy = malloc(length + 1);
+    if (!copy) return zy_exec_error(c->error, spec->span.begin, "MemoryError: function name");
+    memcpy(copy, name, length);
+    copy[length] = '\0';
+    c->chunk->fn = (ZyFunction){.name = copy, .arity = fn->arity, .local_count = fn->scope->count};
+    if (!index) return generate(c, fn->node) && emit(c, ZY_BC_HALT, 0);
+    if (!generate(c, spec->as.func.body)) return false;
+    ZyAstList body = zy_ast_view(spec->as.func.body)->as.children;
+    if (body.count && zy_ast_view(body.items[body.count - 1])->kind == ZY_AST_GIVE) return true;
+    return constant(c, ZY_BC_LOAD_CONST, zy_nil()) && emit(c, ZY_BC_RETURN, 0);
+}
+
+static const char *semantic_error(ZySemanticStatus status)
+{
+    switch (status) {
+    case ZY_SEMANTIC_NO_MEMORY: return "MemoryError: semantic analysis";
+    case ZY_SEMANTIC_TOO_DEEP: return "CompileError: nesting limit";
+    case ZY_SEMANTIC_UNKNOWN_NAME: return "NameError: unknown name";
+    case ZY_SEMANTIC_DUPLICATE_PARAM: return "NameError: duplicate parameter";
+    case ZY_SEMANTIC_GIVE_OUTSIDE_FUNC: return "SyntaxError: give outside function";
+    case ZY_SEMANTIC_EMIT_OUTSIDE_FUNC: return "SyntaxError: emit outside function";
+    case ZY_SEMANTIC_GIVE_IN_STREAM: return "SyntaxError: give in stream";
+    case ZY_SEMANTIC_STOP_OUTSIDE_CYCLE: return "SyntaxError: stop outside loop";
+    case ZY_SEMANTIC_SKIP_OUTSIDE_CYCLE: return "SyntaxError: skip outside loop";
+    case ZY_SEMANTIC_SEALED_REASSIGNED: return "NameError: reassignment of sealed name";
+    case ZY_SEMANTIC_SEAL_DECLARED: return "NameError: seal requires a new name";
+    case ZY_SEMANTIC_BLUEPRINT_BODY: return "SyntaxError: invalid blueprint body";
+    case ZY_SEMANTIC_METHOD_THIS: return "SyntaxError: expected this parameter";
+    default: return "CompileError: invalid AST or source";
+    }
+}
+
+ZyBytecode *zy_compile_ast(const ZyAstNode *root, const char *source,
+                           size_t length, ZyExecError *error)
+{
+    if (length > ZY_EXEC_MAX_BYTES) {
+        zy_exec_error(error, 0, "CompileError: oversized input");
+        return NULL;
+    }
+    ZySemantic semantic;
+    ZySemanticStatus status = zy_semantic_analyze(&semantic, root, source, length);
+    Compiler c = {.semantic = &semantic, .error = error};
+    ZyItemType key = zy_value_item_type();
+    key.equal = same_constant;
+    if (status != ZY_SEMANTIC_OK) {
+        zy_exec_error(error, semantic.error.begin, "%s", semantic_error(status));
+    } else if (zy_map_new(key, sizeof(uint32_t), &c.indices) != ZY_COLL_OK) {
+        zy_exec_error(error, 0, "MemoryError: constant index");
+    } else {
+        c.module = zy_bytecode_new(semantic.count, error);
+        bool ok = c.module != NULL;
+        for (size_t i = 0; ok && i < semantic.count; i++) ok = compile_chunk(&c, i);
+        if (!ok || !zy_validate(c.module, error)) {
+            zy_bytecode_free(c.module);
+            c.module = NULL;
+        }
+    }
+    zy_map_free(c.indices);
+    zy_semantic_free(&semantic);
+    return c.module;
+}
+
+ZyBytecode *zy_compile_source(const char *source, size_t length, ZyExecError *error)
+{
+    if (!source && length == 0) source = "";
+    ZyAstArena *arena = zy_arena_create(zy_default_allocator(), 0);
+    if (!arena) {
+        zy_exec_error(error, 0, "MemoryError: AST arena");
+        return NULL;
+    }
+    const ZyAstNode *root = zy_parse_source(arena, source, length, error);
+    ZyBytecode *module = root ? zy_compile_ast(root, source, length, error) : NULL;
+    zy_arena_destroy(arena);
+    return module;
+}

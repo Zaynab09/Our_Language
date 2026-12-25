@@ -33,6 +33,17 @@ int zy_scope_find(const ZyScope *scope, const char *name)
     return -1;
 }
 
+bool zy_scope_annotate(ZyScope *scope, int slot, ZyType type)
+{
+    ZySymbol *symbol = &scope->symbols[slot];
+    if (symbol->annotated) {
+        return symbol->type == type;
+    }
+    symbol->annotated = true;
+    symbol->type = type;
+    return true;
+}
+
 int zy_scope_resolve(ZyScope *scope, const char *name, ZyScope **owner)
 {
     for (ZyScope *s = scope; s != NULL; s = s->parent) {

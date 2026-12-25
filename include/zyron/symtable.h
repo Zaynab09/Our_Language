@@ -1,6 +1,8 @@
 #ifndef ZYRON_SYMTABLE_H
 #define ZYRON_SYMTABLE_H
 
+#include "zyron/type.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -13,6 +15,8 @@ typedef struct {
     int slot;
     bool sealed;
     bool captured; /* used by a nested function, needs a cell */
+    bool annotated;
+    ZyType type; /* of every value stored here, DYNAMIC without an annotation */
 } ZySymbol;
 
 /* Where a new closure takes a cell from when the function is created. */
@@ -42,6 +46,8 @@ int zy_scope_declare(ZyScope *scope, const char *name);
 /* `seal name = ...`: same results; the name must be new in this scope. */
 int zy_scope_declare_sealed(ZyScope *scope, const char *name);
 int zy_scope_find(const ZyScope *scope, const char *name);
+/* `name: type`. False when the slot already has another annotation. */
+bool zy_scope_annotate(ZyScope *scope, int slot, ZyType type);
 /* Searches outwards. Sets *owner to the scope that holds the name, or NULL.
  * Marks the symbol captured when it is a local of an enclosing function.
  * Declare all names of a function before resolving its uses. */

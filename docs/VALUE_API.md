@@ -162,9 +162,8 @@ bash tests/value/run.sh sanitize   # нужны библиотеки ASan и UBS
 
 | Кому | Вопрос |
 | --- | --- |
-| Ibrohim | `zy_value_item_type()` вместо отдельного адаптера `zy_gc_value_items()` |
-| Behruz | Замена `ZySpan` на `ZySourceSpan` |
-| Umed | Поле типа в `ASSIGN` и параметрах. Представление классов и экземпляров через `ZyObject` и `ZyValue` |
+| Behruz | Проверка аннотаций в анализаторе через функции раздела 5 |
+| Umed | Слияние AST с типами и классов на `ZyValue` из `feature/classes` |
 | Zaynab | Разбор аннотаций |
 | Yusuf | Передача аннотаций из AST в `zy_compile_typed_ast`. `CHECK_TYPE` и ошибки раздела 4 готовы в PR 6 |
-| Ziyodullo | Перевод `ZyValueStatus` в `fault` по таблице ошибок из раздела 4 |
+| Ziyodullo | Слияние `zy_error_from_value_status()` и `Fault` из `feature/metaclasses` |

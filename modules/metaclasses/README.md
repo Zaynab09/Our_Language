@@ -60,6 +60,10 @@ suites do not cover the real runtime. A separate native run has verified
 classes, Value, GC and Behruz call frames. See [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md)
 for commands, tested revisions and remaining VM tasks.
 
+The optional async rescue bridge `zyron/async_rescue.h` uses Shohrux's
+typed scheduler and Behruz's call frames. See [ASYNC_RESCUE_API.md](ASYNC_RESCUE_API.md)
+for the additional real async tests and the VM handoff, including cancellation.
+
 The standalone CMake project can later be added to the team build by Nozim;
 no root build file, compiler instructions, runtime type layout or VM has been
 created or changed by this feature.

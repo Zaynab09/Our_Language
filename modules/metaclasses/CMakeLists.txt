@@ -38,6 +38,20 @@ if(ZYRON_REAL_VALUE_API AND EXISTS "${ZYRON_VALUE_INCLUDE_DIR}/memory/gc.h"
     set(ZYRON_REAL_UMED_API TRUE)
 endif()
 
+# Optional async bridge: real typed scheduler, frame and GC contracts only.
+set(ZYRON_FUNCTIONS_SOURCE_ROOT "" CACHE PATH "Checkout of Behruz's functions branch")
+set(ZYRON_ASYNC_SOURCE_ROOT "" CACHE PATH "Checkout of Shohrux's async branch")
+if(ZYRON_REAL_VALUE_API AND ZYRON_FUNCTIONS_SOURCE_ROOT AND ZYRON_ASYNC_SOURCE_ROOT
+        AND EXISTS "${ZYRON_FUNCTIONS_SOURCE_ROOT}/include/zyron/frame.h"
+        AND EXISTS "${ZYRON_ASYNC_SOURCE_ROOT}/prototypes/async/async_frame.h")
+    target_sources(zyron_metaclasses PRIVATE src/async_rescue.c)
+    target_include_directories(zyron_metaclasses PUBLIC
+        "${ZYRON_FUNCTIONS_SOURCE_ROOT}/include"
+        "${ZYRON_ASYNC_SOURCE_ROOT}/prototypes/async"
+        "${ZYRON_ASYNC_SOURCE_ROOT}/prototypes/memory")
+    set(ZYRON_REAL_ASYNC_API TRUE)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(zyron_metaclasses_tests tests/test_metaclasses.c)
@@ -81,7 +95,6 @@ if(BUILD_TESTING)
         add_test(NAME metaclasses.type_real_integration COMMAND zyron_type_integration_tests)
     endif()
     # Behruz's actual frame code + shared Value/GC, no fixture include paths.
-    set(ZYRON_FUNCTIONS_SOURCE_ROOT "" CACHE PATH "Checkout of Behruz's functions branch")
     if(ZYRON_REAL_VALUE_API AND ZYRON_TYPE_RUNTIME_LIBRARIES AND ZYRON_FUNCTIONS_SOURCE_ROOT)
         add_executable(zyron_fault_integration_tests tests/test_runtime_integration.c
             "${ZYRON_FUNCTIONS_SOURCE_ROOT}/src/vm/frame.c")
@@ -99,6 +112,20 @@ if(BUILD_TESTING)
             target_link_libraries(zyron_fault_integration_tests PRIVATE ${ZYRON_UMED_RUNTIME_LIBRARIES})
             add_test(NAME metaclasses.real_hook_fault_rollback COMMAND zyron_fault_integration_tests real_hook_fault_rollback)
         endif()
+    endif()
+    if(ZYRON_REAL_ASYNC_API AND ZYRON_TYPE_RUNTIME_LIBRARIES)
+        add_executable(zyron_async_rescue_tests tests/test_async_rescue.c
+            "${ZYRON_ASYNC_SOURCE_ROOT}/prototypes/async/async.c"
+            "${ZYRON_ASYNC_SOURCE_ROOT}/prototypes/async/async_frame.c"
+            "${ZYRON_ASYNC_SOURCE_ROOT}/prototypes/memory/runtime_roots.c"
+            "${ZYRON_FUNCTIONS_SOURCE_ROOT}/src/vm/frame.c"
+            "${ZYRON_FUNCTIONS_SOURCE_ROOT}/src/vm/suspend.c")
+        target_link_libraries(zyron_async_rescue_tests PRIVATE zyron_metaclasses ${ZYRON_TYPE_RUNTIME_LIBRARIES})
+        set_target_properties(zyron_async_rescue_tests PROPERTIES
+            C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+        foreach(async_case async_cancel_rescue async_error_identity async_invalid_wait async_cycle async_unhandled async_ensure_rethrow async_ensure_replace async_boundary_internal async_oom_depth)
+            add_test(NAME metaclasses.${async_case} COMMAND zyron_async_rescue_tests ${async_case})
+        endforeach()
     endif()
     add_executable(zyron_umed_adapter_tests tests/test_umed_adapter.c
         tests/fixtures/mock_classes.c tests/fixtures/mock_runtime.c

@@ -6,6 +6,7 @@ modifies dependencies nor fetches or merges branches. No fixtures are linked.
 from pathlib import Path
 import argparse
 import os
+import re
 import subprocess
 import tempfile
 
@@ -18,6 +19,8 @@ def main():
                         help="Umed checkout containing shared Value and GC")
     parser.add_argument("--functions", type=Path, required=True,
                         help="Behruz checkout containing frame.h and frame.c")
+    parser.add_argument("--async", dest="async_root", type=Path,
+                        help="Shohrux checkout with prototypes/async and runtime_roots")
     parser.add_argument("--cc")
     parser.add_argument("--target")
     parser.add_argument("--release", action="store_true")
@@ -65,6 +68,33 @@ def main():
                           class_api / "classes.c", frame, *memory, *runtime, *collections],
          ["real_value_faults", "real_trigger_unwind", "real_oom", "real_hook_fault_rollback"]),
     ]
+    if args.async_root:
+        async_root = args.async_root.resolve()
+        async_api = async_root / "prototypes/async"
+        roots = async_root / "prototypes/memory/runtime_roots.c"
+        suspend = functions / "src/vm/suspend.c"
+        for dependency in (async_api / "async.h", async_api / "async_frame.h",
+                           async_api / "async.c", async_api / "async_frame.c", roots, suspend):
+            if not dependency.is_file():
+                parser.error(f"Missing real async dependency: {dependency}")
+        cmd += ["-I", str(async_api), "-I", str(roots.parent)]
+        scheduler = [async_api / "async.c", async_api / "async_frame.c", roots,
+                     frame, suspend, *memory, *runtime, *collections]
+        # Upstream c722ad8 has no newline at the end of async_frame.c.
+        # Keep all other warnings fatal, without editing the dependency.
+        async_flags = ["-Wno-error=newline-eof"] if "clang" in Path(compiler).name.lower() else []
+        registration = re.search(r"foreach\(async_case ([^)]+)\)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
+        if not registration:
+            parser.error("Missing async CTest registration")
+        groups += [
+            ("async_rescue", [*async_flags, "tests/test_async_rescue.c", "src/async_rescue.c",
+                              "src/fault.c", *diag, *scheduler],
+             registration.group(1).split()),
+            ("shohrux_scheduler", [async_api / "async.c", async_api / "test_async.c"], ["shohrux_scheduler"]),
+            ("shohrux_frames", [*async_flags, async_api / "test_async_frame.c", *scheduler], ["shohrux_frames"]),
+            ("shohrux_fault", [*async_flags, async_api / "test_async_fault.c", "src/fault.c", *diag, *scheduler], ["shohrux_fault"]),
+            ("shohrux_stress", [*async_flags, async_api / "test_stress.c", *scheduler], ["shohrux_stress"]),
+        ]
     print(f"Compiler: {compiler}; {'Release' if args.release else 'Debug'}", flush=True)
     total = sum(len(tests) for _, _, tests in groups)
     passed = 0

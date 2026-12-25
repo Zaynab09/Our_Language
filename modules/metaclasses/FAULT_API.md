@@ -88,3 +88,8 @@ ZYRON_VALUE_INCLUDE_DIR, а при финальной линковке — ре�
 и передача исходного fault из after_create при откате класса.
 Это проверка C API, не исполнение attempt/rescue/ensure на языке ZYRON.
 Команда и зависимости — в [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md).
+
+Для асинхронных ошибок подключить `zyron/async_rescue.h`:
+см. [ASYNC_RESCUE_API.md](ASYNC_RESCUE_API.md). Мост нормализует сигналы
+задач, сохраняет идентичность Fault и выполняет переход к обработчику
+в пределах корутины, не повторяя unwind.

@@ -151,6 +151,20 @@ class ContractTests(unittest.TestCase):
         self.assertIn('target_sources(zyron_metaclasses PRIVATE src/umed_adapter.c)', cmake)
         self.assertIn('ZYRON_REAL_UMED_TEST=1', cmake)
 
+    def test_async_rescue_registration(self):
+        cmake = read(MODULE / "CMakeLists.txt")
+        registration = re.search(r"foreach\(async_case ([^)]+)\)", cmake)
+        self.assertIsNotNone(registration)
+        runner = read(MODULE / "tests/test_async_rescue.c").split("int main(int argc, char **argv)", 1)[1]
+        cases = re.findall(r'"(async_[a-z_]+)"', runner)
+        self.assertEqual(set(registration.group(1).split()), set(cases))
+        self.assertEqual(len(set(cases)), 9)
+        self.assertIn("PRIVATE src/async_rescue.c", cmake)
+        source = read(MODULE / "src/async_rescue.c")
+        self.assertIn("zy_call_unwind(", source)
+        self.assertIn("ZY_ERROR_CANCELLED", source)
+        self.assertIn("ZY_ERROR_INTERNAL", source)
+
 
 if __name__ == "__main__":
     unittest.main()

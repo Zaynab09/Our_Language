@@ -40,6 +40,12 @@ python -B modules/metaclasses/tests/run_integration.py --classes ../umed-classes
 after_create, откат и сборку класса, передачу исходного объекта в handler
 и снятие всех временных GC-корней.
 
+Дополнение: [ASYNC_RESCUE_API.md](ASYNC_RESCUE_API.md) описывает девять
+новых real async rescue проверок и четыре регрессионных тестовых программы
+Shohrux. При передаче `--async` в run_integration.py всего 26 реальных
+запусков (22 наших + 4 Shohrux), вместе с автономными — 45/45 на режим;
+статические тесты — 9/9. Без `--async` прежние 13 проверок сохраняются.
+
 ## Handoff Yusuf и Behruz
 
 1. VM включает `zyron/umed_adapter.h` и использует `zy_meta_class_create`.

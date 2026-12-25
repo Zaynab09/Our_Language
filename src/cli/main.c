@@ -49,7 +49,9 @@ static bool save(const char *source, const char *dest, ZyBytecode *module, ZyExe
         unlink(temp);
         return false;
     }
-    bool ok = zy_bytecode_write(file, module, error);
+    /* The temporary file is already in the final output directory. */
+    bool ok = zy_set_module_origin(module, source, temp, error) &&
+              zy_bytecode_write(file, module, error);
     if (fclose(file) != 0 && ok) ok = zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
     if (ok && rename(temp, dest) != 0) ok = zy_exec_error(error, 0, "%s: %s", dest, strerror(errno));
     if (!ok) unlink(temp);

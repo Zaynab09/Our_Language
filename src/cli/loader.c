@@ -61,6 +61,46 @@ ZyBytecode *zy_load_program(const char *path, bool binary, ZyExecError *error)
     return module;
 }
 
+/* Block zero's name can identify the source even when -o renames the binary.
+ * Both inputs are canonical paths. Only a shared directory prefix is removed. */
+static const char module_prefix[] = "<module> ";
+
+typedef struct {
+    size_t parents;
+    const char *tail;
+} RelativePath;
+
+static RelativePath relative_to_output(const char *output, const char *source)
+{
+    size_t common = 0;
+    for (size_t i = 0; output[i] && output[i] == source[i]; i++)
+        if (output[i] == '/') common = i + 1;
+    size_t parents = 0;
+    for (const char *p = output + common; *p; p++)
+        if (*p == '/') parents++;
+    return (RelativePath){parents, source + common};
+}
+
+bool zy_set_module_origin(ZyBytecode *module, const char *source, const char *output,
+                          ZyExecError *error)
+{
+    char src[PATH_MAX], dest[PATH_MAX];
+    if (!realpath(source, src) || !realpath(output, dest))
+        return zy_exec_error(error, 0, "Cannot determine module origin: %s", strerror(errno));
+
+    RelativePath path = relative_to_output(dest, src);
+    size_t tail_size = strlen(path.tail) + 1;
+    char *name = malloc(sizeof module_prefix - 1 + 3 * path.parents + tail_size);
+    if (!name) return zy_exec_error(error, 0, "MemoryError: module origin");
+    memcpy(name, module_prefix, sizeof module_prefix - 1);
+    char *p = name + sizeof module_prefix - 1;
+    for (size_t i = 0; i < path.parents; i++, p += 3) memcpy(p, "../", 3);
+    memcpy(p, path.tail, tail_size);
+    free((void *)module->chunks[0].fn.name);
+    module->chunks[0].fn.name = name;
+    return true;
+}
+
 /* Each run owns its cache. Entries stay active until their VM returns.
  * A failed import aborts the whole run, so it can never be reused. */
 enum { MAX_DEPTH = 32 };
@@ -71,7 +111,21 @@ typedef struct {
     size_t count;
     const char *active[MAX_DEPTH];
     size_t depth;
+    const char *origin;
 } Loader;
+
+/* Compare only paths found by resolve(). Never open a path from bytecode. */
+static bool is_root_source(const Loader *loader, const char *path)
+{
+    const char *origin = loader->origin;
+    if (!origin) return false;
+    RelativePath candidate = relative_to_output(loader->active[0], path);
+    for (size_t i = 0; i < candidate.parents; i++) {
+        if (strncmp(origin, "../", 3) != 0) return false;
+        origin += 3;
+    }
+    return strcmp(origin, candidate.tail) == 0;
+}
 
 static char *resolve(const Loader *loader, const char *name, ZyExecError *error)
 {
@@ -98,12 +152,13 @@ static char *resolve(const Loader *loader, const char *name, ZyExecError *error)
     return NULL;
 }
 
-static bool cycle(const Loader *loader, size_t start, ZyExecError *error)
+static void report_cycle(const Loader *loader, size_t start, const char *source,
+                         ZyExecError *error)
 {
     char chain[sizeof error->message];
     size_t used = 0;
     for (size_t i = start; i <= loader->depth; i++) {
-        const char *path = loader->active[i == loader->depth ? start : i];
+        const char *path = i == start || i == loader->depth ? source : loader->active[i];
         const char *name = strrchr(path, '/') + 1;
         size_t n = strcspn(name, ".");
         int written = snprintf(chain + used, sizeof chain - used, "%s%.*s",
@@ -111,7 +166,7 @@ static bool cycle(const Loader *loader, size_t start, ZyExecError *error)
         if (written < 0 || (size_t)written >= sizeof chain - used) break;
         used += (size_t)written;
     }
-    return zy_exec_error(error, 0, "ImportError: cyclic import: %s", chain);
+    zy_exec_error(error, 0, "ImportError: cyclic import: %s", chain);
 }
 
 static bool import_module(void *context, const char *name, size_t *id, ZyExecError *error)
@@ -120,9 +175,10 @@ static bool import_module(void *context, const char *name, size_t *id, ZyExecErr
     char *path = resolve(loader, name, error);
     if (!path) return false;
     for (size_t i = 0; i < loader->depth; i++) {
-        if (strcmp(loader->active[i], path) == 0) {
+        if (strcmp(loader->active[i], path) == 0 || (i == 0 && is_root_source(loader, path))) {
+            report_cycle(loader, i, path, error);
             free(path);
-            return cycle(loader, i, error);
+            return false;
         }
     }
     for (size_t i = 0; i < loader->count; i++) {
@@ -154,6 +210,9 @@ bool zy_run_program(ZyBytecode *module, const char *path, const char *const *dir
     char *root = realpath(path, NULL);
     if (!root) return zy_exec_error(error, 0, "%s: %s", path, strerror(errno));
     Loader loader = {.dirs = dirs, .dir_count = count, .active = {root}, .depth = 1};
+    const char *name = module->chunks[0].fn.name;
+    if (strncmp(name, module_prefix, sizeof module_prefix - 1) == 0)
+        loader.origin = name + sizeof module_prefix - 1;
     bool ok = zy_vm_run(module, stdout, import_module, &loader, error);
     for (size_t i = 0; i < loader.count; i++) free(loader.loaded[i]);
     free(root);

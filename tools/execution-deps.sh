@@ -19,7 +19,7 @@ extract() {
     tar -xf "$stage/source.tar" -C "$stage/tree"
 }
 
-extract iteration ee579d6aab969e2adff4482c947ffe51fbebcb8b prototypes/parser
+extract iteration ffaf3c5c12b3bacf2581ce48ed25cb8722236f48 prototypes/parser
 extract classes c54b8c01f87bb8334eab1f58971d206586b15966 prototypes/ast
 extract functions-closures 23e3e1a4dc5308ab7b6528128ecdd0be475cc206 include src tests/integration/test_parser_semantic.c
 # Value landed in develop at a025641b323f95cdca3fba5da73979317a3ddc6c.

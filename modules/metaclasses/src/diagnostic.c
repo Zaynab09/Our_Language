@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-bool zy_span_valid(ZySourceSpan span)
+bool zy_span_valid(ZyDiagnosticSpan span)
 {
     return span.source_id != 0 && span.line != 0 && span.column != 0 &&
            span.end_line != 0 && span.end_column != 0 &&
@@ -27,7 +27,7 @@ void zy_error_clear(ZyError *error)
 }
 
 void zy_error_set(ZyError *error, ZyErrorCode code, ZyErrorPhase phase,
-                  ZySourceSpan span, const char *message)
+                  ZyDiagnosticSpan span, const char *message)
 {
     if (error == NULL) {
         return;
@@ -78,6 +78,8 @@ const char *zy_error_code_name(ZyErrorCode code)
         case ZY_ERROR_ZERO_DIVISION: return "zero_division";
         case ZY_ERROR_STOP_ITERATION: return "stop_iteration";
         case ZY_ERROR_CANCELLED: return "cancelled";
+        case ZY_ERROR_OVERFLOW: return "overflow";
+        case ZY_ERROR_RECURSION: return "recursion";
         default: return "unknown";
     }
 }
@@ -101,6 +103,8 @@ const char *zy_error_fault_name(ZyErrorCode code)
         case ZY_ERROR_STOP_ITERATION: return "StopIteration";
         case ZY_ERROR_METACLASS: return "MetaclassError";
         case ZY_ERROR_CANCELLED: return "CancelledError";
+        case ZY_ERROR_OVERFLOW: return "OverflowError";
+        case ZY_ERROR_RECURSION: return "RecursionError";
         default: return NULL;
     }
 }

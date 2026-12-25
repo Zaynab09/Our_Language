@@ -1,7 +1,7 @@
 #include "zyron/class_factory.h"
 
 static void zy_factory_fallback(ZyError *error, ZyErrorCode code,
-                                ZySourceSpan span, const char *message)
+                                ZyDiagnosticSpan span, const char *message)
 {
     if (!zy_error_present(error)) {
         zy_error_set(error, code, ZY_PHASE_RUNTIME, span, message);
@@ -17,7 +17,7 @@ bool zy_class_factory_create(const ZyClassBackend *backend,
 {
     ZyError local = {0};
     ZyError *result = error != NULL ? error : &local;
-    ZySourceSpan span = decl != NULL ? decl->span : (ZySourceSpan){0};
+    ZyDiagnosticSpan span = decl != NULL ? decl->span : (ZyDiagnosticSpan){0};
     zy_error_clear(result);
     if (out != NULL) {
         *out = NULL;

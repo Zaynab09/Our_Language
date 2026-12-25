@@ -11,7 +11,7 @@ typedef struct ZyClassDeclaration {
     const ZyClass *const *bases;
     size_t base_count;
     const void *namespace_data;
-    ZySourceSpan span;
+    ZyDiagnosticSpan span;
 } ZyClassDeclaration;
 
 /* Native hooks selected by the class backend; language syntax uses meta=.

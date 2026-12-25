@@ -755,10 +755,15 @@ ensure:
     show("Finished")
 ```
 
-Ожидаемый вывод: Error, Finished. `rescue` перехватывает ошибку,
-`ensure` выполняется при нормальном и аварийном выходе согласно будущим
-правилам unwinding. Формы типового перехвата, связывания fault с именем,
-повторного возбуждения и приоритет ошибок при cleanup ещё не согласованы.
+Ожидаемый вывод: Error, Finished. Согласно контракту Behruz
+[FUNCTIONS_API.md](https://github.com/Zaynab09/Our_Language/blob/02d157c8ba8d9e09020b2c158ba0ba1b0352d354/docs/FUNCTIONS_API.md),
+обычный `rescue` — MVP; `ensure` выполняется при нормальном выходе,
+`give`, `stop`, `skip` и при ошибке. Ошибка в ensure заменяет предыдущую;
+give/stop/skip внутри ensure запрещены. Компилятор отвечает за эти пути.
+Типизированный перехват, привязка имени, bare rethrow и правила отмены
+задач пока не согласованы. Объект fault и его передача в VM описаны в
+[FAULT_API.md](../modules/metaclasses/FAULT_API.md). Преобразование текста
+trigger в RuntimeError предложено, но не утверждено.
 
 ### 12.2 Категории ошибок и диагностика
 
@@ -783,6 +788,13 @@ ensure:
 | StopIteration | Исчерпан next(); внутренний DONE не ошибка |
 | MetaclassError | Ошибка метакласса |
 | CancelledError | Отмена асинхронной задачи |
+| OverflowError | Числовой результат вне диапазона типа |
+| RecursionError | Циклическая коллекция или вложенность больше 200 |
+
+Дополнение Value API от 2026-12-25: [таблица ошибок Yahyo](https://github.com/Zaynab09/Our_Language/blob/a025641b323f95cdca3fba5da73979317a3ddc6c/docs/VALUE_API.md#ошибки).
+ZY_VAL_OK не создаёт fault; ZY_VAL_UNSUPPORTED — внутренняя ошибка интеграции,
+не публичный класс исключения. Перевод выполняет адаптер модуля диагностики;
+создание объекта fault и его защита от GC — этап интеграции VM.
 
 Позиции: полуоткрытый диапазон байтов [start, end), строки и столбцы с 1,
 столбцы считаются в Unicode code points. Расширенная диагностика содержит
@@ -977,7 +989,7 @@ zyron run main.zy
 | 8 | C — ограниченные безопасные числовые преобразования |
 | 9 | B — YES / NO / DEFERRED |
 | 10 | C — ZyError |
-| 11 | 16 категорий, включая KeyError и CancelledError |
+| 11 | Первоначально 16 категорий; дополнены OverflowError и RecursionError по Value API от 2026-12-25 (18) |
 | 12 | attempt / rescue / ensure / trigger, поэтапная реализация |
 | 13 | C — расширенная диагностика |
 | 14 | C — байтовые диапазоны и Unicode-координаты |

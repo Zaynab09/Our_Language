@@ -189,6 +189,11 @@
 
 | 2026-12-24 — попытка локальной установки C17/CMake | Заблокировано | winget --version — запуск запрещён; pip install --target TEMP cmake — нет доступных версий; HTTPS запросы к pypi.org, github.com и cmake.org — неизвестный хост (DNS). Локальные установщики не найдены. Нативные тесты не запускались. | Локально | — | Требуется доступная установка GCC/CMake/Ninja (например MSYS2 UCRT64) |
 
+| 2026-12-25 — этап 4: прочитан контракт Yahyo VALUE_API.md (feature/value-object, a025641) и enum из value.h (7130bef), реализован zy_error_from_value_status для 11 статусов; добавлены OverflowError, RecursionError и внутренний fallback; тип обогащённой позиции переименован в ZyDiagnosticSpan для совместимости с общим ZySourceSpan | Реализовано локально, статические проверки пройдены, интеграция не проверена | python -B -m unittest discover -s modules/metaclasses/tests -p test_contracts.py -v — 5/5 OK; pycparser — синтаксический разбор 5 единиц трансляции с тестовым enum и упрощённой предобработкой OK; добавлен 7-й набор CTest value_status. Нативный запуск и сборка с реальным shared Value API не выполнены (GCC/CMake и общий заголовок отсутствуют локально). VM fault/GC — следующий этап. | Локальные изменения, без нового коммита | — | Требуется ревью, синхронизация feature-ветки и нативная сборка |
+
+
+| 2026-12-25 — attempt/rescue: по FUNCTIONS_API.md Behruz (02d157c) и общему Value/Heap API реализован GC-объект ZyFault, преобразование статуса Value в fault, повторный trigger с сохранением идентичности, обработка OOM без рекурсивного выделения; создан FAULT_API.md с контрактом передачи в zy_call_unwind и правилами ensure | Реализовано локально; сквозная интеграция не проверена | Python static 6/6 OK; pycparser — 8 единиц трансляции с упрощённой предобработкой и fixture-заголовками OK; 3 новых CTest-набора fault_create, fault_trigger, fault_value (всего 10) написаны, но не запускались: GCC/CMake отсутствуют, Docker Engine недоступен. | Локально, без коммита | — | Требуется push из пользовательского терминала, ревью Behruz/Yusuf и проверка с настоящим GC/VM. Категория текстового trigger (RuntimeError) предложена, не утверждена. |
+
 ## Nozim
 
 **Ветка** `feature/concurrency`

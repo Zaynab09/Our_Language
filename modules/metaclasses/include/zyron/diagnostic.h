@@ -10,7 +10,7 @@
 /* Source IDs are assigned by the shared source manager; 0 means unknown.
  * Byte ranges and their end coordinates are half-open; lines and Unicode
  * code-point columns are 1-based. */
-typedef struct ZySourceSpan {
+typedef struct ZyDiagnosticSpan {
     uint32_t source_id;
     uint64_t start_byte;
     uint64_t end_byte;
@@ -18,7 +18,7 @@ typedef struct ZySourceSpan {
     uint32_t column;
     uint32_t end_line;
     uint32_t end_column;
-} ZySourceSpan;
+} ZyDiagnosticSpan;
 
 typedef enum ZyErrorPhase {
     ZY_PHASE_UNKNOWN = 0,
@@ -50,22 +50,24 @@ typedef enum ZyErrorCode {
     ZY_ERROR_KEY,
     ZY_ERROR_ZERO_DIVISION,
     ZY_ERROR_STOP_ITERATION,
-    ZY_ERROR_CANCELLED
+    ZY_ERROR_CANCELLED,
+    ZY_ERROR_OVERFLOW,
+    ZY_ERROR_RECURSION
 } ZyErrorCode;
 
 typedef struct ZyError {
     ZyErrorCode code;
     ZyErrorPhase phase;
-    ZySourceSpan span;
+    ZyDiagnosticSpan span;
     bool message_truncated;
     char message[ZY_ERROR_MESSAGE_CAPACITY];
 } ZyError;
 
-bool zy_span_valid(ZySourceSpan span);
+bool zy_span_valid(ZyDiagnosticSpan span);
 bool zy_error_present(const ZyError *error);
 void zy_error_clear(ZyError *error);
 void zy_error_set(ZyError *error, ZyErrorCode code, ZyErrorPhase phase,
-                  ZySourceSpan span, const char *message);
+                  ZyDiagnosticSpan span, const char *message);
 const char *zy_error_code_name(ZyErrorCode code);
 /* NULL for success and internal-only categories. */
 const char *zy_error_fault_name(ZyErrorCode code);

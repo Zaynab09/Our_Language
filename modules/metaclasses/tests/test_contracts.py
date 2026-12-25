@@ -27,10 +27,10 @@ class ContractTests(unittest.TestCase):
         source = section(read(MODULE / "src/diagnostic.c"),
                          "const char *zy_error_fault_name(", "const char *zy_error_phase_name(")
         mapping = re.findall(r'case (ZY_ERROR_\w+): return "(\w+)";', source)
-        self.assertEqual(len(documented), 16)
-        self.assertEqual(len(mapping), 16)
-        self.assertEqual(len(set(documented)), 16)
-        self.assertEqual(len({code for code, _ in mapping}), 16)
+        self.assertEqual(len(documented), 18)
+        self.assertEqual(len(mapping), 18)
+        self.assertEqual(len(set(documented)), 18)
+        self.assertEqual(len({code for code, _ in mapping}), 18)
         self.assertEqual(set(documented), {name for _, name in mapping})
         self.assertIn(("ZY_ERROR_KEY", "KeyError"), mapping)
         self.assertIn(("ZY_ERROR_CANCELLED", "CancelledError"), mapping)
@@ -59,6 +59,39 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(documented, implemented)
         self.assertEqual(declared, ["INVALID"] + [name.upper() for name in implemented])
 
+    def test_value_status_mapping(self):
+        # Independent expectation from Value API section 4 (approved 2026-12-25).
+        expected = {
+            "ZY_VAL_OK": "ZY_ERROR_NONE",
+            "ZY_VAL_OVERFLOW": "ZY_ERROR_OVERFLOW",
+            "ZY_VAL_ZERO_DIVIDE": "ZY_ERROR_ZERO_DIVISION",
+            "ZY_VAL_BAD_SHIFT": "ZY_ERROR_VALUE",
+            "ZY_VAL_BAD_VALUE": "ZY_ERROR_VALUE",
+            "ZY_VAL_BAD_TEXT": "ZY_ERROR_VALUE",
+            "ZY_VAL_BAD_TYPE": "ZY_ERROR_TYPE",
+            "ZY_VAL_UNHASHABLE": "ZY_ERROR_TYPE",
+            "ZY_VAL_TOO_DEEP": "ZY_ERROR_RECURSION",
+            "ZY_VAL_OOM": "ZY_ERROR_MEMORY",
+            "ZY_VAL_UNSUPPORTED": "ZY_ERROR_INTERNAL",
+        }
+        fixture = read(MODULE / "tests/fixtures/zyron/value.h")
+        declared = re.findall(r"\bZY_VAL_[A-Z_]+", fixture)
+        self.assertEqual(set(declared), set(expected))
+        self.assertEqual(len(declared), len(expected))
+        real_header = ROOT / "include/zyron/value.h"
+        if real_header.exists():
+            enum = re.search(r"typedef enum\s*\{([^{}]*)\}\s*ZyValueStatus\s*;",
+                             read(real_header), re.S)
+            self.assertIsNotNone(enum)
+            self.assertEqual(re.findall(r"\bZY_VAL_[A-Z_]+", enum.group(1)), declared)
+        source = read(MODULE / "src/value_diagnostic.c")
+        cases = re.findall(
+            r"case (ZY_VAL_[A-Z_]+):\s*(?:zy_error_clear\(error\);\s*return|code =)"
+            r"\s*(ZY_ERROR_[A-Z_]+);", source)
+        self.assertEqual(len(cases), len(expected))
+        self.assertEqual(dict(cases), expected)
+        self.assertRegex(source, r"default:\s*code = ZY_ERROR_INTERNAL;")
+
     def test_ctest_suite_matches_test_runner(self):
         cmake = read(MODULE / "CMakeLists.txt")
         registration = re.search(r"foreach\(case ([^)]+)\)", cmake)
@@ -68,10 +101,22 @@ class ContractTests(unittest.TestCase):
                          "int main(int argc, char **argv)", "unsigned count")
         cases = re.findall(r'\{"([a-z_]+)", (test_\w+)\}', runner)
         self.assertEqual(declared, [name for name, _ in cases])
-        self.assertEqual(len(set(declared)), 6)
+        self.assertEqual(len(set(declared)), 7)
         for _, function in cases:
             self.assertRegex(read(MODULE / "tests/test_metaclasses.c"),
                              r"static bool " + function + r"\(void\)")
+
+    def test_fault_test_registration(self):
+        cmake = read(MODULE / "CMakeLists.txt")
+        registration = re.search(r"foreach\(fault_case ([^)]+)\)", cmake)
+        self.assertIsNotNone(registration)
+        runner = read(MODULE / "tests/test_fault.c")
+        cases = re.findall(r'\{"(fault_[a-z_]+)", (test_\w+)\}', runner)
+        self.assertEqual(registration.group(1).split(), [name for name, _ in cases])
+        self.assertEqual(len(cases), 3)
+        self.assertIn("PRIVATE src/value_diagnostic.c src/fault.c", cmake)
+        self.assertIn("ZY_OBJ_FAULT", read(MODULE / "src/fault.c"))
+        self.assertIn('target_include_directories(zyron_fault_tests PRIVATE include tests/fixtures)', cmake)
 
 
 if __name__ == "__main__":

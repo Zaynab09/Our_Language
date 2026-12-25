@@ -1,4 +1,5 @@
 #include "zyron/class_factory.h"
+#include "zyron/value_diagnostic.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -13,8 +14,8 @@
 /* Test double only. Production class layout belongs to Umed/Yahyo. */
 struct ZyClass { int marker; };
 
-static const ZySourceSpan position = {1, 20, 30, 3, 5, 3, 15};
-static const ZySourceSpan other_position = {2, 1, 2, 1, 2, 1, 3};
+static const ZyDiagnosticSpan position = {1, 20, 30, 3, 5, 3, 15};
+static const ZyDiagnosticSpan other_position = {2, 1, 2, 1, 2, 1, 3};
 
 static bool test_diagnostic(void)
 {
@@ -23,8 +24,8 @@ static bool test_diagnostic(void)
     CHECK(!zy_error_present(&error));
     CHECK(zy_diagnostic_format(&error, NULL, buffer, sizeof(buffer)) == -1);
     CHECK(zy_span_valid(position));
-    CHECK(!zy_span_valid((ZySourceSpan){0}));
-    CHECK(!zy_span_valid((ZySourceSpan){1, 5, 2, 1, 1, 1, 2}));
+    CHECK(!zy_span_valid((ZyDiagnosticSpan){0}));
+    CHECK(!zy_span_valid((ZyDiagnosticSpan){1, 5, 2, 1, 1, 1, 2}));
     char message[] = "invalid %s declaration";
     zy_error_set(&error, ZY_ERROR_CLASS, ZY_PHASE_SEMANTIC, position, message);
     message[0] = 'X';
@@ -48,7 +49,8 @@ static bool test_diagnostic(void)
         {ZY_ERROR_VALUE, "ValueError"}, {ZY_ERROR_ZERO_DIVISION, "ZeroDivisionError"},
         {ZY_ERROR_MEMORY, "MemoryError"}, {ZY_ERROR_MODULE, "ImportError"},
         {ZY_ERROR_RUNTIME, "RuntimeError"}, {ZY_ERROR_STOP_ITERATION, "StopIteration"},
-        {ZY_ERROR_METACLASS, "MetaclassError"}, {ZY_ERROR_CANCELLED, "CancelledError"}
+        {ZY_ERROR_METACLASS, "MetaclassError"}, {ZY_ERROR_CANCELLED, "CancelledError"},
+        {ZY_ERROR_OVERFLOW, "OverflowError"}, {ZY_ERROR_RECURSION, "RecursionError"}
     };
     for (size_t i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i) {
         CHECK(strcmp(zy_error_fault_name(faults[i].code), faults[i].name) == 0);
@@ -84,9 +86,9 @@ static bool test_diagnostic_boundaries(void)
     CHECK(!zy_error_present(NULL));
     zy_error_clear(NULL);
     zy_error_set(NULL, ZY_ERROR_KEY, ZY_PHASE_RUNTIME, position, "missing key");
-    CHECK(!zy_span_valid((ZySourceSpan){1, 0, 1, 2, 1, 1, 1}));
-    CHECK(!zy_span_valid((ZySourceSpan){1, 0, 1, 1, 2, 1, 1}));
-    CHECK(zy_span_valid((ZySourceSpan){1, 10, 10, 1, 4, 1, 4}));
+    CHECK(!zy_span_valid((ZyDiagnosticSpan){1, 0, 1, 2, 1, 1, 1}));
+    CHECK(!zy_span_valid((ZyDiagnosticSpan){1, 0, 1, 1, 2, 1, 1}));
+    CHECK(zy_span_valid((ZyDiagnosticSpan){1, 10, 10, 1, 4, 1, 4}));
     zy_error_set(&error, ZY_ERROR_KEY, ZY_PHASE_RUNTIME, position, "missing key");
     int plain = zy_diagnostic_format(&error, "main.zy", NULL, 0);
     int total = zy_diagnostic_format_source(&error, "main.zy", "abcd map", full, sizeof(full));
@@ -109,7 +111,7 @@ static bool test_diagnostic_boundaries(void)
     CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd", partial, sizeof(partial)) > plain);
     CHECK(strstr(partial, "\nabcd\n    ^") != NULL);
     CHECK(zy_diagnostic_format_source(&error, "main.zy", "abcd", NULL, 1) == -1);
-    zy_error_set(&error, ZY_ERROR_CANCELLED, ZY_PHASE_RUNTIME, (ZySourceSpan){0}, NULL);
+    zy_error_set(&error, ZY_ERROR_CANCELLED, ZY_PHASE_RUNTIME, (ZyDiagnosticSpan){0}, NULL);
     CHECK(zy_diagnostic_format_source(&error, NULL, "ignored", partial, sizeof(partial)) > 0);
     CHECK(strcmp(partial, "runtime error [cancelled]: ") == 0);
     CHECK(zy_error_fault_name((ZyErrorCode)999) == NULL);
@@ -239,7 +241,7 @@ static bool create(void *context, const ZyClassDeclaration *decl, ZyClass **out,
     }
     if (f->fail_create) {
         if (!f->silent_failure) {
-            zy_error_set(error, ZY_ERROR_MEMORY, ZY_PHASE_RUNTIME, (ZySourceSpan){0}, "allocation failed");
+            zy_error_set(error, ZY_ERROR_MEMORY, ZY_PHASE_RUNTIME, (ZyDiagnosticSpan){0}, "allocation failed");
         }
         return false;
     }
@@ -256,7 +258,7 @@ static bool after(void *context, const ZyClassDeclaration *decl, ZyClass *create
     f->stage = 3;
     created->marker = 42;
     if (f->fail_after) {
-        zy_error_set(error, ZY_ERROR_METACLASS, ZY_PHASE_RUNTIME, (ZySourceSpan){0}, "finalize failed");
+        zy_error_set(error, ZY_ERROR_METACLASS, ZY_PHASE_RUNTIME, (ZyDiagnosticSpan){0}, "finalize failed");
         return false;
     }
     if (f->after_reports_error) {
@@ -405,6 +407,51 @@ static bool test_factory_boundaries(void)
     return true;
 }
 
+static bool test_value_status(void)
+{
+    static const struct {
+        ZyValueStatus status;
+        ZyErrorCode code;
+        const char *fault;
+    } cases[] = {
+        {ZY_VAL_OVERFLOW, ZY_ERROR_OVERFLOW, "OverflowError"},
+        {ZY_VAL_ZERO_DIVIDE, ZY_ERROR_ZERO_DIVISION, "ZeroDivisionError"},
+        {ZY_VAL_BAD_SHIFT, ZY_ERROR_VALUE, "ValueError"},
+        {ZY_VAL_BAD_VALUE, ZY_ERROR_VALUE, "ValueError"},
+        {ZY_VAL_BAD_TEXT, ZY_ERROR_VALUE, "ValueError"},
+        {ZY_VAL_BAD_TYPE, ZY_ERROR_TYPE, "TypeError"},
+        {ZY_VAL_UNHASHABLE, ZY_ERROR_TYPE, "TypeError"},
+        {ZY_VAL_TOO_DEEP, ZY_ERROR_RECURSION, "RecursionError"},
+        {ZY_VAL_OOM, ZY_ERROR_MEMORY, "MemoryError"},
+        {ZY_VAL_UNSUPPORTED, ZY_ERROR_INTERNAL, NULL},
+        {(ZyValueStatus)999, ZY_ERROR_INTERNAL, NULL}
+    };
+    ZyError error = {0};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        CHECK(zy_error_from_value_status(cases[i].status, position, &error) == cases[i].code);
+        CHECK(zy_error_present(&error) && error.code == cases[i].code);
+        CHECK(error.phase == ZY_PHASE_RUNTIME && error.message[0] != '\0');
+        CHECK(error.span.source_id == position.source_id &&
+              error.span.start_byte == position.start_byte &&
+              error.span.end_byte == position.end_byte &&
+              error.span.line == position.line &&
+              error.span.column == position.column &&
+              error.span.end_line == position.end_line &&
+              error.span.end_column == position.end_column);
+        const char *fault = zy_error_fault_name(error.code);
+        if (cases[i].fault != NULL) {
+            CHECK(fault != NULL && strcmp(fault, cases[i].fault) == 0);
+        } else {
+            CHECK(fault == NULL);
+        }
+        CHECK(zy_error_from_value_status(cases[i].status, position, NULL) == cases[i].code);
+        CHECK(zy_error_from_value_status(ZY_VAL_OK, position, &error) == ZY_ERROR_NONE);
+        CHECK(!zy_error_present(&error) && error.message[0] == '\0');
+    }
+    CHECK(zy_error_from_value_status(ZY_VAL_OK, position, NULL) == ZY_ERROR_NONE);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     static const struct {
@@ -416,7 +463,8 @@ int main(int argc, char **argv)
         {"types", test_types},
         {"type_boundaries", test_type_boundaries},
         {"factory", test_factory},
-        {"factory_boundaries", test_factory_boundaries}
+        {"factory_boundaries", test_factory_boundaries},
+        {"value_status", test_value_status}
     };
     unsigned count = 0;
     bool all_passed = true;

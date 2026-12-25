@@ -17,8 +17,9 @@ cmake --build modules/metaclasses/build --config Debug
 ctest --test-dir modules/metaclasses/build -C Debug --output-on-failure
 ```
 
-CTest registers six independently runnable suites: diagnostic,
-diagnostic_boundaries, types, type_boundaries, factory, and factory_boundaries.
+CTest registers ten independently runnable suites: diagnostic,
+diagnostic_boundaries, types, type_boundaries, factory, factory_boundaries,
+value_status, fault_create, fault_trigger, and fault_value.
 Run only a specific group with:
 
 ```sh
@@ -31,15 +32,17 @@ Static contract checks (Python standard library; no C compiler required):
 python -B -m unittest discover -s modules/metaclasses/tests -p "test_contracts.py" -v
 ```
 
-These four checks compare the specification, API enum/name mappings and
+These six checks compare the specification, API enum/name mappings and
 CTest registration. They do not execute C code or replace CTest.
 
 Alternatively, with GCC or Clang available as `cc`:
 
 ```sh
 mkdir -p modules/metaclasses/build
-cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include modules/metaclasses/src/diagnostic.c modules/metaclasses/src/type_protocol.c modules/metaclasses/src/class_factory.c modules/metaclasses/tests/test_metaclasses.c -o modules/metaclasses/build/zyron_metaclasses_tests
+cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/diagnostic.c modules/metaclasses/src/type_protocol.c modules/metaclasses/src/class_factory.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/tests/test_metaclasses.c -o modules/metaclasses/build/zyron_metaclasses_tests
 ./modules/metaclasses/build/zyron_metaclasses_tests
+cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/src/fault.c modules/metaclasses/tests/fixtures/mock_runtime.c modules/metaclasses/tests/test_fault.c -o modules/metaclasses/build/zyron_fault_tests
+./modules/metaclasses/build/zyron_fault_tests
 ```
 
 The standalone CMake project can later be added to the team build by Nozim;
@@ -50,14 +53,17 @@ created or changed by this feature.
 
 ### 1. Diagnostics and errors (`zyron/diagnostic.h`)
 
-- `ZySourceSpan`: source-manager ID, byte range `[start_byte, end_byte)`,
+- `ZyDiagnosticSpan`: source-manager ID, byte range `[start_byte, end_byte)`,
   and one-based start/end line and column. Source ID zero denotes unknown.
   Columns count Unicode code points (not bytes or terminal display cells).
+  Renamed from the prototype ZySourceSpan to avoid a conflicting definition
+  with the shared Lexer/AST ZySourceSpan in include/zyron/source_span.h.
+  VM/Compiler must resolve shared byte spans to diagnostic coordinates.
 - `ZyError`: code, originating stage, source span and an owned, fixed-capacity
   UTF-8 message. Long messages are explicitly marked truncated. No allocation
   is required, so an allocation failure can be reported using this carrier.
 - `zy_error_set`, `zy_error_clear`, `zy_error_present`: create, reset and
-  inspect an error. Internal codes map to the 16 selected public fault names via `zy_error_fault_name`; internal-only codes return NULL. Success is distinct from failure, and iterator DONE is not an error.
+  inspect an error. Internal codes map to the 18 public fault names via `zy_error_fault_name`; internal-only codes return NULL. Success is distinct from failure, and iterator DONE is not an error.
 - `zy_diagnostic_format`: writes a plain diagnostic to a caller-owned buffer and
   returns its required length (excluding NUL); no source manager or IO is embedded.
 - `zy_diagnostic_format_source` adds the supplied source line and a caret
@@ -73,7 +79,41 @@ main.zy:3:5: semantic error [class]: invalid class declaration
 
 The source manager supplies the file name at formatting time. Runtime errors
 can be caught/unwound by the VM later; `attempt`, `rescue`, `ensure`, `trigger`,
-stack traces, and conversion to the shared `fault` value are not implemented here.
+and stack traces belong to the compiler/VM. Conversion to a shared fault
+value is implemented; see [FAULT_API.md](FAULT_API.md).
+
+### Value status adapter
+
+The authoritative contract is Yahyo's [VALUE_API.md, section 4](https://github.com/Zaynab09/Our_Language/blob/a025641b323f95cdca3fba5da73979317a3ddc6c/docs/VALUE_API.md#ошибки), approved on 2026-12-25.
+The shared enum is in `include/zyron/value.h` (commit 7130bef3165f4b4519ae9db78cd4d45a8a410aed).
+`zy_error_from_value_status(status, span, error)` returns the internal
+ZyErrorCode and fills an optional caller-owned error without allocation.
+OK clears any stale error; other statuses preserve the supplied span and
+report a runtime diagnostic.
+
+| Value status | Public fault |
+| --- | --- |
+| ZY_VAL_OK | None (success) |
+| ZY_VAL_OVERFLOW | OverflowError |
+| ZY_VAL_ZERO_DIVIDE | ZeroDivisionError |
+| ZY_VAL_BAD_SHIFT | ValueError |
+| ZY_VAL_BAD_VALUE | ValueError |
+| ZY_VAL_BAD_TEXT | ValueError |
+| ZY_VAL_BAD_TYPE | TypeError |
+| ZY_VAL_UNHASHABLE | TypeError |
+| ZY_VAL_TOO_DEEP | RecursionError |
+| ZY_VAL_OOM | MemoryError |
+| ZY_VAL_UNSUPPORTED | Internal integration error, no public fault |
+| Unknown status | Internal error, no public fault |
+
+Production builds use the actual shared header via ZYRON_VALUE_INCLUDE_DIR
+(default: repository include directory). If it is missing, standalone CTest
+builds the adapter using the minimal test-only Value API fixture from the verified
+upstream header; the production library does not use that fixture.
+The fault adapter allocates a shared GC leaf for each public error. The VM
+is responsible for rooting it while unwinding and handling internal failures
+separately. See [FAULT_API.md](FAULT_API.md) for the handoff and remaining
+integration checks.
 
 ### 2. Type protocol (`zyron/type_protocol.h`)
 
@@ -135,10 +175,12 @@ inheritance, MRO, descriptors and allocation. Selected syntax is `blueprint User
 ## Test coverage and remaining work
 
 `tests/test_metaclasses.c` checks span preservation, message ownership and
-truncation, diagnostic formatting, all 21 type names, all 16 public fault names, source-line carets, known mismatch, deferred
+truncation, diagnostic formatting, all 21 type names, all 18 public fault names, source-line carets, known mismatch, deferred
 checks and delegated class ancestry; plain class creation, hook order, invalid
 declarations (including multiple bases), hook rejection, backend failure and rollback after finalization
-failure. The only concrete `ZyClass` definition is a test double.
+failure. The only concrete `ZyClass` definition is a test double. Fault tests use a
+separate mock heap (not a real GC) and exercise creation, trigger and status
+conversion, including deterministic allocation failure.
 
 These are native module tests. Actual `blueprint` and `attempt/rescue/ensure`
 examples from the language specification must become integration tests when the

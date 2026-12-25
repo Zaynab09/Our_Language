@@ -37,17 +37,25 @@ python -B -m unittest discover -s modules/metaclasses/tests -p "test_contracts.p
 These eight checks compare the specification, API enum/name mappings and
 CTest registration. They do not execute C code or replace CTest.
 
-Alternatively, with GCC or Clang available as `cc`:
+### Native tests without Docker or CMake
+
+With Python 3 and a C17 GCC/Clang compiler (including Windhawk's bundled
+Clang on Windows), run all 19 standalone suites from the repository root:
 
 ```sh
-mkdir -p modules/metaclasses/build
-cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/diagnostic.c modules/metaclasses/src/type_protocol.c modules/metaclasses/src/class_factory.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/tests/test_metaclasses.c -o modules/metaclasses/build/zyron_metaclasses_tests
-./modules/metaclasses/build/zyron_metaclasses_tests
-cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/src/fault.c modules/metaclasses/tests/fixtures/mock_runtime.c modules/metaclasses/tests/test_fault.c -o modules/metaclasses/build/zyron_fault_tests
-./modules/metaclasses/build/zyron_fault_tests
-cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/type_protocol.c modules/metaclasses/src/type_adapter.c modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/tests/fixtures/mock_type.c modules/metaclasses/tests/test_type_adapter.c -o modules/metaclasses/build/zyron_type_adapter_tests
-./modules/metaclasses/build/zyron_type_adapter_tests
+python -B modules/metaclasses/tests/run_native.py --werror
+python -B modules/metaclasses/tests/run_native.py --release --werror
 ```
+
+The script compiles the four test executables in a temporary directory,
+reads the default suite registrations from CMakeLists.txt, runs each suite
+individually, and returns a nonzero exit code on failure. Use `--cc` to
+choose a compiler and `--target` for an optional Clang target triple.
+
+Verified 2026-12-25: Windows x64, Clang 20.1.3 (Windhawk), C17,
+19/19 suites passed in both Debug (-O0) and Release (-O2), with -Werror.
+This is a direct native run, not an invocation of CTest. Shared runtime
+integration tests with real Value, classes, GC and VM are not covered.
 
 The standalone CMake project can later be added to the team build by Nozim;
 no root build file, compiler instructions, runtime type layout or VM has been
@@ -196,5 +204,5 @@ conversion, including deterministic allocation failure.
 
 These are native module tests. Actual `blueprint` and `attempt/rescue/ensure`
 examples from the language specification must become integration tests when the
-parser, class model, compiler and VM exist. Until the team confirms the API and
-the tests have actually been run, the feature must not be marked verified.
+parser, class model, compiler and VM are connected. The standalone tests
+are verified; the full language integration is not yet verified.

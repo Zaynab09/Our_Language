@@ -5,6 +5,8 @@
 
 #include <stddef.h>
 
+/* CHECK_TYPE stores these numbers in .zybc files: keep them and add new types
+ * at the end. */
 typedef enum {
     ZY_TYPE_DYNAMIC, /* also: no annotation, or type unknown to the analyzer */
     ZY_TYPE_NIL, ZY_TYPE_WHOLE, ZY_TYPE_REAL, ZY_TYPE_LOGIC, ZY_TYPE_TEXT,

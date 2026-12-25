@@ -11,6 +11,15 @@ static ZyValueStatus store(ZyType annotation, ZyValue value, ZyValue *out)
 
 void test_type(void)
 {
+    /* These numbers are stored in .zybc files. */
+    static const char *const wire[] = {
+        "dynamic", "nil", "whole", "real", "logic", "text", "rune", "octet",
+        "list", "tuple", "map", "set", "vector", "span", "callable", "instance",
+        "iterator", "stream", "module", "fault", "task",
+    };
+    for (size_t i = 0; i < sizeof wire / sizeof *wire; i++) {
+        CHECK(strcmp(zy_type_name((ZyType)i), wire[i]) == 0);
+    }
     for (int i = ZY_TYPE_DYNAMIC; i <= ZY_TYPE_TASK; i++) {
         ZyType found;
         const char *name = zy_type_name((ZyType)i);

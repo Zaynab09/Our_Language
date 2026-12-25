@@ -48,7 +48,15 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
     case ZY_BC_LOAD_GLOBAL:
         return arg < module->chunks[0].fn.local_count;
     case ZY_BC_LOAD_FUNC:
-        return arg > 0 && arg < module->chunk_count;
+        if (arg == 0 || arg >= module->chunk_count) return false;
+        return (index != 0 || !module->chunks[arg].capture_count) &&
+               module->chunks[arg].parent_locals <= locals &&
+               module->chunks[arg].parent_captures <= module->chunks[index].capture_count;
+    case ZY_BC_LOAD_CAPTURE:
+        return arg < module->chunks[index].capture_count;
+    case ZY_BC_CAPTURE_LOCAL:
+    case ZY_BC_CAPTURE_OUTER:
+        return false; /* descriptors cannot appear within executable code */
     case ZY_BC_IMPORT:
     case ZY_BC_GET_ATTR:
     case ZY_BC_SET_ATTR:
@@ -75,6 +83,27 @@ static bool invalid(const ZyChunk *chunk, size_t ip, ZyExecError *error, const c
     return zy_exec_error(error, ip, "BytecodeError: %s at %.100s+%zu", why, chunk->fn.name, ip);
 }
 
+/* Decode all signatures first. Even a forward LOAD_FUNC can then validate
+ * the child's capture sources in constant time, including in dead code. */
+static bool signature(ZyChunk *chunk, size_t index, ZyExecError *error)
+{
+    chunk->capture_count = chunk->parent_locals = chunk->parent_captures = 0;
+    chunk->entry = 0;
+    ZyInstruction ins;
+    while (zy_decode(chunk, chunk->entry, &ins) &&
+           (ins.op == ZY_BC_CAPTURE_LOCAL || ins.op == ZY_BC_CAPTURE_OUTER)) {
+        if (!index || ins.argument >= ZY_EXEC_MAX_SLOTS ||
+            chunk->capture_count >= ZY_EXEC_MAX_SLOTS)
+            return invalid(chunk, chunk->entry, error, "invalid capture descriptor");
+        size_t *need = ins.op == ZY_BC_CAPTURE_LOCAL ? &chunk->parent_locals
+                                                     : &chunk->parent_captures;
+        if (*need <= ins.argument) *need = ins.argument + 1;
+        chunk->capture_count++;
+        chunk->entry = ins.next;
+    }
+    return chunk->entry < chunk->size || invalid(chunk, chunk->entry, error, "missing body");
+}
+
 /* During the structural pass a zero marks an operand byte and UINT32_MAX
  * marks an instruction start. Check all code, even after an early RETURN. */
 static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
@@ -83,7 +112,7 @@ static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
     ZyChunk *chunk = &module->chunks[index];
     chunk->rescue_count = 0;
     ZyInstruction ins;
-    for (size_t ip = 0; ip < chunk->size; ip = ins.next) {
+    for (size_t ip = chunk->entry; ip < chunk->size; ip = ins.next) {
         if (!zy_decode(chunk, ip, &ins)) {
             return invalid(chunk, ip, error, "unknown opcode or truncated operand");
         }
@@ -113,7 +142,7 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
     size_t count = 0;
     /* The VM builds handlers from the whole chunk. Even if an ATTEMPT is
      * skipped, its rescue target must be safe with one Fault on the stack. */
-    for (size_t ip = 0; ip < chunk->size;) {
+    for (size_t ip = chunk->entry; ip < chunk->size;) {
         ZyInstruction ins;
         zy_decode(chunk, ip, &ins);
         if ((ins.op == ZY_BC_JUMP || ins.op == ZY_BC_JUMP_IF_FALSE || ins.op == ZY_BC_ATTEMPT) &&
@@ -123,7 +152,7 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
         if (ins.op == ZY_BC_ATTEMPT) pending[count++] = (Path){ins.argument, 1};
         ip = ins.next;
     }
-    pending[count++] = (Path){0, 0};
+    pending[count++] = (Path){(uint32_t)chunk->entry, 0};
     chunk->max_stack = 0;
     while (count) {
         Path path = pending[--count];
@@ -183,6 +212,10 @@ bool zy_validate(ZyBytecode *module, ZyExecError *error)
             return zy_exec_error(error, 0, "BytecodeError: invalid chunk %zu", i);
         }
         remaining -= chunk->size;
+        if (!signature(chunk, i, error)) return false;
+    }
+    for (size_t i = 0; i < module->chunk_count; i++) {
+        ZyChunk *chunk = &module->chunks[i];
         uint32_t *depths = calloc(chunk->size, sizeof *depths);
         if (!depths) return zy_exec_error(error, 0, "MemoryError: instruction map");
         size_t branches = 0;

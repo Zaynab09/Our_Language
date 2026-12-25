@@ -49,6 +49,28 @@ expect_output 30 run "$tmp/assign.zy"
 "$zyron" compile "$tmp/assign.zy"
 expect_output 30 exec "$tmp/assign.zybc"
 
+# Capture an outer cell through a function which does not itself read it.
+cat > "$tmp/closure.zy" <<'ZY'
+func make(prefix):
+    func inner(extra):
+        func format(text):
+            give prefix + extra + text
+        give format
+    prefix = prefix + "!"
+    give inner
+first = make("A")("-")
+second = make("B")("+")
+show(first("one"), second("two"))
+ZY
+expect_output 'A!-one B!+two' run "$tmp/closure.zy"
+"$zyron" compile "$tmp/closure.zy"
+rm "$tmp/closure.zy"
+expect_output 'A!-one B!+two' exec "$tmp/closure.zybc"
+"$zyron" disasm "$tmp/closure.zybc" > "$tmp/closure.asm"
+for opcode in CAPTURE_LOCAL CAPTURE_OUTER LOAD_CAPTURE; do
+    grep -Fq "$opcode" "$tmp/closure.asm"
+done
+
 # An inherited hook sets a class attribute. A failing hook preserves the
 # original binding and transfers control to the declaration's rescue.
 cat > "$tmp/meta.zy" <<'ZY'

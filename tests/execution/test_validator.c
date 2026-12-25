@@ -141,6 +141,20 @@ int main(void)
     CHECK(&m, 1, false, ZY_BC_HALT);
     CHECK(&m, 1, false, ZY_BC_RETURN);
     CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_LOAD_CAPTURE, 0, 0, 0, 0, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0);
+    CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0, ZY_BC_JUMP, 0, 0, 0, 0);
+    CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0, ZY_BC_RETURN);
+    CHECK(&m, 1, true, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0,
+          ZY_BC_LOAD_CAPTURE, 0, 0, 0, 0, ZY_BC_RETURN);
+    /* A capture that has no parent local or enclosing cell is rejected
+     * even if the instruction that creates it is unreachable. */
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_LOAD_FUNC, 1, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, true, ZY_BC_HALT);
+    CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 2, 0, 0, 0,
+          ZY_BC_LOAD_FUNC, 1, 0, 0, 0, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_CAPTURE_OUTER, 1, 0, 0, 0,
+          ZY_BC_LOAD_FUNC, 1, 0, 0, 0, ZY_BC_RETURN);
     zy_heap_destroy(m.heap);
     return 0;
 }

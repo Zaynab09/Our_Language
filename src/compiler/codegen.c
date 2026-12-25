@@ -177,7 +177,7 @@ static bool load_name(Compiler *c, ZySourceSpan span)
         return zy_exec_error(c->error, span.begin, "CompileError: unsupported builtin %.80s",
                              c->semantic->name);
     case ZY_NAME_CAPTURE:
-        return zy_exec_error(c->error, span.begin, "CompileError: captured local");
+        return emit(c, ZY_BC_LOAD_CAPTURE, (size_t)ref.index);
     case ZY_NAME_NO_MEMORY:
         return zy_exec_error(c->error, span.begin, "MemoryError: resolving name");
     default:
@@ -557,9 +557,9 @@ static bool compile_chunk(Compiler *c, size_t index)
 {
     const ZySemanticFunction *fn = &c->semantic->functions[index];
     const ZyAstSpec *spec = zy_ast_view(fn->node);
-    if (fn->is_stream || fn->scope->capture_count) {
+    if (fn->is_stream) {
         return zy_exec_error(c->error, spec->span.begin,
-                             "CompileError: streams and captured locals are not supported yet");
+                             "CompileError: streams are not supported yet");
     }
     c->function = fn;
     c->chunk = &c->module->chunks[index];
@@ -575,6 +575,11 @@ static bool compile_chunk(Compiler *c, size_t index)
     copy[length] = '\0';
     c->chunk->fn = (ZyFunction){.name = copy, .arity = fn->arity, .local_count = fn->scope->count};
     if (!index) return generate(c, fn->node) && emit(c, ZY_BC_HALT, 0);
+    for (size_t i = 0; i < fn->scope->capture_count; i++) {
+        ZyCapture capture = fn->scope->captures[i];
+        if (!emit(c, capture.from_local ? ZY_BC_CAPTURE_LOCAL : ZY_BC_CAPTURE_OUTER,
+                  (size_t)capture.index)) return false;
+    }
     /* CALL leaves the arguments in local slots. Check all of them before
      * the first statement, even when the body never reads a parameter. */
     for (size_t slot = 0; slot < fn->arity; slot++) {

@@ -217,8 +217,16 @@ int main(void)
     compile_error("show(9223372036854775808)\n", "out of range");
     compile_error("show(1 + )\n", "SyntaxError");
     compile_error("show(\"oops)\n", "LexicalError");
-    compile_error("func outer(a):\n    func inner():\n        give a\n    give inner\n",
-                  "captured");
+    example("func outer(a):\n    func inner():\n        give a\n    give inner\n"
+            "show(outer(42)(), outer(nil)())\n", "42 nil\n");
+    example("func build():\n    func fact(n):\n        when n == 0:\n            give 1\n"
+            "        give n * fact(n - 1)\n    give fact\nshow(build()(5))\n", "120\n");
+    example("func outer():\n    x = 1\n    func left():\n        give x\n"
+            "    func right():\n        give x\n    x = 2\n    show(left(), right(), x)\n"
+            "    func shadow():\n        x = 3\n        give x\n    show(shadow(), x)\n"
+            "outer()\n", "2 2 2\n3 2\n");
+    runtime_error("func outer():\n    func read():\n        give x\n    give read\n"
+                  "    x = nil\nshow(outer()())\n", "uninitialized");
     runtime_error("show(x)\nx = nil\n", "uninitialized");
     runtime_error("func f(a):\n    give a\nf()\n", "expects 1");
     runtime_error("x = 42\nx()\n", "not callable");

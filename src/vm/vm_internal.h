@@ -13,7 +13,8 @@ typedef struct {
     ZyCallStack calls;
     ZyValue *stack;
     size_t top, capacity;
-    bool initialized[ZY_EXEC_MAX_SLOTS]; /* nil is an initialized value */
+    ZyGcObject *unset; /* internal marker, distinct from a captured nil */
+    ZyCapture **captures; /* per-run descriptors decoded from function prefixes */
     ZyGcObject *show;
     ZyGcObject *imports[ZY_EXEC_MAX_MODULES];
     ZyImport import_module;

@@ -14,6 +14,7 @@ static const ZyFunction builtin_show = {.name = "show"};
 static void trace_stack(const void *source, ZyVisit visit, void *context)
 {
     const VM *vm = source;
+    if (vm->unset) visit(vm->unset, context);
     if (vm->show) visit(vm->show, context);
     if (vm->fault.tag == ZY_VALUE_OBJECT) visit(vm->fault.as.object, context);
     for (size_t i = 0; i < ZY_EXEC_MAX_MODULES; i++) {
@@ -105,10 +106,50 @@ static bool enter(VM *vm, const ZyChunk *chunk, size_t argc)
     case ZY_CALL_OK:
         break;
     }
-    for (size_t i = 0; i < fn->local_count; i++) {
-        vm->initialized[base + i] = i < argc;
-        if (i >= argc) vm->stack[base + i] = zy_nil();
+    zy_call_current(&vm->calls)->ip = chunk->entry;
+    for (size_t i = argc; i < fn->local_count; i++)
+        vm->stack[base + i] = zy_from_object(vm->unset);
+    return true;
+}
+
+/* Only the first closure over a local needs to box it. Future reads and
+ * assignments, including a recursive function's own STORE, use this cell. */
+static bool boxed(const VM *vm, ZyValue value)
+{
+    return value.tag == ZY_VALUE_OBJECT && value.as.object != vm->unset &&
+           zy_object_kind(value) == ZY_OBJ_CELL;
+}
+
+static ZyValue *binding(VM *vm, ZyValue *slot)
+{
+    if (!boxed(vm, *slot)) return slot;
+    ZyCell *cell = zy_gc_data(slot->as.object);
+    return &cell->value;
+}
+
+static const ZyClosure *current_closure(const VM *vm, const ZyCallFrame *frame)
+{
+    return zy_gc_data(vm->stack[frame->base - 1].as.object);
+}
+
+static bool load_function(VM *vm, const ZyCallFrame *frame, size_t index)
+{
+    const ZyChunk *child = &vm->chunks[index];
+    ZyValue *locals = vm->stack + frame->base;
+    const ZyCapture *captures = vm->captures ? vm->captures[index] : NULL;
+    for (size_t i = 0; i < child->capture_count; i++) {
+        if (!captures[i].from_local) continue;
+        ZyValue *slot = &locals[captures[i].index];
+        if (boxed(vm, *slot)) continue;
+        ZyGcObject *cell = zy_cell_new(vm->module->heap, *slot);
+        if (!cell) return value_error(vm, ZY_VAL_OOM);
+        *slot = zy_from_object(cell);
     }
+    const ZyClosure *parent = child->parent_captures ? current_closure(vm, frame) : NULL;
+    ZyGcObject *object = zy_closure_new(vm->module->heap, &child->fn, captures,
+                                        child->capture_count, locals, parent);
+    if (!object) return value_error(vm, ZY_VAL_OOM);
+    vm->stack[vm->top++] = zy_from_object(object);
     return true;
 }
 
@@ -204,32 +245,38 @@ static bool execute(VM *vm, size_t first)
             break;
         }
         case ZY_BC_LOAD:
+        case ZY_BC_LOAD_CAPTURE:
         case ZY_BC_LOAD_GLOBAL: {
-            size_t slot = (ins.op == ZY_BC_LOAD ? frame->base : vm->calls.frames[0].base) + arg;
-            if (!vm->initialized[slot]) {
+            ZyValue value;
+            if (ins.op == ZY_BC_LOAD_CAPTURE) {
+                const ZyClosure *closure = current_closure(vm, frame);
+                const ZyCell *cell = zy_gc_data(closure->cells[arg]);
+                value = cell->value;
+            } else {
+                size_t base = ins.op == ZY_BC_LOAD ? frame->base : vm->calls.frames[0].base;
+                value = *binding(vm, &vm->stack[base + arg]);
+            }
+            if (value.tag == ZY_VALUE_OBJECT && value.as.object == vm->unset) {
                 return zy_vm_error(vm, ZY_ERROR_NAME, "uninitialized slot %zu in %.100s",
                                    arg, frame->function->name);
             }
-            vm->stack[vm->top++] = vm->stack[slot];
+            vm->stack[vm->top++] = value;
             break;
         }
         case ZY_BC_STORE: {
             size_t slot = frame->base + arg;
-            vm->stack[slot] = vm->stack[--vm->top];
-            vm->initialized[slot] = true;
+            *binding(vm, &vm->stack[slot]) = vm->stack[--vm->top];
             break;
         }
         case ZY_BC_LOAD_FUNC:
-        case ZY_BC_LOAD_SHOW: {
-            bool show = ins.op == ZY_BC_LOAD_SHOW;
-            const ZyFunction *fn = show ? &builtin_show : &vm->chunks[arg].fn;
-            ZyGcObject *object = show ? vm->show : NULL;
-            if (!object) object = zy_closure_new(module->heap, fn, NULL, 0, NULL, NULL);
-            if (!object) return value_error(vm, ZY_VAL_OOM);
-            if (show) vm->show = object;
-            vm->stack[vm->top++] = zy_from_object(object);
+            if (!load_function(vm, frame, arg)) return false;
             break;
-        }
+        case ZY_BC_LOAD_SHOW:
+            if (!vm->show)
+                vm->show = zy_closure_new(module->heap, &builtin_show, NULL, 0, NULL, NULL);
+            if (!vm->show) return value_error(vm, ZY_VAL_OOM);
+            vm->stack[vm->top++] = zy_from_object(vm->show);
+            break;
         case ZY_BC_IMPORT: {
             const char *name = zy_text_view(module->constants[arg])->bytes;
             if (!vm->import_module) {
@@ -357,8 +404,24 @@ bool zy_vm_hook(VM *vm, ZyValue method, ZyValue receiver, ZyValue argument)
 static bool prepare_frames(VM *vm)
 {
     ZyBytecode *module = vm->module;
+    vm->unset = zy_cell_new(module->heap, zy_nil());
+    if (!vm->unset) return zy_exec_error(vm->error, 0, "MemoryError: local sentinel");
     size_t count = 0;
-    for (size_t i = 0; i < module->chunk_count; i++) count += module->chunks[i].rescue_count;
+    for (size_t i = 0; i < module->chunk_count; i++) {
+        const ZyChunk *chunk = &module->chunks[i];
+        count += chunk->rescue_count;
+        if (!chunk->capture_count) continue;
+        if (!vm->captures) vm->captures = calloc(module->chunk_count, sizeof *vm->captures);
+        if (!vm->captures || !(vm->captures[i] = malloc(chunk->capture_count * sizeof(ZyCapture))))
+            return zy_exec_error(vm->error, 0, "MemoryError: closure descriptors");
+        size_t ip = 0;
+        for (size_t j = 0; j < chunk->capture_count; j++) {
+            ZyInstruction ins;
+            zy_decode(chunk, ip, &ins);
+            vm->captures[i][j] = (ZyCapture){(int)ins.argument, ins.op == ZY_BC_CAPTURE_LOCAL};
+            ip = ins.next;
+        }
+    }
     if (!count) {
         vm->chunks = module->chunks;
         return true;
@@ -410,6 +473,10 @@ bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
         ok = run_frames(vm, 0);
     }
     zy_gc_remove_root(module->heap, vm);
+    if (vm->captures) {
+        for (size_t i = 0; i < module->chunk_count; i++) free(vm->captures[i]);
+        free(vm->captures);
+    }
     if (vm->chunks != module->chunks) free(vm->chunks);
     free(vm->handlers);
     free(vm->stack);

@@ -30,6 +30,9 @@ typedef struct {
     size_t size, capacity;
     size_t max_stack; /* temporary slots, computed by the validator */
     size_t rescue_count; /* ATTEMPT instructions, computed by the validator */
+    /* Derived from the bytecode prefix, never borrowed from the compiler. */
+    size_t entry, capture_count;
+    size_t parent_locals, parent_captures; /* minimum slots required by LOAD_FUNC */
 } ZyChunk;
 
 typedef struct {

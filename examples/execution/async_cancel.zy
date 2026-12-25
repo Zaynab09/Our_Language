@@ -1,0 +1,20 @@
+async func tick():
+    give "done"
+
+async func worker():
+    attempt:
+        show("started")
+        await tick()
+        show("unreachable")
+    ensure:
+        show("cleanup", await tick())
+
+task_one = worker()
+await tick()
+show(cancel(task_one), cancel(task_one))
+attempt:
+    await task_one
+rescue:
+    show("cancelled")
+ensure:
+    show("finished")

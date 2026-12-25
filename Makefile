@@ -29,10 +29,10 @@ shared := $(team) $(value) src/lexer/lexer.c src/memory/allocator.c src/memory/a
           src/collections/span.c src/collections/table.c
 execution := src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c \
              src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c \
-             src/vm/vm.c src/vm/blueprint.c
+             src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c
 cli := src/cli/main.c src/cli/loader.c
 parser_test := $(DEPS)/tests/integration/test_parser_semantic.c
-units := test_execution test_file test_validator test_metaclasses
+units := test_execution test_file test_validator test_metaclasses test_async
 tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test)
 programs := $(addprefix $(BUILD)/,zyron test_parser_semantic $(units))
 objects = $(patsubst %.c,$(OBJ)/%.o,$(1))
@@ -48,6 +48,7 @@ test: $(programs)
 	$(BUILD)/test_file
 	$(BUILD)/test_validator
 	$(BUILD)/test_metaclasses
+	$(BUILD)/test_async
 	sh tests/execution/test_cli.sh $(BUILD)/zyron
 	sh tests/execution/test_programs.sh $(BUILD)/zyron
 	@echo "PASS  execution, bytecode, validator and CLI"
@@ -62,7 +63,7 @@ $(BUILD)/test_parser_semantic: $(call objects,$(shared) $(parser_test))
 $(programs):
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -lm -o $@
 
-$(DEPS)/.ready: tools/execution-deps.sh tools/execution-parser.patch
+$(DEPS)/.ready: tools/execution-deps.sh tools/execution-parser.patch tools/execution-async.patch
 	sh $<
 
 # Declare generated sources even when the checkout has no build directory yet.

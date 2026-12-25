@@ -1,0 +1,32 @@
+async func tick():
+    give "done"
+
+async func self_wait():
+    attempt:
+        await self_task
+    rescue:
+        show("cycle")
+    ensure:
+        show("self", await tick())
+
+async func not_started():
+    show("unreachable")
+
+attempt:
+    await 42
+rescue:
+    show("bad await")
+ensure:
+    show("invalid", await tick())
+
+self_task = self_wait()
+await self_task
+
+t = not_started()
+show(cancel(t), cancel(t))
+attempt:
+    await t
+rescue:
+    show("before start")
+ensure:
+    show("end")

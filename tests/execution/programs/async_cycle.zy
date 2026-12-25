@@ -1,0 +1,9 @@
+async func left():
+    give await second
+
+async func right():
+    give await first
+
+first = left()
+second = right()
+await first

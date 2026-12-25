@@ -1,0 +1,9 @@
+async func identity(x):
+    give x
+
+early = identity("ear" + "ly")
+show(await early)
+i = 0
+until i >= 1200:
+    i = await identity(i + 1)
+show(i, await early)

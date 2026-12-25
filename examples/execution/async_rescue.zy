@@ -1,0 +1,16 @@
+async func value(x):
+    give x
+async func fail():
+    trigger "original"
+async func work(x):
+    attempt:
+        show("value", 1 + await value(x))
+        give await fail()
+    rescue:
+        show("caught")
+        give await value(x + 2)
+    ensure:
+        show("finished", await value("ok"))
+result = work(40)
+show("starting")
+show("result", await result)

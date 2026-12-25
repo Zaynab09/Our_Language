@@ -213,6 +213,14 @@ int main(void)
     compile_error("func f():\n    attempt:\n        null\n    ensure:\n        give 1\n",
                   "cannot leave ensure");
     compile_error("attempt:\n    null\nshow(1)\n", "expected rescue or ensure");
+    compile_error("func f():\n    give await 1\n", "await outside async");
+    compile_error("async x = 1\n", "expected func after async");
+    compile_error("cancel()\n", "expects 1 argument");
+    runtime_error("cancel(42)\n", "TypeError");
+    runtime_error("async func f(x):\n    give x\nawait f()\n", "expects 1");
+    runtime_error("blueprint Meta:\n    async func before_create(this, name):\n"
+                  "        show(name)\nblueprint A(meta=Meta):\n    null\n", "TypeError");
+    example("func cancel(x):\n    give x + 1\nshow(cancel(1))\n", "2\n");
     compile_error("show(\"\\q\")\n", "unknown escape");
     compile_error("show(9223372036854775808)\n", "out of range");
     compile_error("show(1 + )\n", "SyntaxError");

@@ -23,7 +23,7 @@ list(PREPEND zy_execution_deps zyron_metaclasses zy_async_frame)
 zy_add_library(zy_execution
     SOURCES src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c
             src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c
-            src/vm/vm.c src/vm/blueprint.c
+            src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c
     LINK ${zy_execution_deps})
 
 if(ZYRON_SANITIZE)
@@ -35,6 +35,12 @@ if(BUILD_TESTING)
     zy_add_test(execution.file SOURCES tests/execution/test_file.c LINK zy_execution)
     zy_add_test(execution.validator SOURCES tests/execution/test_validator.c LINK zy_execution)
     zy_add_test(execution.metaclasses SOURCES tests/execution/test_metaclasses.c LINK zy_execution)
+    zy_add_test(execution.async SOURCES tests/execution/test_async.c LINK zy_execution)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        zy_add_test(execution.async_oom
+            SOURCES tests/execution/test_async_oom.c tests/support/alloc.c
+            INCLUDE tests LINK zy_execution WRAP malloc calloc realloc free)
+    endif()
 endif()
 
 # The prototype loader uses realpath and the CLI saves files via mkstemp.

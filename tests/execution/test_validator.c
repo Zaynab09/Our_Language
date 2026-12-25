@@ -91,6 +91,12 @@ int main(void)
     CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_POP, ZY_BC_HALT, ZY_BC_ATTEMPT, 1, 0, 0, 0,
           ZY_BC_HALT);
     CHECK(&m, 0, false, ZY_BC_TRIGGER);
+    CHECK(&m, 0, false, ZY_BC_ASYNC, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_AWAIT, ZY_BC_HALT);
+    CHECK(&m, 0, true, ZY_BC_LOAD_SHOW, ZY_BC_AWAIT, ZY_BC_POP, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_CANCEL, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_SOURCE, 5, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_SOURCE, 7, 0, 0, 0, ZY_BC_AWAIT, ZY_BC_HALT);
     CHECK(&m, 0, true, ZY_BC_LOAD_SHOW, ZY_BC_TRIGGER);
     assert(chunks[0].rescue_count == 0);
 
@@ -142,6 +148,10 @@ int main(void)
     CHECK(&m, 1, false, ZY_BC_RETURN);
     CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
     CHECK(&m, 1, false, ZY_BC_LOAD_CAPTURE, 0, 0, 0, 0, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_AWAIT, ZY_BC_RETURN);
+    CHECK(&m, 1, true, ZY_BC_ASYNC, ZY_BC_LOAD_SHOW, ZY_BC_AWAIT, ZY_BC_RETURN);
+    CHECK(&m, 1, false, ZY_BC_ASYNC, ZY_BC_JUMP, 0, 0, 0, 0);
+    CHECK(&m, 1, false, ZY_BC_ASYNC, ZY_BC_ASYNC, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
     CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0);
     CHECK(&m, 1, false, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0, ZY_BC_JUMP, 0, 0, 0, 0);
     CHECK(&m, 1, false, ZY_BC_LOAD_SHOW, ZY_BC_CAPTURE_LOCAL, 0, 0, 0, 0, ZY_BC_RETURN);

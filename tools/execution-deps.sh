@@ -25,6 +25,9 @@ extract iteration ffaf3c5c12b3bacf2581ce48ed25cb8722236f48 prototypes/parser
 git apply --directory="$stage/tree" tools/execution-parser.patch
 extract classes 9416ed0c8039b3286377d530bd9994f1d732f177 prototypes/ast prototypes/classes
 extract functions-closures 987f75ce86a6ebcba6bea8f5940f7fd528c15776 include src tests/integration/test_parser_semantic.c
+# Match the async prototype's function flag, prefix await and cancel builtin.
+# Apply only the temporary frontend bridge, never its experimental VM/ISA.
+git apply --directory="$stage/tree" tools/execution-async.patch
 extract metaclasses 606dceb468a122698ccaccd21542a060dfffdf96 modules/metaclasses/include modules/metaclasses/src
 extract async 7f1133b95b70651e6bb025e0e2f5818ad83e5777 prototypes/async/async.c prototypes/async/async.h \
     prototypes/async/async_frame.c prototypes/async/async_frame.h

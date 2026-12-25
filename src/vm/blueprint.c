@@ -33,7 +33,7 @@ static bool find_hook(HookContext *ctx, ZyClass *meta, const char *name,
     if (status == ZY_CLASS_NO_ATTRIBUTE) return true;
     if (status == ZY_CLASS_OK) {
         const ZyFunction *fn = method_function(ctx->vm, member.value);
-        if (!fn) status = ZY_CLASS_NOT_CALLABLE;
+        if (!fn || ((const ZyChunk *)fn)->is_async) status = ZY_CLASS_NOT_CALLABLE;
         else if (fn->arity != 2) status = ZY_CLASS_BAD_ARITY;
         else {
             *method = member.value;
@@ -102,28 +102,6 @@ static const char *namespace_name(ZyValue value)
     return name->bytes;
 }
 
-static bool class_location(const ZyValue *location, ZyMetaClassSpec *spec)
-{
-    for (size_t i = 0; i < 4; i++) {
-        if (location[i].tag != ZY_VALUE_WHOLE || location[i].as.whole < 0 ||
-            location[i].as.whole > UINT32_MAX) return false;
-    }
-    uint32_t start = (uint32_t)location[1].as.whole;
-    uint32_t line = (uint32_t)location[2].as.whole;
-    uint32_t column = (uint32_t)location[3].as.whole;
-    size_t length = strlen(spec->name);
-    if (start > ZY_EXEC_MAX_BYTES || length > ZY_EXEC_MAX_BYTES - start ||
-        !line || !column || line > start + 1 || column > start + 1) return false;
-    uint32_t end = column;
-    for (size_t i = 0; i < length; i++)
-        if (((unsigned char)spec->name[i] & 0xc0) != 0x80) end++;
-    spec->span = (ZyDiagnosticSpan){.source_id = (uint32_t)location[0].as.whole,
-                                    .start_byte = start, .end_byte = start + length,
-                                    .line = line, .column = column,
-                                    .end_line = line, .end_column = end};
-    return true;
-}
-
 bool zy_vm_blueprint(VM *vm, uint32_t argument)
 {
     size_t slot = vm->state.top - zy_class_operands(argument) - zy_opcodes[ZY_BC_BUILD_CLASS].pops;
@@ -132,7 +110,7 @@ bool zy_vm_blueprint(VM *vm, uint32_t argument)
     ZyMetaClassSpec spec = {.name = namespace_name(ctx.name),
                             .member_count = argument >> ZY_CLASS_SHIFT};
     if (!spec.name) return class_error(vm, ZY_CLASS_BAD_INPUT);
-    if (!class_location(&vm->state.stack[vm->state.top - 4], &spec))
+    if (!zy_vm_location(&vm->state.stack[vm->state.top - 4], spec.name, strlen(spec.name), &spec.span))
         return zy_exec_error(vm->error, vm->ip, "BytecodeError: invalid class location");
     if (argument & ZY_CLASS_BASE) {
         spec.base = zy_meta_class_view(vm->state.stack[next++]);

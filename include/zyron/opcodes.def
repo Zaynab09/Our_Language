@@ -54,3 +54,9 @@ ZY_OP(GET_ATTR,      0x44, 4, 1, 1)
 ZY_OP(SET_ATTR,      0x45, 4, 2, 0)
 ZY_OP(ATTEMPT,       0x46, 4, 0, 0)
 ZY_OP(TRIGGER,       0x47, 0, 1, 0)
+ZY_OP(CANCEL,        0x48, 0, 1, 1)
+/* 0x49 and 0x4a are reserved for the experimental stream operations. */
+ZY_OP(ASYNC,         0x4b, 0, 0, 0)
+ZY_OP(AWAIT,         0x4c, 0, 1, 1)
+/* File id, start byte, line, column. Width of the ASCII keyword in bytes. */
+ZY_OP(SOURCE,        0x4d, 4, 4, 0)

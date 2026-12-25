@@ -56,7 +56,16 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
         return arg < module->chunks[index].capture_count;
     case ZY_BC_CAPTURE_LOCAL:
     case ZY_BC_CAPTURE_OUTER:
+    case ZY_BC_ASYNC:
         return false; /* descriptors cannot appear within executable code */
+    case ZY_BC_AWAIT:
+        return !index || module->chunks[index].is_async;
+    case ZY_BC_SOURCE: {
+        const ZyChunk *chunk = &module->chunks[index];
+        return ins.next < chunk->size &&
+               ((chunk->code[ins.next] == ZY_BC_AWAIT && arg == 5) ||
+                (chunk->code[ins.next] == ZY_BC_TRIGGER && arg == 7));
+    }
     case ZY_BC_IMPORT:
     case ZY_BC_GET_ATTR:
     case ZY_BC_SET_ATTR:
@@ -101,6 +110,8 @@ static bool signature(ZyChunk *chunk, size_t index, ZyExecError *error)
         chunk->capture_count++;
         chunk->entry = ins.next;
     }
+    chunk->is_async = index && chunk->entry < chunk->size && chunk->code[chunk->entry] == ZY_BC_ASYNC;
+    if (chunk->is_async) chunk->entry++;
     return chunk->entry < chunk->size || invalid(chunk, chunk->entry, error, "missing body");
 }
 
@@ -111,6 +122,7 @@ static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
 {
     ZyChunk *chunk = &module->chunks[index];
     chunk->rescue_count = 0;
+    chunk->has_await = false;
     ZyInstruction ins;
     for (size_t ip = chunk->entry; ip < chunk->size; ip = ins.next) {
         if (!zy_decode(chunk, ip, &ins)) {
@@ -127,6 +139,7 @@ static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
         depths[ip] = UINT32_MAX;
         if (ins.op == ZY_BC_JUMP_IF_FALSE) (*branches)++;
         if (ins.op == ZY_BC_ATTEMPT) chunk->rescue_count++;
+        if (ins.op == ZY_BC_AWAIT) chunk->has_await = true;
     }
     return true;
 }

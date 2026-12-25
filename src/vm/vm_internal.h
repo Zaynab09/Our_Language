@@ -13,6 +13,8 @@ typedef struct {
     ZyHandler *handlers;
     ZyCallStack calls;
     ZyAsyncStack state; /* one live stack descriptor, also used by the scheduler */
+    struct ZyVmLoop *loop;
+    ZyValue *globals; /* shared even while the module's frame is suspended */
     ZyGcObject *unset; /* internal marker, distinct from a captured nil */
     ZyCapture **captures; /* per-run descriptors decoded from function prefixes */
     ZyGcObject *show;
@@ -28,6 +30,13 @@ typedef struct {
 } VM;
 
 bool zy_vm_raise(VM *vm, const ZyError *diagnostic);
+bool zy_vm_run_frames(VM *vm, size_t first, ZyValueStep *step);
+bool zy_vm_run_tasks(VM *vm);
+bool zy_vm_spawn(VM *vm);
+bool zy_vm_cancel(VM *vm);
+ZyValueStep zy_vm_await(VM *vm, ZyValue value, ZyDiagnosticSpan span);
+void zy_vm_trace_tasks(const VM *vm, ZyVisit visit, void *context);
+bool zy_vm_location(const ZyValue *location, const char *name, size_t length, ZyDiagnosticSpan *span);
 ZyAsyncRescueStatus zy_vm_dispatch(VM *vm, size_t first, ZySignal signal,
                                    ZyValue input, ZyDiagnosticSpan span);
 bool zy_vm_error(VM *vm, ZyErrorCode code, const char *format, ...);

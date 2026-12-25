@@ -1,0 +1,28 @@
+async func tick():
+    give "!"
+
+func make_meta(prefix):
+    blueprint Audit:
+        func before_create(this, name):
+            show(prefix, name)
+            when name == "Blocked":
+                trigger "closed"
+        func after_create(this, cls):
+            cls.ready = true
+    give Audit
+
+async func compile_classes():
+    meta_cls = make_meta("create" + await tick())
+    blueprint Base(meta=meta_cls):
+        null
+    attempt:
+        blueprint Blocked(Base):
+            null
+    rescue:
+        show("caught")
+    ensure:
+        show("after", await tick())
+    give Base
+
+built = await compile_classes()
+show(built.ready)

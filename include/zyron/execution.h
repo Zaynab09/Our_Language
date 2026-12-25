@@ -14,6 +14,7 @@
 #define ZY_EXEC_MAX_CONSTANTS 65536u
 #define ZY_EXEC_MAX_CHUNKS 4096u
 #define ZY_EXEC_MAX_MODULES 256u
+#define ZY_EXEC_MAX_TASKS 512u
 
 typedef struct {
     size_t offset;
@@ -33,6 +34,7 @@ typedef struct {
     /* Derived from the bytecode prefix, never borrowed from the compiler. */
     size_t entry, capture_count;
     size_t parent_locals, parent_captures; /* minimum slots required by LOAD_FUNC */
+    bool is_async, has_await;
 } ZyChunk;
 
 typedef struct {

@@ -1,7 +1,6 @@
 #include "zyron/execution.h"
 
 #include <assert.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -60,8 +59,11 @@ int main(void)
     assert(pool[base].tag == ZY_VALUE_NIL);
     assert(pool[base + 1].tag == ZY_VALUE_LOGIC && pool[base + 1].as.logic);
     assert(pool[base + 2].tag == ZY_VALUE_WHOLE && pool[base + 2].as.whole == INT64_MIN);
-    assert(pool[base + 3].tag == ZY_VALUE_REAL && pool[base + 3].as.real == 0 &&
-           signbit(pool[base + 3].as.real));
+    /* Check the exact binary64 sign bit without signbit macro narrowing
+     * the operand in some Windows headers. */
+    const double negative_zero = -0.0;
+    assert(pool[base + 3].tag == ZY_VALUE_REAL &&
+           !memcmp(&pool[base + 3].as.real, &negative_zero, sizeof negative_zero));
     const ZyText *text = zy_text_view(pool[base + 4]);
     assert(text->length == 3 && !memcmp(text->bytes, "a\0b", 3));
     file = tmpfile();

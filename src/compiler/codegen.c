@@ -355,7 +355,7 @@ static bool load_function(Compiler *c, const ZyAstNode *node)
 
 /* Track Unicode code-point columns as we advance through declarations.
  * Compilation of a nested function may revisit an earlier source offset. */
-static bool class_location(Compiler *c, ZySourceSpan name)
+static bool source_location(Compiler *c, ZySourceSpan name)
 {
     const unsigned char *src = (const unsigned char *)c->semantic->source;
     if (!c->line || c->cursor > name.begin) {
@@ -408,7 +408,7 @@ static bool blueprint(Compiler *c, const ZyAstSpec *spec)
     }
     size_t arg = (count << ZY_CLASS_SHIFT) | (bases.count ? ZY_CLASS_BASE : 0u) |
                  (meta ? ZY_CLASS_META : 0u);
-    return class_location(c, spec->as.blueprint.name) &&
+    return source_location(c, spec->as.blueprint.name) &&
            emit(c, ZY_BC_BUILD_CLASS, arg) && store_name(c, spec->as.blueprint.name, NULL);
 }
 
@@ -504,8 +504,16 @@ static bool generate(Compiler *c, const ZyAstNode *node)
     case ZY_AST_ATTEMPT:
         return attempt(c, spec);
     case ZY_AST_TRIGGER:
-        return generate(c, spec->as.single.expr) && emit(c, ZY_BC_TRIGGER, 0);
+        return generate(c, spec->as.single.expr) && source_location(c, spec->span) &&
+               emit(c, ZY_BC_SOURCE, 7) && emit(c, ZY_BC_TRIGGER, 0);
     case ZY_AST_UNARY:
+        if (matches(c, spec->as.unary.op, "await")) {
+            if (c->chunk != c->module->chunks && !zy_ast_view(c->function->node)->as.func.is_async)
+                return zy_exec_error(c->error, spec->span.begin,
+                                     "SyntaxError: await outside async function or module");
+            return generate(c, spec->as.unary.operand) && source_location(c, spec->as.unary.op) &&
+                   emit(c, ZY_BC_SOURCE, 5) && emit(c, ZY_BC_AWAIT, 0);
+        }
         if (is_min_whole(c, spec)) return constant(c, ZY_BC_LOAD_CONST, zy_whole(INT64_MIN));
         return generate(c, spec->as.unary.operand) && operation(c, spec->as.unary.op, 1);
     case ZY_AST_BINARY:
@@ -519,12 +527,20 @@ static bool generate(Compiler *c, const ZyAstNode *node)
         if (target->kind != ZY_AST_NAME) break;
         return store_name(c, target->span, spec->as.assign.value);
     }
-    case ZY_AST_CALL:
+    case ZY_AST_CALL: {
+        const ZyAstSpec *fn = zy_ast_view(spec->as.call.callee);
+        if (fn->kind == ZY_AST_NAME && matches(c, fn->span, "cancel") &&
+            zy_semantic_resolve(c->semantic, c->function->scope, fn->span).kind == ZY_NAME_BUILTIN) {
+            if (spec->as.call.args.count != 1)
+                return zy_exec_error(c->error, fn->span.begin, "CompileError: cancel expects 1 argument");
+            return generate(c, spec->as.call.args.items[0]) && emit(c, ZY_BC_CANCEL, 0);
+        }
         if (!generate(c, spec->as.call.callee)) return false;
         for (size_t i = 0; i < spec->as.call.args.count; i++) {
             if (!generate(c, spec->as.call.args.items[i])) return false;
         }
         return emit(c, ZY_BC_CALL, spec->as.call.args.count);
+    }
     case ZY_AST_FUNC:
         return load_function(c, node) && store_name(c, spec->as.func.name, NULL);
     case ZY_AST_GIVE:
@@ -580,6 +596,7 @@ static bool compile_chunk(Compiler *c, size_t index)
         if (!emit(c, capture.from_local ? ZY_BC_CAPTURE_LOCAL : ZY_BC_CAPTURE_OUTER,
                   (size_t)capture.index)) return false;
     }
+    if (spec->as.func.is_async && !emit(c, ZY_BC_ASYNC, 0)) return false;
     /* CALL leaves the arguments in local slots. Check all of them before
      * the first statement, even when the body never reads a parameter. */
     for (size_t slot = 0; slot < fn->arity; slot++) {

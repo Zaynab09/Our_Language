@@ -43,6 +43,7 @@ static void constant(FILE *out, ZyValue value)
     case ZY_VALUE_NIL: fputs("nil", out); break;
     case ZY_VALUE_LOGIC: fputs(value.as.logic ? "true" : "false", out); break;
     case ZY_VALUE_WHOLE: fprintf(out, "%" PRId64, value.as.whole); break;
+    case ZY_VALUE_OCTET: fprintf(out, "octet(%u)", (unsigned)value.as.octet); break;
     case ZY_VALUE_REAL: {
         char number[64];
         snprintf(number, sizeof number, "%.17g", value.as.real);
@@ -83,6 +84,8 @@ bool zy_disassemble(FILE *out, ZyBytecode *module, ZyExecError *error)
             } else if (ins.op == ZY_BC_LOAD_FUNC) {
                 fputs("  ; ", out);
                 function_name(out, &module->chunks[ins.argument].fn);
+            } else if (ins.op == ZY_BC_CHECK_TYPE) {
+                fprintf(out, "  ; %s", zy_type_name((ZyType)ins.argument));
             }
             if (fputc('\n', out) == EOF || ferror(out))
                 return zy_exec_error(error, ip, "IOError: cannot write disassembly");

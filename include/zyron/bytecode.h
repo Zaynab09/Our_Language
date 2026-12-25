@@ -23,6 +23,9 @@ typedef struct {
 
 extern const ZyOpcodeInfo zy_opcodes[256];
 
+/* Shared by literal conversion and runtime operations. */
+const char *zy_exec_value_message(ZyValueStatus status);
+
 typedef struct {
     ZyOpcode op;
     uint32_t argument;

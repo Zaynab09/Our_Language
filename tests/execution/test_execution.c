@@ -58,6 +58,86 @@ static void runtime_error(const char *source, const char *message)
     zy_bytecode_free(m);
 }
 
+/* Supply the resolved bindings without changing the team's parser or AST.
+ * The module's x and the function's x deliberately have different types. */
+static ZyType annotation(const void *context, const ZyAstNode *owner, const char *name)
+{
+    if (!strcmp(name, "x")) return owner == context ? ZY_TYPE_WHOLE : ZY_TYPE_REAL;
+    if (!strcmp(name, "price")) return ZY_TYPE_REAL;
+    if (!strcmp(name, "byte")) return ZY_TYPE_OCTET;
+    if (!strcmp(name, "count")) return ZY_TYPE_WHOLE;
+    if (!strcmp(name, "invalid")) return (ZyType)(ZY_TYPE_TASK + 1);
+    return ZY_TYPE_DYNAMIC;
+}
+
+static ZyBytecode *typed(const char *source, ZyExecError *error)
+{
+    ZyAstArena *arena = zy_arena_create(zy_default_allocator(), 0);
+    assert(arena);
+    const ZyAstNode *root = zy_parse_source(arena, source, strlen(source), error);
+    assert(root);
+    ZyBytecode *m = zy_compile_typed_ast(root, source, strlen(source), annotation, root, error);
+    zy_arena_destroy(arena);
+    return m;
+}
+
+static void type_failure(const char *source, const char *message)
+{
+    ZyExecError error = {0};
+    ZyBytecode *m = typed(source, &error);
+    FILE *file = tmpfile();
+    assert(m && file);
+    assert(!zy_vm_run(m, file, NULL, NULL, &error));
+    assert(strstr(error.message, message) && ftell(file) == 0);
+    fclose(file);
+    zy_bytecode_free(m);
+}
+
+static void check_types(void)
+{
+    ZyExecError error = {0};
+    ZyBytecode *m = typed("x = 5\nprice = x\nbyte = 5\n"
+                          "func f(x, count):\n    give x\n"
+                          "show(x, price, byte, f(x, 1))\n", &error);
+    assert(m);
+    output(m, "5 5.0 5 5.0\n");
+    FILE *file = tmpfile();
+    assert(file && zy_bytecode_write(file, m, &error));
+    zy_bytecode_free(m);
+    rewind(file);
+    m = zy_bytecode_read(file, &error);
+    fclose(file);
+    assert(m);
+    output(m, "5 5.0 5 5.0\n");
+
+    file = tmpfile();
+    assert(file && zy_disassemble(file, m, &error));
+    rewind(file);
+    char listing[2048];
+    size_t size = fread(listing, 1, sizeof listing - 1, file);
+    listing[size] = '\0';
+    assert(strstr(listing, "CHECK_TYPE") && strstr(listing, "3  ; real"));
+    assert(strstr(listing, "7  ; octet") && strstr(listing, "octet(5)"));
+    fclose(file);
+    zy_bytecode_free(m);
+
+    /* An invalid literal fails during compilation. A nonliteral must go
+       through the VM, even on a later assignment to the same name. */
+    assert(!typed("invalid = 1\n", &error) && strstr(error.message, "invalid type"));
+    assert(!typed("x = \"bad\"\n", &error) && strstr(error.message, "TypeError"));
+    assert(!typed("byte = 256\n", &error) && strstr(error.message, "OverflowError"));
+    assert(!typed("byte = -1\n", &error) && strstr(error.message, "OverflowError"));
+    m = typed("byte = 0\nshow(byte)\nbyte = 255\nshow(byte)\n", &error);
+    assert(m);
+    output(m, "0\n255\n");
+    zy_bytecode_free(m);
+    type_failure("x = 1\ns = \"bad\"\nx = s\n", "TypeError: expected whole, got text");
+    type_failure("byte = 1 + 4\n", "TypeError: expected octet, got whole");
+    type_failure("func f(x, count):\n    show(x)\nf(1, false)\n", "TypeError: expected whole");
+    assert(strstr(zy_exec_value_message(ZY_VAL_TOO_DEEP), "RecursionError"));
+    assert(strstr(zy_exec_value_message(ZY_VAL_UNHASHABLE), "TypeError"));
+}
+
 static void lifetime(void)
 {
     char source[] = "func combine(x):\n    give x + \"!\"\n"
@@ -97,6 +177,9 @@ int main(void)
     example("show(-9223372036854775808, 1e2, +2, nil, not true, 2 != 3)\n",
             "-9223372036854775808 100.0 2 nil false true\n");
     example("show(-09223372036854775808)\n", "-9223372036854775808\n");
+    /* Rounding the operands first loses the low bit in both examples. */
+    example("show(9007199254740993 / 3 == 3002399751580331, (-1) ** -9007199254740993)\n",
+            "true -1.0\n");
     example("show(\"Привет, \" + \"ZYRON!\", \"a\\tb\\n\\\"c\\\"\")\n",
             "Привет, ZYRON! a\tb\n\"c\"\n");
     example("show(false and 1 / 0, true or 1 / 0, 0 ?? 1 / 0, nil ?? 42)\n"
@@ -114,6 +197,7 @@ int main(void)
     example("func sum(n):\n    when n == 0:\n        give 0\n"
             "    give n + sum(n - 1)\nshow(sum(150))\n", "11325\n");
     lifetime();
+    check_types();
 
     compile_error("show(unknown)\n", "NameError");
     compile_error("seal x = 1\nx = 2\n", "sealed");

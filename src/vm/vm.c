@@ -38,16 +38,7 @@ static void trace_stack(const void *source, ZyVisit visit, void *context)
 
 static bool value_error(VM *vm, ZyValueStatus status)
 {
-    const char *message;
-    switch (status) {
-    case ZY_VAL_OOM: message = "MemoryError: allocating value"; break;
-    case ZY_VAL_OVERFLOW: message = "OverflowError: numeric overflow"; break;
-    case ZY_VAL_ZERO_DIVIDE: message = "ZeroDivisionError: division by zero"; break;
-    case ZY_VAL_BAD_SHIFT: message = "ValueError: shift outside 0..63"; break;
-    case ZY_VAL_BAD_TYPE: message = "TypeError: incompatible operands"; break;
-    default: message = "ValueError: invalid operation"; break;
-    }
-    return zy_exec_error(vm->error, vm->ip, "%s in %.100s+%zu", message,
+    return zy_exec_error(vm->error, vm->ip, "%s in %.100s+%zu", zy_exec_value_message(status),
                          zy_call_current(&vm->calls)->function->name, vm->ip);
 }
 
@@ -153,6 +144,20 @@ static bool execute(VM *vm, ZyImport import_module, void *context)
         case ZY_BC_LOAD_CONST:
             vm->stack[vm->top++] = module->constants[arg];
             break;
+        case ZY_BC_CHECK_TYPE: {
+            ZyType expected = (ZyType)arg;
+            ZyValue *top = &vm->stack[vm->top - 1];
+            ZyValue result;
+            ZyValueStatus status = zy_type_coerce(expected, *top, &result);
+            if (status == ZY_VAL_BAD_TYPE) {
+                return zy_exec_error(vm->error, vm->ip, "TypeError: expected %s, got %s in %.100s+%zu",
+                                     zy_type_name(expected), zy_type_name(zy_value_type(*top)),
+                                     frame->function->name, vm->ip);
+            }
+            if (status != ZY_VAL_OK) return value_error(vm, status);
+            *top = result;
+            break;
+        }
         case ZY_BC_LOAD:
         case ZY_BC_LOAD_GLOBAL: {
             size_t slot = (ins.op == ZY_BC_LOAD ? frame->base : vm->calls.frames[0].base) + arg;

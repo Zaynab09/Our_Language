@@ -10,6 +10,7 @@ ZY_OP(POP,           0x07, 0, 1, 0)
 ZY_OP(IMPORT,        0x08, 4, 0, 1)
 ZY_OP(DUP,           0x09, 0, 1, 2)
 ZY_OP(IS_NIL,        0x0a, 0, 1, 1)
+ZY_OP(CHECK_TYPE,    0x0b, 4, 1, 1)
 
 /* The same names select the corresponding operations in the Value API. */
 ZY_BINARY_OP(ADD,   0x10, "+")

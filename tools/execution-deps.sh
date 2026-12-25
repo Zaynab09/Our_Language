@@ -22,7 +22,8 @@ extract() {
 extract iteration ee579d6aab969e2adff4482c947ffe51fbebcb8b prototypes/parser
 extract classes c54b8c01f87bb8334eab1f58971d206586b15966 prototypes/ast
 extract functions-closures 23e3e1a4dc5308ab7b6528128ecdd0be475cc206 include src tests/integration/test_parser_semantic.c
-extract value-object 4e071a5b998325c355b25a43d1e244242d9853e2 include src
+# Value landed in develop at a025641b323f95cdca3fba5da73979317a3ddc6c.
+# Build it from src/runtime so the VM always uses the matching local headers.
 
 touch "$stage/tree/.ready"
 if [ -d build/deps ]; then

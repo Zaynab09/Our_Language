@@ -5,6 +5,7 @@
 #include "memory/arena.h"
 #include "zyron/frame.h"
 #include "zyron/text.h"
+#include "zyron/type.h"
 
 #include <stdio.h>
 
@@ -54,6 +55,11 @@ const ZyAstNode *zy_parse_source(ZyAstArena *arena, const char *source,
                                  size_t length, ZyExecError *error);
 ZyBytecode *zy_compile_ast(const ZyAstNode *root, const char *source,
                            size_t length, ZyExecError *error);
+/* Resolved annotations are scoped by the owning MODULE or FUNC. Return
+ * ZY_TYPE_DYNAMIC for unannotated names. Names and nodes are borrowed. */
+typedef ZyType (*ZyBindingType)(const void *context, const ZyAstNode *owner, const char *name);
+ZyBytecode *zy_compile_typed_ast(const ZyAstNode *root, const char *source, size_t length,
+                                ZyBindingType binding_type, const void *context, ZyExecError *error);
 ZyBytecode *zy_compile_source(const char *source, size_t length, ZyExecError *error);
 
 /* One synchronous run on the heap's owner thread. The loader initializes

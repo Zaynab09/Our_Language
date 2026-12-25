@@ -17,6 +17,24 @@ const ZyOpcodeInfo zy_opcodes[256] = {
 #undef ZY_UNARY_OP
 };
 
+const char *zy_exec_value_message(ZyValueStatus status)
+{
+    switch (status) {
+    case ZY_VAL_OOM: return "MemoryError: allocating value";
+    case ZY_VAL_OVERFLOW: return "OverflowError: numeric overflow";
+    case ZY_VAL_ZERO_DIVIDE: return "ZeroDivisionError: division by zero";
+    case ZY_VAL_BAD_SHIFT: return "ValueError: shift outside 0..63";
+    case ZY_VAL_BAD_TYPE: return "TypeError: incompatible types";
+    case ZY_VAL_UNHASHABLE: return "TypeError: unhashable value";
+    case ZY_VAL_TOO_DEEP: return "RecursionError: value nesting limit";
+    case ZY_VAL_BAD_TEXT: return "ValueError: invalid UTF-8";
+    case ZY_VAL_BAD_VALUE: return "ValueError: invalid value";
+    case ZY_VAL_UNSUPPORTED: return "RuntimeError: unsupported value representation";
+    case ZY_VAL_OK: return NULL;
+    }
+    return "RuntimeError: unknown value status";
+}
+
 bool zy_exec_error(ZyExecError *error, size_t offset, const char *format, ...)
 {
     if (error) {

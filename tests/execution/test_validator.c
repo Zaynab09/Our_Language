@@ -1,4 +1,5 @@
 #include "zyron/bytecode.h"
+#include "zyron/type.h"
 
 #include <assert.h>
 #include <math.h>
@@ -45,8 +46,20 @@ int main(void)
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_RETURN);
     CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_POP);
 
+    /* CHECK_TYPE validates the type id and preserves one value. The VM
+       determines whether that value matches the annotation. */
+    CHECK(&m, 0, true, ZY_BC_LOAD_SHOW, ZY_BC_CHECK_TYPE, ZY_TYPE_DYNAMIC, 0, 0, 0,
+          ZY_BC_CHECK_TYPE, ZY_TYPE_TASK, 0, 0, 0, ZY_BC_POP, ZY_BC_HALT);
+    assert(chunks[0].max_stack == 1);
+    CHECK(&m, 0, false, ZY_BC_CHECK_TYPE, ZY_TYPE_WHOLE, 0, 0, 0, ZY_BC_HALT);
+    CHECK(&m, 0, false, ZY_BC_LOAD_SHOW, ZY_BC_CHECK_TYPE, ZY_TYPE_TASK + 1, 0, 0, 0,
+          ZY_BC_POP, ZY_BC_HALT);
+
     /* An early exit must not hide malformed instructions. */
     CHECK(&m, 0, false, ZY_BC_HALT, 0xff);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_CHECK_TYPE, ZY_TYPE_REAL, 0, 0);
+    CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_LOAD_SHOW, ZY_BC_CHECK_TYPE, ZY_TYPE_DYNAMIC, 0, 0, 128,
+          ZY_BC_POP, ZY_BC_HALT);
     CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_JUMP, 3, 0, 0, 0);
     CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_LOAD_CONST, 1, 0, 0, 0, ZY_BC_HALT);
     CHECK(&m, 0, false, ZY_BC_HALT, ZY_BC_LOAD_FUNC, 0, 0, 0, 0, ZY_BC_HALT);

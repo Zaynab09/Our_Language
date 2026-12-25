@@ -13,10 +13,11 @@ SAN_FLAGS := -O1 -g -fsanitize=$(SANITIZE) -fno-omit-frame-pointer \
 
 team := $(addprefix $(DEPS)/,prototypes/ast/ast.c prototypes/parser/pratt.c \
         prototypes/parser/descent.c src/compiler/semantic.c src/compiler/symtable.c \
-        src/vm/frame.c src/vm/suspend.c src/runtime/closure.c src/runtime/value.c \
-        src/runtime/collection.c src/runtime/conversion.c src/runtime/number.c \
-        src/runtime/operations.c src/runtime/show.c src/runtime/text.c src/runtime/type.c)
-shared := $(team) src/lexer/lexer.c src/memory/allocator.c src/memory/arena.c \
+        src/vm/frame.c src/vm/suspend.c src/runtime/closure.c)
+value := src/runtime/value.c src/runtime/collection.c src/runtime/conversion.c \
+         src/runtime/number.c src/runtime/operations.c src/runtime/show.c \
+         src/runtime/text.c src/runtime/type.c
+shared := $(team) $(value) src/lexer/lexer.c src/memory/allocator.c src/memory/arena.c \
           src/memory/heap.c src/memory/gc.c src/collections/sequence.c \
           src/collections/span.c src/collections/table.c
 execution := src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c \
@@ -62,7 +63,7 @@ $(call objects,$(tests)): private_flags := -UNDEBUG
 
 # Clang warns about the assertion idiom assert(!"message") in this snapshot.
 ifneq (,$(findstring clang,$(shell $(CC) --version)))
-$(OBJ)/$(DEPS)/src/runtime/type.o: WARNINGS += -Wno-string-conversion
+$(OBJ)/src/runtime/type.o: WARNINGS += -Wno-string-conversion
 endif
 
 $(OBJ)/%.o: %.c Makefile $(DEPS)/.ready

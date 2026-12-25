@@ -8,6 +8,7 @@ static bool valid_constant(ZyValue value)
     switch (value.tag) {
     case ZY_VALUE_NIL:
     case ZY_VALUE_WHOLE:
+    case ZY_VALUE_OCTET:
     case ZY_VALUE_LOGIC:
         return true;
     case ZY_VALUE_REAL:
@@ -39,6 +40,8 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
     switch (ins.op) {
     case ZY_BC_LOAD_CONST:
         return arg < module->constant_count;
+    case ZY_BC_CHECK_TYPE:
+        return arg <= ZY_TYPE_TASK;
     case ZY_BC_LOAD:
     case ZY_BC_STORE:
         return arg < locals;

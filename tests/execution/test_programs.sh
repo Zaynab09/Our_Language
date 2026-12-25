@@ -85,3 +85,8 @@ program "$here/programs/typed_failure.zy" '' 'TypeError: expected whole, got tex
 grep -Eq 'CHECK_TYPE +3 +; real$' "$tmp/types.asm"
 grep -Eq 'CHECK_TYPE +7 +; octet$' "$tmp/types.asm"
 grep -Fq 'octet(255)' "$tmp/types.asm"
+
+program "$examples/runes.zy" 'Z Ж € 🙂\ntrue false true\ntrue true \0134 \0047 "\nexpected rune\n'
+grep -Fq 'rune(U+0000)' "$tmp/runes.asm"
+grep -Fq 'rune(U+000A)' "$tmp/runes.asm"
+grep -Fq 'rune(U+1F642)' "$tmp/runes.asm"

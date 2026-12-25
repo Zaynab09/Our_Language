@@ -174,6 +174,34 @@ static void source_annotations(void)
     runtime_error("func f():\n    give 5\nx: octet = f()\n", "expected octet, got whole");
 }
 
+static void rune_literals(void)
+{
+    ZyBytecode *m = compile("show('A', \"A\", 65, 'A')\n");
+    assert(m->constant_count == 3 && m->constants[0].tag == ZY_VALUE_RUNE);
+    output(m, "A A 65 A\n");
+    zy_bytecode_free(m);
+    compile_error("show('\\q')\n", "unknown escape");
+    compile_error("show('')\n", "expected one character");
+    compile_error("show('ab')\n", "expected one character");
+    compile_error("x: text = 'Z'\n", "expected text, got rune");
+    compile_error("x: rune = \"Z\"\n", "expected rune, got text");
+
+    /* Reuse the parsed span with a malformed scalar, bypassing the lexer. */
+    const char original[] = "show('\xe2\x82\xac')\n";
+    const char *bad[] = {"show('\xed\xa0\x80')\n", "show('\xe0\x80\x80')\n",
+                         "show('\xe2\x82X')\n", "show('abc')\n"};
+    ZyExecError error = {0};
+    ZyAstArena *arena = zy_arena_create(zy_default_allocator(), 0);
+    assert(arena);
+    const ZyAstNode *root = zy_parse_source(arena, original, sizeof original - 1, &error);
+    assert(root);
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        assert(!zy_compile_ast(root, bad[i], strlen(bad[i]), &error));
+        assert(error.offset == 5 && strstr(error.message, "invalid rune"));
+    }
+    zy_arena_destroy(arena);
+}
+
 static void lifetime(void)
 {
     char source[] = "func combine(x):\n    give x + \"!\"\n"
@@ -284,6 +312,7 @@ int main(void)
     iteration();
     check_types();
     source_annotations();
+    rune_literals();
 
     compile_error("show(unknown)\n", "NameError");
     compile_error("seal x = 1\nx = 2\n", "sealed");

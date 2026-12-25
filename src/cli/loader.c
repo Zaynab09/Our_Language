@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 
 #include "loader.h"
+#include "../compiler/source_position.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -32,17 +33,10 @@ static ZyBytecode *compile_file(FILE *file, const char *path, ZyExecError *error
     ZyExecError diagnostic = {0};
     ZyBytecode *module = zy_compile_source(source, length, &diagnostic);
     if (!module) {
-        size_t line = 1, column = 1;
-        for (size_t i = 0; i < diagnostic.offset && i < length; i++) {
-            if (source[i] == '\n') {
-                line++;
-                column = 1;
-            } else {
-                column++;
-            }
-        }
+        ZyExecPosition pos = {0};
+        zy_exec_locate(&pos, source, diagnostic.offset < length ? diagnostic.offset : length);
         zy_exec_error(error, diagnostic.offset, "%s:%zu:%zu: %s",
-                      path, line, column, diagnostic.message);
+                      path, pos.line, pos.column, diagnostic.message);
     }
     free(source);
     return module;

@@ -6,7 +6,7 @@
 #include <string.h>
 
 /* The byte stream has its own tags, independent of the runtime's enum values. */
-enum { NIL = 0, LOGIC = 1, WHOLE = 2, REAL = 3, TEXT = 4, OCTET = 5 };
+enum { NIL = 0, LOGIC = 1, WHOLE = 2, REAL = 3, TEXT = 4, OCTET = 5, RUNE = 6 };
 enum { CONS, FUNC, CODE, SECTION_COUNT };
 enum { HEADER_SIZE = 8 + 12 * SECTION_COUNT };
 enum { FUNCTION_FIELDS = 5 * 4 }; /* arity, locals, code offset, code size, name size */
@@ -56,6 +56,8 @@ static bool encode_value(Buffer *b, ZyValue v)
         return append(b, (uint8_t[]){LOGIC, v.as.logic}, 2);
     case ZY_VALUE_OCTET:
         return append(b, (uint8_t[]){OCTET, v.as.octet}, 2);
+    case ZY_VALUE_RUNE:
+        return append(b, (uint8_t[]){RUNE}, 1) && put32(b, v.as.rune);
     case ZY_VALUE_OBJECT: {
         if (!zy_is_text(v)) return false;
         const ZyText *text = zy_text_view(v);
@@ -161,6 +163,11 @@ static bool decode_value(Cursor *c, ZyHeap *heap, ZyValue *v)
         if (!p) return false;
         *v = zy_octet(*p);
         return true;
+    case RUNE:
+        p = take(c, 4);
+        if (!p) return false;
+        *v = zy_rune(zy_read_u32(p));
+        return true; /* zy_validate checks the scalar before returning the module. */
     case WHOLE:
     case REAL: {
         p = take(c, 8);

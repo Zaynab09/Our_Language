@@ -13,6 +13,8 @@ static bool valid_constant(ZyValue value)
         return true;
     case ZY_VALUE_REAL:
         return isfinite(value.as.real);
+    case ZY_VALUE_RUNE:
+        return zy_exec_valid_rune(value.as.rune);
     case ZY_VALUE_OBJECT:
         return value.as.object && zy_is_text(value);
     default:

@@ -2,6 +2,7 @@
 #include "zyron/collection.h"
 #include "zyron/semantic.h"
 #include "collections/table.h"
+#include "source_position.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -32,7 +33,7 @@ typedef struct {
     ZyChunk *chunk;
     Loop *loop;
     Cleanup *cleanup;
-    size_t cursor, line, column;
+    ZyExecPosition position;
 } Compiler;
 
 static bool generate(Compiler *c, const ZyAstNode *node);
@@ -86,42 +87,66 @@ static bool constant(Compiler *c, ZyOpcode op, ZyValue value)
     return emit(c, op, index);
 }
 
-static bool text_value(Compiler *c, ZySourceSpan span, bool quoted, ZyValue *out)
+static bool make_text(Compiler *c, size_t offset, const char *bytes, size_t n, ZyValue *out)
 {
-    const char *source = c->semantic->source;
-    size_t n = span.end - span.begin;
-    const char *bytes = source + span.begin;
-    if (quoted) {
-        if (n < 2 || bytes[n - 1] != '"') {
-            return zy_exec_error(c->error, span.begin, "CompileError: invalid text literal");
-        }
-        char *buffer = c->semantic->name;
-        n = 0;
-        for (size_t i = span.begin + 1; i < span.end - 1; i++) {
-            char ch = source[i];
-            if (ch == '\\') {
-                i++;
-                if (i == span.end - 1) {
-                    return zy_exec_error(c->error, i, "CompileError: incomplete escape");
-                }
-                switch (source[i]) {
-                case 'n': ch = '\n'; break;
-                case 't': ch = '\t'; break;
-                case 'r': ch = '\r'; break;
-                case '0': ch = '\0'; break;
-                case '"': case '\\': case '\'': ch = source[i]; break;
-                default: return zy_exec_error(c->error, i, "CompileError: unknown escape");
-                }
-            }
-            buffer[n++] = ch;
-        }
-        bytes = buffer;
-    }
     ZyValueStatus status = zy_text_new(c->module->heap, bytes, n, out);
     if (status != ZY_VAL_OK) {
-        return zy_exec_error(c->error, span.begin, status == ZY_VAL_OOM
+        return zy_exec_error(c->error, offset, status == ZY_VAL_OOM
                              ? "MemoryError: text" : "CompileError: invalid UTF-8");
     }
+    return true;
+}
+
+/* The lexer normally checks the length. The AST entry point can also
+ * supply literals directly, so reject malformed and overlong sequences. */
+static bool single_rune(const unsigned char *s, size_t n, uint32_t *out)
+{
+    uint32_t value;
+    if (n == 1 && s[0] < 0x80) value = s[0];
+    else if (n == 2 && (s[0] & 0xe0) == 0xc0) value = s[0] & 0x1fu;
+    else if (n == 3 && (s[0] & 0xf0) == 0xe0) value = s[0] & 0x0fu;
+    else if (n == 4 && (s[0] & 0xf8) == 0xf0) value = s[0] & 0x07u;
+    else return false;
+    for (size_t i = 1; i < n; ++i) {
+        if ((s[i] & 0xc0) != 0x80) return false;
+        value = (value << 6) | (s[i] & 0x3fu);
+    }
+    static const uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
+    if (value < minimum[n] || !zy_exec_valid_rune(value)) return false;
+    *out = value;
+    return true;
+}
+
+/* Keep one escape path for text and rune until the lexer exposes its decoder. */
+static bool quoted_value(Compiler *c, ZySourceSpan span, ZyValue *out)
+{
+    const char *source = c->semantic->source;
+    char quote = source[span.begin];
+    if (span.end - span.begin < 2 || source[span.end - 1] != quote)
+        return zy_exec_error(c->error, span.begin, "CompileError: invalid quoted literal");
+    char *buffer = c->semantic->name;
+    size_t n = 0;
+    for (size_t i = span.begin + 1; i < span.end - 1; i++) {
+        char ch = source[i];
+        if (ch == '\\') {
+            if (++i == span.end - 1)
+                return zy_exec_error(c->error, i, "CompileError: incomplete escape");
+            switch (source[i]) {
+            case 'n': ch = '\n'; break;
+            case 't': ch = '\t'; break;
+            case 'r': ch = '\r'; break;
+            case '0': ch = '\0'; break;
+            case '"': case '\\': case '\'': ch = source[i]; break;
+            default: return zy_exec_error(c->error, i, "CompileError: unknown escape");
+            }
+        }
+        buffer[n++] = ch;
+    }
+    if (quote == '"') return make_text(c, span.begin, buffer, n, out);
+    uint32_t rune;
+    if (!single_rune((const unsigned char *)buffer, n, &rune))
+        return zy_exec_error(c->error, span.begin, "CompileError: invalid rune literal");
+    *out = zy_rune(rune);
     return true;
 }
 
@@ -137,10 +162,7 @@ static bool read_literal(Compiler *c, ZySourceSpan span, ZyValue *out)
     }
     size_t n = span.end - span.begin;
     const char *source = c->semantic->source + span.begin;
-    if (n && *source == '"') return text_value(c, span, true, out);
-    if (n && *source == '\'') {
-        return zy_exec_error(c->error, span.begin, "CompileError: rune literals are not supported yet");
-    }
+    if (n && (*source == '"' || *source == '\'')) return quoted_value(c, span, out);
     /* Numeric tokens need a terminator. Source slices need not have one. */
     char *token = c->semantic->name;
     memcpy(token, source, n);
@@ -353,7 +375,8 @@ static bool until(Compiler *c, const ZyAstSpec *spec)
 static bool name_operand(Compiler *c, ZyOpcode op, ZySourceSpan span)
 {
     ZyValue name = zy_nil();
-    return text_value(c, span, false, &name) && constant(c, op, name);
+    return make_text(c, span.begin, c->semantic->source + span.begin,
+                     span.end - span.begin, &name) && constant(c, op, name);
 }
 
 /* A hidden local keeps the cursor live across emit, await and exception
@@ -447,26 +470,13 @@ static bool load_function(Compiler *c, const ZyAstNode *node)
     return emit(c, ZY_BC_LOAD_FUNC, (size_t)(fn - c->semantic->functions));
 }
 
-/* Track Unicode code-point columns as we advance through declarations.
- * Compilation of a nested function may revisit an earlier source offset. */
 static bool source_location(Compiler *c, ZySourceSpan name)
 {
-    const unsigned char *src = (const unsigned char *)c->semantic->source;
-    if (!c->line || c->cursor > name.begin) {
-        c->cursor = 0;
-        c->line = c->column = 1;
-    }
-    while (c->cursor < name.begin) {
-        unsigned char ch = src[c->cursor++];
-        if (ch == '\r' || ch == '\n') {
-            if (ch == '\r' || c->cursor < 2 || src[c->cursor - 2] != '\r') c->line++;
-            c->column = 1;
-        } else if ((ch & 0xc0) != 0x80) c->column++;
-    }
+    zy_exec_locate(&c->position, c->semantic->source, name.begin);
     return constant(c, ZY_BC_LOAD_CONST, zy_whole(name.file_id)) &&
            constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)name.begin)) &&
-           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)c->line)) &&
-           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)c->column));
+           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)c->position.line)) &&
+           constant(c, ZY_BC_LOAD_CONST, zy_whole((int64_t)c->position.column));
 }
 
 static bool blueprint(Compiler *c, const ZyAstSpec *spec)

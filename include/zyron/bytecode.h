@@ -22,6 +22,12 @@ static inline size_t zy_class_operands(uint32_t argument)
            ((argument & ZY_CLASS_META) != 0);
 }
 
+/* Both source literals and serialized rune constants must be Unicode scalars. */
+static inline bool zy_exec_valid_rune(uint32_t value)
+{
+    return value <= 0x10ffff && (value < 0xd800 || value > 0xdfff);
+}
+
 typedef struct {
     const char *name;
     uint8_t width, pops, pushes;

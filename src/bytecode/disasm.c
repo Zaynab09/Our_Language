@@ -44,6 +44,7 @@ static void constant(FILE *out, ZyValue value)
     case ZY_VALUE_LOGIC: fputs(value.as.logic ? "true" : "false", out); break;
     case ZY_VALUE_WHOLE: fprintf(out, "%" PRId64, value.as.whole); break;
     case ZY_VALUE_OCTET: fprintf(out, "octet(%u)", (unsigned)value.as.octet); break;
+    case ZY_VALUE_RUNE: fprintf(out, "rune(U+%04" PRIX32 ")", value.as.rune); break;
     case ZY_VALUE_REAL: {
         char number[64];
         snprintf(number, sizeof number, "%.17g", value.as.real);

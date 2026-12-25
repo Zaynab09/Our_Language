@@ -57,7 +57,13 @@ bad_type 'x: real = "bad"' '1:11: TypeError: expected real, got text'
 bad_type 'id: octet = 256' '1:13: OverflowError: octet literal out of range (0..255)'
 bad_type 'b: octet = 5\nb += 1' '2:1: TypeError: expected octet, got whole'
 
-# Parser c6c5b01 lowers NAME updates to a read, operation and store.
+# Count Unicode code points after a BOM or CRLF, including inside literals.
+printf '\357\273\277%s\n' "show(\"Ж🙂\", '\\q')" > "$tmp/escape.zy"
+expect_error 'escape.zy:1:14: CompileError: unknown escape' run "$tmp/escape.zy"
+printf 'null\r\n%s\n' "show(\"Ж🙂\", '\\q')" > "$tmp/escape.zy"
+expect_error 'escape.zy:2:14: CompileError: unknown escape' compile "$tmp/escape.zy"
+
+# The parser lowers NAME updates to a read, operation and store.
 printf 'x = 5\nx *= 2 + 3\nx += 5\nshow(x)\n' > "$tmp/assign.zy"
 expect_output 30 run "$tmp/assign.zy"
 "$zyron" compile "$tmp/assign.zy"

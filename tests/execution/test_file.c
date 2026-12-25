@@ -21,8 +21,40 @@ static void reject(const uint8_t *bytes, size_t count)
     assert(error.message[0]);
 }
 
+static void rune_constants(void)
+{
+    const char source[] = "show('\xf4\x8f\xbf\xbf')\n"; /* U+10FFFF */
+    ZyExecError error = {0};
+    ZyBytecode *m = zy_compile_source(source, sizeof source - 1, &error);
+    assert(m && m->constant_count == 1 && m->constants[0].tag == ZY_VALUE_RUNE);
+    assert(m->constants[0].as.rune == 0x10ffff);
+    FILE *file = tmpfile();
+    assert(file && zy_bytecode_write(file, m, &error));
+    rewind(file);
+    uint8_t bytes[512];
+    size_t n = fread(bytes, 1, sizeof bytes, file);
+    assert(feof(file) && n > 53);
+    fclose(file);
+    /* The first constant follows the header and the pool count. */
+    assert(!memcmp(bytes + 48, "\x06\xff\xff\x10\x00", 5));
+    ZyBytecode *copy = load(bytes, n, &error);
+    assert(copy && copy->constant_count == 1 && copy->constants[0].tag == ZY_VALUE_RUNE);
+    assert(copy->constants[0].as.rune == 0x10ffff);
+    zy_bytecode_free(copy);
+
+    const uint32_t invalid[] = {0xd800, 0xdfff, 0x110000, UINT32_MAX};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        m->constants[0] = zy_rune(invalid[i]);
+        assert(!zy_validate(m, &error) && strstr(error.message, "invalid constant"));
+        zy_write_u32(bytes + 49, invalid[i]);
+        reject(bytes, n);
+    }
+    zy_bytecode_free(m);
+}
+
 int main(void)
 {
+    rune_constants();
     const char source[] = "func add(x, y):\n    give x + y\nshow(add(10, 20))\n";
     ZyExecError error = {0};
     ZyBytecode *module = zy_compile_source(source, sizeof source - 1, &error);

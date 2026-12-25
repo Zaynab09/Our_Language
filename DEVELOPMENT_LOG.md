@@ -184,7 +184,7 @@
 
 **Как создавать и читать узлы AST**
 
-- Фабрика `zy_ast_make` поддерживает 23 вида узлов. Parser заполняет `ZyAstSpec` с нулевой инициализацией, а Visitor и тесты читают те же поля через `zy_ast_view` без копирования. Параметры функции имеют вид `NAME`, тела функций, условий и циклов — `BLOCK`.
+- Фабрика `zy_ast_make` поддерживает 25 видов узлов. Parser заполняет `ZyAstSpec` с нулевой инициализацией, а Visitor и тесты читают те же поля через `zy_ast_view` без копирования. Параметры функции имеют вид `NAME`, тела функций, условий и циклов — `BLOCK`.
 - Для `ZY_AST_BLUEPRINT` задайте `as.blueprint.name`, список имён базовых классов `bases` в порядке объявления и `body` вида `BLOCK`. Метод представляется узлом `FUNC`, его первый параметр `this` и обращения к нему — узлами `NAME`. Пример `give this.sound` проверяется в `zy_test_blueprint`.
 - Для `ZY_AST_WHEN` задайте `as.when.condition` и `as.when.body`. В `as.when.maybe` передайте список простых узлов `WHEN` в порядке исходника. У каждого свой диапазон от слова `maybe`, условие и блок. Вложенные условия размещайте внутри блока. Если нет `else`, оставьте `as.when.else_body` равным `NULL`. См. [примеры построения](prototypes/ast/test_ast.c).
 - У `ZY_AST_UNTIL` поля `as.until.condition` и `as.until.body`. Условие сохраняется без инверсии, тело выполняется, пока оно ложно. Пустая инструкция `null` получает вид `ZY_AST_NULL`, значение `nil` остаётся литералом.
@@ -198,6 +198,34 @@
 - [`ZySourceSpan`](include/zyron/source_span.h) хранит `file_id` и диапазон байтов `[begin, end)`. Для `MODULE` Parser задаёт границы всего файла `[0, source_length)`. Дочерние узлы, имена и операторы должны находиться в том же файле внутри родителя. В `ZyAstSpec` можно передавать `token.span` напрямую. При сборке AST добавьте `-Iinclude`. Для работы с диапазонами заголовок лексера не требуется.
 - Для одного токена достаточно `op`. Для `not within` Parser сохраняет весь диапазон и задаёт `as.binary.code = ZY_AST_OP_NOT_WITHIN`.
 - Контекст компиляции хранит исходник и арену до завершения анализа, генерации байт-кода и диагностики. Фабрика использует `zy_arena_alloc`, копирует временные списки и принимает только ранее созданные узлы той же арены. При отказе она обнуляет результат. Parser прекращает построение, контекст освобождает всю арену.
+
+**Обработка ошибок по [§12.1](docs/LANGUAGE_SPEC.md#121-attempt--rescue--ensure--trigger)**
+
+```zyron
+attempt:
+    show(divide(10, 0))
+rescue:
+    show("Error")
+ensure:
+    show("Finished")
+
+trigger "Division by zero"
+```
+
+- В `ZY_AST_ATTEMPT` поле `as.attempt.body` хранит обязательный `ZY_AST_BLOCK` с вызовом `show(divide(10, 0))`. Поля `as.attempt.rescue` и `as.attempt.ensure` ссылаются прямо на блоки с вызовами `show("Error")` и `show("Finished")`. При пропуске одного из них передайте `NULL`. Нужен хотя бы один из двух.
+- Диапазоны блоков лежат внутри диапазона инструкции в одном файле и идут в порядке `body`, `rescue`, `ensure`. Конец предыдущего блока может совпасть с началом следующего. Фабрика возвращает `ZY_AST_BAD_INPUT` при пересечении, нарушении порядка или неверном виде узла.
+- В `ZY_AST_TRIGGER` поле `as.single.expr` обязательно. В примере оно указывает на строковый литерал. Оба новых вида допустимы в `MODULE` и `BLOCK`. Тип и имя ошибки в `rescue` не предусмотрены.
+- В `declare_all` анализатору нужно собрать объявления из всех присутствующих блоков. В `visit` нужно обойти те же блоки и выражение `trigger`. Запрет `give`, `stop` и `skip` внутри `ensure` проверяет анализатор.
+
+**Проверка AST из корня репозитория в Bash**
+
+```bash
+out=$(mktemp -d)
+flags=(-std=c17 -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow -Iinclude)
+cc "${flags[@]}" prototypes/ast/{ast,test_ast}.c -o "$out/ast" && "$out/ast"
+cc "${flags[@]}" -DZY_AST_WITH_MEMORY -DZY_AST_WITH_LEXER prototypes/ast/{ast,test_ast}.c \
+    src/lexer/lexer.c src/memory/*.c -o "$out/ast-lexer" && "$out/ast-lexer"
+```
 
 **Шаги 2–3** — [прототип классов](prototypes/classes/classes.h) и [тесты](prototypes/classes/test_classes.c) по [§11 спецификации](docs/LANGUAGE_SPEC.md#11-классы-и-метаклассы). Порядок поиска, форма конструктора и дескрипторы предложены для согласования с командой.
 
@@ -221,6 +249,7 @@
 | 2026-12-25 · Аннотации присваиваний и параметров, завершение перехода на `ZySourceSpan` | Проверено с лексером, ареной и типами из `develop` | `cc -std=c17 -Iinclude -O2 -DNDEBUG -DZY_AST_WITH_MEMORY -DZY_AST_WITH_LEXER -DZY_AST_WITH_TYPES prototypes/ast/{ast,test_ast}.c src/lexer/lexer.c src/{memory,collections,runtime}/*.c -lm -o /tmp/zy-typed-ast && /tmp/zy-typed-ast` — код 0. Проверены `x: whole = 5`, `func f(n: whole)`, `seal`, отсутствие типа, неизвестный тип и ошибочные диапазоны. В отдельной проверке анализатор `69b3a2e` получил имена `x` и `n` без аннотаций. Парсер `ffaf3c5` пока останавливается на двоеточии. | [003b1a7](https://github.com/Zaynab09/Our_Language/commit/003b1a7be4078c699897a2b476eae4bbadd8a6ee), [039240d](https://github.com/Zaynab09/Our_Language/commit/039240d716a380e55989f7e1ccf726055bfe06fe), [aa06359](https://github.com/Zaynab09/Our_Language/commit/aa06359f3cca990e2ef7bec6166bb10a9d137d2b) | — | Ожидает ревью |
 | 2026-12-25 · Классы, экземпляры и связанные методы на `ZyObject` и `ZyValue` | Проверено с [Value из PR № 7](https://github.com/Zaynab09/Our_Language/pull/7) | `cc -std=c17 -Iinclude -O2 -DNDEBUG -DZY_CLASSES_WITH_VALUE prototypes/classes/{classes,test_classes}.c src/{memory,collections,runtime}/*.c -lm -o /tmp/zy-typed-classes && /tmp/zy-typed-classes` — код 0. Проверены все виды значений, наследование, свойства, сборка мусора внутри вызова, объекты из другой кучи и OOM. В общей сборке с CMake `a516b59`, модулями из `f38d413` и функциями `69b3a2e` прошли 17 из 17 тестов в каждом режиме (Debug, Release, ASan и UBSan вместе). Тест итераторов `ffaf3c5` прошёл с заменой `.value = a.as.object` на `.value = a` во временной копии. | [6a8236c](https://github.com/Zaynab09/Our_Language/commit/6a8236c70b1f2cb748d226544785f83cedfe73ef) | — | Ожидает ревью |
 | 2026-12-25 · [Запрос Parser](https://github.com/Zaynab09/Our_Language/blob/ffaf3c5c12b3bacf2581ce48ed25cb8722236f48/DEVELOPMENT_LOG.md#L136) по литералам списков и составным присваиваниям | AST готов к ревью. Требуется подключение в Parser, Semantic и Codegen | `cc -std=c17 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic-errors -Iinclude -DZY_AST_WITH_MEMORY -DZY_AST_WITH_LEXER prototypes/ast/{ast,test_ast}.c src/lexer/lexer.c src/memory/*.c -o /tmp/zy-ast-lists && /tmp/zy-ast-lists` — код 0. Проверены пустые и вложенные списки, порядок элементов, копирование, 7 операторов для обеих целей, ошибки и OOM. С CMake `a516b59` прошло 10/10 тестов в каждом режиме (Debug, Release, ASan и UBSan вместе). В [Semantic](https://github.com/Zaynab09/Our_Language/blob/69b3a2e3e31f0601b0540805cb29a1b13f731a4a/src/compiler/semantic.c#L266) нужен `case ZY_AST_LIST:` перед `case ZY_AST_BLOCK:`, иначе срабатывает `-Werror=switch`. С этой строкой во временной копии прошло 17/17 тестов. С пробным подключением Parser `ffaf3c5` отдельно проверены 28 составных присваиваний, три ошибки имён и шесть ошибок синтаксиса. | [5b22d67](https://github.com/Zaynab09/Our_Language/commit/5b22d674be4d7b78d48ac90d9722f5dd2031509f) | — | Ожидает ревью |
+| 2026-12-25 · Инструкции `ZY_AST_ATTEMPT` и `ZY_AST_TRIGGER` | AST протестирован. В [PR № 2](https://github.com/Zaynab09/Our_Language/pull/2) на `9483c96` для строгой сборки нужны две новые ветви `switch` в `visit` | Обе команды выше завершились с кодом 0 на GCC 14.2. Проверены три сочетания блоков, вложенность, диапазоны, ошибки ввода, отказ выделения памяти и передача проверки выходов из `ensure` анализатору. С CMake из [PR № 5](https://github.com/Zaynab09/Our_Language/pull/5) на `a516b59` прошли 10/10 тестов в каждом режиме (Debug, Release и ASan вместе с UBSan). С пробным обходом узлов во временной копии анализатора прошли 17/17 тестов, с пробным подключением парсера — 18 дополнительных проверок. | [90a48c9](https://github.com/Zaynab09/Our_Language/commit/90a48c9c2540e685ad0b7ab960b2009b9be292e8) | — | Ожидает ревью |
 
 ## Ziyodullo
 

@@ -31,7 +31,7 @@
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-25. Шаги 1–3. Общая ISA, пул, валидатор, компиляция AST, стековая VM, CLI и загрузчик | Готово к ревью | `make test` в чистом клоне и `make sanitize SANITIZE=undefined` прошли. Из .zybc получено 30. Повреждённый файл отклонён до вывода. Повторный use, цикл и отсутствие модуля проверены. `bash tests/memory/run.sh release` — 17 из 17 | [e06d9b4](https://github.com/Zaynab09/Our_Language/commit/e06d9b4152a36420b8be8ecd45c123569430aa89) | — | Ожидает ревью |
+| 2026-12-25. Шаги 1–3. Общая ISA, пул, валидатор, компиляция AST, стековая VM, CLI и загрузчик | Готово к ревью | `make test` в чистом клоне и `make sanitize SANITIZE=undefined` прошли. Из .zybc получено 30. Повреждённый файл отклонён до вывода. Повторный use, цикл и отсутствие модуля проверены. `bash tests/memory/run.sh release` — 17 из 17 | [e06d9b4](https://github.com/Zaynab09/Our_Language/commit/e06d9b4152a36420b8be8ecd45c123569430aa89) | [#6](https://github.com/Zaynab09/Our_Language/pull/6) | Ожидает ревью |
 
 ## Yahyo
 

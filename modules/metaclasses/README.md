@@ -3,7 +3,7 @@
 Owner: Ziyodullo (`feature/metaclasses`). Scope: sections 4, 5, 11, 12 and 16 of [LANGUAGE_SPEC.md](../../docs/LANGUAGE_SPEC.md).
 
 This is a native C17 module, not a second implementation of the ZYRON
-object model. The external interfaces below are **selected v0.1 contracts pending Team Lead review**; detailed numeric conversion and metaclass resolution remain open. The code demonstrates the contracts and
+object model. The external interfaces below are **selected v0.1 contracts pending Team Lead review**; metaclass resolution remains open; numeric annotation conversion follows the approved Value API. The code demonstrates the contracts and
 can be tested independently with a mock class backend. It does not yet execute
 ZYRON programs.
 
@@ -17,9 +17,10 @@ cmake --build modules/metaclasses/build --config Debug
 ctest --test-dir modules/metaclasses/build -C Debug --output-on-failure
 ```
 
-CTest registers ten independently runnable suites: diagnostic,
+CTest registers thirteen independently runnable suites: diagnostic,
 diagnostic_boundaries, types, type_boundaries, factory, factory_boundaries,
-value_status, fault_create, fault_trigger, and fault_value.
+value_status, fault_create, fault_trigger, fault_value, type_bridge,
+implicit_conversion, and literal_conversion.
 Run only a specific group with:
 
 ```sh
@@ -32,7 +33,7 @@ Static contract checks (Python standard library; no C compiler required):
 python -B -m unittest discover -s modules/metaclasses/tests -p "test_contracts.py" -v
 ```
 
-These six checks compare the specification, API enum/name mappings and
+These seven checks compare the specification, API enum/name mappings and
 CTest registration. They do not execute C code or replace CTest.
 
 Alternatively, with GCC or Clang available as `cc`:
@@ -43,6 +44,8 @@ cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/m
 ./modules/metaclasses/build/zyron_metaclasses_tests
 cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/src/fault.c modules/metaclasses/tests/fixtures/mock_runtime.c modules/metaclasses/tests/test_fault.c -o modules/metaclasses/build/zyron_fault_tests
 ./modules/metaclasses/build/zyron_fault_tests
+cc -std=c17 -Wall -Wextra -Wpedantic -I modules/metaclasses/include -I modules/metaclasses/tests/fixtures modules/metaclasses/src/type_protocol.c modules/metaclasses/src/type_adapter.c modules/metaclasses/src/diagnostic.c modules/metaclasses/src/value_diagnostic.c modules/metaclasses/tests/fixtures/mock_type.c modules/metaclasses/tests/test_type_adapter.c -o modules/metaclasses/build/zyron_type_adapter_tests
+./modules/metaclasses/build/zyron_type_adapter_tests
 ```
 
 The standalone CMake project can later be added to the team build by Nozim;
@@ -117,23 +120,24 @@ integration checks.
 
 ### 2. Type protocol (`zyron/type_protocol.h`)
 
-- `ZyTypeKind` covers the 21 approved type names. It describes annotations and
-  observations provided by the shared Value module, not runtime value tags.
+- `ZyTypeKind` covers the 21 local annotation identifiers, not shared Value tags.
+  Constants are namespaced as `ZY_META_TYPE_*`; functions as `zy_meta_type_*`.
+  This avoids C identifier/linker collisions with Yahyo's `zyron/type.h`.
 - `ZyTypeRef` may carry an opaque class identity for a specific instance type.
   These pointers are borrowed from the shared object/memory model.
-- `zy_type_from_name` and `zy_type_name` map approved names and identifiers.
-- `zy_type_match(expected, actual, callback, context)` returns YES, NO or
-  DEFERRED instead of silently accepting unresolved checks. `dynamic` accepts
-  valid known types; an actual `dynamic` against a concrete type is deferred.
-  Equal concrete kinds match. Distinct concrete nonnumeric primitive kinds
-  do not match. Numeric conversions and advanced structural/instance checks
-  are deferred where applicable. Specific instance ancestry is delegated to
-  the class backend. DEFERRED is **not** runtime permission to accept a value.
+- `zy_meta_type_from_name` and `zy_meta_type_name` map local identifiers.
+- `zy_meta_type_match(expected, actual, callback, context)` returns YES, NO or
+  DEFERRED. Unknown actual dynamic requires a runtime check; whole -> real
+  requires conversion (DEFERRED); other mismatched built-in kinds are NO.
+  Specific instance ancestry remains delegated to the class backend.
+- `zyron/type_adapter.h` bridges local IDs to shared `ZyType` by name and delegates
+  actual conversions to `zy_type_coerce` or `zy_type_coerce_literal`. No duplicate
+  production numeric conversion. See [TYPE_API.md](TYPE_API.md) for rules,
+  integration and error handling.
 
-Only safe, agreed numeric implicit conversions are selected; exact precision
-limits and conversion implementation remain open. Generics, nullable rules,
-structural callability and class covariance also remain open. The runtime adapter must obtain actual types from
-Yahyo's shared Value model; this module does not inspect raw values.
+Generics, nullable annotations, structural protocols and class covariance
+remain future work. Specific class checks must not be bypassed by the adapter,
+which handles only built-in annotation kinds.
 
 ### 3. Class factory and metaclass hooks (`zyron/class_factory.h`)
 

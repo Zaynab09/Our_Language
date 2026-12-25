@@ -51,7 +51,7 @@ class ContractTests(unittest.TestCase):
         documented = re.findall(r"^\| `([a-z]+)` \|", spec, re.M)
         header = section(read(MODULE / "include/zyron/type_protocol.h"),
                          "typedef enum ZyTypeKind", "} ZyTypeKind;")
-        declared = re.findall(r"\bZY_TYPE_([A-Z]+)", header)
+        declared = re.findall(r"\bZY_META_TYPE_([A-Z]+)", header)
         source = section(read(MODULE / "src/type_protocol.c"), "names[] = {", "};")
         implemented = re.findall(r'"([a-z]+)"', source)
         self.assertEqual(len(documented), 21)
@@ -117,6 +117,22 @@ class ContractTests(unittest.TestCase):
         self.assertIn("PRIVATE src/value_diagnostic.c src/fault.c", cmake)
         self.assertIn("ZY_OBJ_FAULT", read(MODULE / "src/fault.c"))
         self.assertIn('target_include_directories(zyron_fault_tests PRIVATE include tests/fixtures)', cmake)
+
+    def test_shared_type_adapter(self):
+        cmake = read(MODULE / "CMakeLists.txt")
+        cases = re.findall(r'\{"([a-z_]+)", (test_\w+)\}', read(MODULE / "tests/test_type_adapter.c"))
+        registration = re.search(r"foreach\(type_case ([^)]+)\)", cmake)
+        self.assertIsNotNone(registration)
+        self.assertEqual(registration.group(1).split(), [name for name, _ in cases])
+        self.assertEqual(len(cases), 3)
+        adapter = read(MODULE / "src/type_adapter.c")
+        self.assertIn("zy_type_from_name(name, strlen(name), &shared)", adapter)
+        self.assertIn("zy_type_coerce_literal(shared, value, out)", adapter)
+        self.assertIn("zy_type_coerce(shared, value, out)", adapter)
+        protocol = read(MODULE / "include/zyron/type_protocol.h")
+        self.assertNotRegex(protocol, r"\bZY_TYPE_[A-Z_]+")
+        self.assertNotRegex(protocol, r"\bzy_type_(name|from_name)\b")
+        self.assertIn("PRIVATE src/type_adapter.c", cmake)
 
 
 if __name__ == "__main__":

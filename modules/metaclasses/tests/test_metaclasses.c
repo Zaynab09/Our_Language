@@ -126,7 +126,7 @@ static bool test_diagnostic_boundaries(void)
 static ZyTypeMatch compatible(void *context, const ZyClass *expected, const ZyClass *actual)
 {
     const ZyClass *parent = context;
-    return expected == parent && actual->marker == 2 ? ZY_TYPE_YES : ZY_TYPE_NO;
+    return expected == parent && actual->marker == 2 ? ZY_META_TYPE_YES : ZY_META_TYPE_NO;
 }
 
 static bool test_types(void)
@@ -138,27 +138,27 @@ static bool test_types(void)
     };
     ZyTypeRef parsed;
     for (size_t i = 0; i < sizeof(expected_names) / sizeof(expected_names[0]); ++i) {
-        CHECK(zy_type_from_name(expected_names[i], &parsed));
-        CHECK(zy_type_valid(parsed));
-        CHECK(strcmp(zy_type_name(parsed.kind), expected_names[i]) == 0);
-        CHECK(zy_type_match(parsed, parsed, NULL, NULL) == ZY_TYPE_YES);
+        CHECK(zy_meta_type_from_name(expected_names[i], &parsed));
+        CHECK(zy_meta_type_valid(parsed));
+        CHECK(strcmp(zy_meta_type_name(parsed.kind), expected_names[i]) == 0);
+        CHECK(zy_meta_type_match(parsed, parsed, NULL, NULL) == ZY_META_TYPE_YES);
     }
-    CHECK(!zy_type_from_name("int", &parsed));
-    CHECK(parsed.kind == ZY_TYPE_INVALID);
-    CHECK(!zy_type_from_name(NULL, &parsed));
-    CHECK(!zy_type_from_name("whole", NULL));
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_WHOLE, NULL}, (ZyTypeRef){ZY_TYPE_TEXT, NULL}, NULL, NULL) == ZY_TYPE_NO);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_DYNAMIC, NULL}, (ZyTypeRef){ZY_TYPE_NIL, NULL}, NULL, NULL) == ZY_TYPE_YES);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_WHOLE, NULL}, (ZyTypeRef){ZY_TYPE_DYNAMIC, NULL}, NULL, NULL) == ZY_TYPE_DEFERRED);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_REAL, NULL}, (ZyTypeRef){ZY_TYPE_WHOLE, NULL}, NULL, NULL) == ZY_TYPE_DEFERRED);
+    CHECK(!zy_meta_type_from_name("int", &parsed));
+    CHECK(parsed.kind == ZY_META_TYPE_INVALID);
+    CHECK(!zy_meta_type_from_name(NULL, &parsed));
+    CHECK(!zy_meta_type_from_name("whole", NULL));
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_WHOLE, NULL}, (ZyTypeRef){ZY_META_TYPE_TEXT, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_DYNAMIC, NULL}, (ZyTypeRef){ZY_META_TYPE_NIL, NULL}, NULL, NULL) == ZY_META_TYPE_YES);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_WHOLE, NULL}, (ZyTypeRef){ZY_META_TYPE_DYNAMIC, NULL}, NULL, NULL) == ZY_META_TYPE_DEFERRED);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_REAL, NULL}, (ZyTypeRef){ZY_META_TYPE_WHOLE, NULL}, NULL, NULL) == ZY_META_TYPE_DEFERRED);
     ZyClass parent = {1}, child = {2}, unrelated = {3};
-    ZyTypeRef base = {ZY_TYPE_INSTANCE, &parent}, sub = {ZY_TYPE_INSTANCE, &child};
-    CHECK(zy_type_match(base, base, NULL, NULL) == ZY_TYPE_YES);
-    CHECK(zy_type_match(base, sub, NULL, NULL) == ZY_TYPE_DEFERRED);
-    CHECK(zy_type_match(base, sub, compatible, &parent) == ZY_TYPE_YES);
-    CHECK(zy_type_match(base, (ZyTypeRef){ZY_TYPE_INSTANCE, &unrelated}, compatible, &parent) == ZY_TYPE_NO);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_INSTANCE, NULL}, sub, NULL, NULL) == ZY_TYPE_YES);
-    CHECK(!zy_type_valid((ZyTypeRef){ZY_TYPE_WHOLE, &parent}));
+    ZyTypeRef base = {ZY_META_TYPE_INSTANCE, &parent}, sub = {ZY_META_TYPE_INSTANCE, &child};
+    CHECK(zy_meta_type_match(base, base, NULL, NULL) == ZY_META_TYPE_YES);
+    CHECK(zy_meta_type_match(base, sub, NULL, NULL) == ZY_META_TYPE_DEFERRED);
+    CHECK(zy_meta_type_match(base, sub, compatible, &parent) == ZY_META_TYPE_YES);
+    CHECK(zy_meta_type_match(base, (ZyTypeRef){ZY_META_TYPE_INSTANCE, &unrelated}, compatible, &parent) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_INSTANCE, NULL}, sub, NULL, NULL) == ZY_META_TYPE_YES);
+    CHECK(!zy_meta_type_valid((ZyTypeRef){ZY_META_TYPE_WHOLE, &parent}));
     return true;
 }
 
@@ -174,29 +174,35 @@ static ZyTypeMatch invalid_compatibility(void *context, const ZyClass *expected,
 static bool test_type_boundaries(void)
 {
     ZyClass parent = {1}, child = {2};
-    ZyTypeRef invalid = {ZY_TYPE_INVALID, NULL};
-    ZyTypeRef dynamic = {ZY_TYPE_DYNAMIC, NULL};
-    ZyTypeRef base = {ZY_TYPE_INSTANCE, &parent};
-    ZyTypeRef sub = {ZY_TYPE_INSTANCE, &child};
-    ZyTypeRef unspecified_instance = {ZY_TYPE_INSTANCE, NULL};
-    CHECK(zy_type_name(ZY_TYPE_INVALID) == NULL);
-    CHECK(zy_type_name((ZyTypeKind)999) == NULL);
-    CHECK(!zy_type_valid((ZyTypeRef){(ZyTypeKind)999, NULL}));
-    CHECK(zy_type_match(dynamic, invalid, NULL, NULL) == ZY_TYPE_NO);
-    CHECK(zy_type_match(invalid, dynamic, NULL, NULL) == ZY_TYPE_NO);
-    CHECK(zy_type_match(base, unspecified_instance, NULL, NULL) == ZY_TYPE_DEFERRED);
-    CHECK(zy_type_match(base, sub, invalid_compatibility, NULL) == ZY_TYPE_DEFERRED);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_LOGIC, NULL},
-                        (ZyTypeRef){ZY_TYPE_WHOLE, NULL}, NULL, NULL) == ZY_TYPE_NO);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_LIST, NULL},
-                        (ZyTypeRef){ZY_TYPE_MAP, NULL}, NULL, NULL) == ZY_TYPE_NO);
-    CHECK(zy_type_match((ZyTypeRef){ZY_TYPE_ITERATOR, NULL},
-                        (ZyTypeRef){ZY_TYPE_LIST, NULL}, NULL, NULL) == ZY_TYPE_DEFERRED);
-    for (int k = ZY_TYPE_WHOLE; k <= ZY_TYPE_DYNAMIC; ++k) {
+    ZyTypeRef invalid = {ZY_META_TYPE_INVALID, NULL};
+    ZyTypeRef dynamic = {ZY_META_TYPE_DYNAMIC, NULL};
+    ZyTypeRef base = {ZY_META_TYPE_INSTANCE, &parent};
+    ZyTypeRef sub = {ZY_META_TYPE_INSTANCE, &child};
+    ZyTypeRef unspecified_instance = {ZY_META_TYPE_INSTANCE, NULL};
+    CHECK(zy_meta_type_name(ZY_META_TYPE_INVALID) == NULL);
+    CHECK(zy_meta_type_name((ZyTypeKind)999) == NULL);
+    CHECK(!zy_meta_type_valid((ZyTypeRef){(ZyTypeKind)999, NULL}));
+    CHECK(zy_meta_type_match(dynamic, invalid, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match(invalid, dynamic, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match(base, unspecified_instance, NULL, NULL) == ZY_META_TYPE_DEFERRED);
+    CHECK(zy_meta_type_match(base, sub, invalid_compatibility, NULL) == ZY_META_TYPE_DEFERRED);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_LOGIC, NULL},
+                        (ZyTypeRef){ZY_META_TYPE_WHOLE, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_LIST, NULL},
+                        (ZyTypeRef){ZY_META_TYPE_MAP, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_ITERATOR, NULL},
+                        (ZyTypeRef){ZY_META_TYPE_LIST, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_WHOLE, NULL},
+                          (ZyTypeRef){ZY_META_TYPE_REAL, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_OCTET, NULL},
+                          (ZyTypeRef){ZY_META_TYPE_WHOLE, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    CHECK(zy_meta_type_match((ZyTypeRef){ZY_META_TYPE_REAL, NULL},
+                          (ZyTypeRef){ZY_META_TYPE_OCTET, NULL}, NULL, NULL) == ZY_META_TYPE_NO);
+    for (int k = ZY_META_TYPE_WHOLE; k <= ZY_META_TYPE_DYNAMIC; ++k) {
         ZyTypeRef kind = {(ZyTypeKind)k, NULL};
-        CHECK(zy_type_match(dynamic, kind, NULL, NULL) == ZY_TYPE_YES);
-        CHECK(zy_type_match(kind, dynamic, NULL, NULL) ==
-              (k == ZY_TYPE_DYNAMIC ? ZY_TYPE_YES : ZY_TYPE_DEFERRED));
+        CHECK(zy_meta_type_match(dynamic, kind, NULL, NULL) == ZY_META_TYPE_YES);
+        CHECK(zy_meta_type_match(kind, dynamic, NULL, NULL) ==
+              (k == ZY_META_TYPE_DYNAMIC ? ZY_META_TYPE_YES : ZY_META_TYPE_DEFERRED));
     }
     return true;
 }

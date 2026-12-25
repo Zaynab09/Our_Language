@@ -36,6 +36,15 @@ static inline ZyValue zy_nil(void) { return (ZyValue){.tag = ZY_VALUE_NIL}; }
 static inline ZyValue zy_whole(int64_t whole) {
     return (ZyValue){.tag = ZY_VALUE_WHOLE, .as.whole = whole};
 }
+static inline ZyValue zy_real(double real) {
+    return (ZyValue){.tag = ZY_VALUE_REAL, .as.real = real};
+}
+static inline ZyValue zy_octet(uint8_t octet) {
+    return (ZyValue){.tag = ZY_VALUE_OCTET, .as.octet = octet};
+}
+static inline ZyValue zy_logic(bool logic) {
+    return (ZyValue){.tag = ZY_VALUE_LOGIC, .as.logic = logic};
+}
 static inline ZyValue zy_from_object(ZyGcObject *object) {
     return (ZyValue){.tag = ZY_VALUE_OBJECT, .as.object = object};
 }

@@ -7,6 +7,7 @@ typedef const ZyAstNode Node;
 typedef struct {
     ZyTokenStream *stream;
     ZyAstArena *arena;
+    const char *source;
     ZyParseResult result;
     size_t end; /* Last consumed non-layout token, including closing delimiters. */
 } Parser;

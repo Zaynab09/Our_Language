@@ -2,6 +2,7 @@
 
 bool parser_open(Parser *p, ZySource source)
 {
+    p->source = source.bytes;
     ZyLexStatus status = p->arena ? zy_tokens_open(source, &p->stream) : ZY_LEX_BAD_ARGUMENT;
     if (status == ZY_LEX_READY) return true;
     p->result.error = status == ZY_LEX_OOM ? "out of memory" : "invalid input";
@@ -108,7 +109,28 @@ static Node *prefix(Parser *p, int min_bp, unsigned depth)
     else if (t.kind == ZY_T_WHOLE || t.kind == ZY_T_REAL || t.kind == ZY_T_TEXT ||
              t.kind == ZY_T_RUNE || t.code == ZY_KW_NIL || t.code == ZY_KW_TRUE ||
              t.code == ZY_KW_FALSE) spec.kind = ZY_AST_LITERAL;
-    else if (t.code == ZY_D_LPAREN) {
+    else if (t.code == ZY_D_LBRACKET) {
+        ZyToken open = zy_parser_advance(p);
+        NodeList items = {0};
+        Node *list = NULL;
+        if (peek(p).code != ZY_D_RBRACKET) {
+            for (;;) {
+                if (!zy_parser_append(p, &items, zy_parser_expression(p, 0, depth + 1))) goto list_done;
+                if (peek(p).code != ZY_D_COMMA) break;
+                zy_parser_advance(p);
+                if (peek(p).code == ZY_D_RBRACKET) break;
+            }
+        }
+        if (close_delimiter(p, open, ZY_D_RBRACKET, "expected ]")) {
+            spec.kind = ZY_AST_LIST;
+            spec.span.end = p->end;
+            spec.as.children = list_view(items);
+            list = zy_parser_make(p, spec);
+        }
+list_done:
+        free(items.items);
+        return list;
+    } else if (t.code == ZY_D_LPAREN) {
         zy_parser_advance(p);
         Node *inside = zy_parser_expression(p, 0, depth + 1);
         return inside && close_delimiter(p, t, ZY_D_RPAREN, "expected )") ? inside : NULL;

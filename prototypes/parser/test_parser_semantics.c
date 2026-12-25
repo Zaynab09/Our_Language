@@ -27,5 +27,9 @@ int main(void)
     check("show(this)\n", ZY_SEMANTIC_UNKNOWN_NAME);
     check("x = 0\nx += 1\n", ZY_SEMANTIC_OK);
     check("seal x = 0\nx += 1\n", ZY_SEMANTIC_SEALED_REASSIGNED);
+    check("attempt:\n    trigger \"x\"\nrescue:\n    show(1)\nensure:\n    show(2)\n",
+          ZY_SEMANTIC_OK);
+    check("func f():\n    attempt:\n        null\n    ensure:\n        give 1\n",
+          ZY_SEMANTIC_LEAVES_ENSURE);
     puts("Parser + Semantic regressions passed");
 }

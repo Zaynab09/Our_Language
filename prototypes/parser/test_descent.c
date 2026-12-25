@@ -104,21 +104,54 @@ static void nested(void)
 
 static void blueprint(void)
 {
-    ZySource src = source("use animals\nblueprint Dog(Animal, Pet):\n"
+    ZySource src = source("use animals\nblueprint Dog(Animal):\n"
                           "    func speak(this):\n        give this.sound\n");
     ZyAstArena arena = {.limit = 512};
     ZyAstList list = view(zy_parse_program(src, &arena).root, ZY_AST_MODULE)->as.children;
     assert(list.count == 2);
     check_span(view(list.items[0], ZY_AST_USE)->as.module_name, 4, 11);
     const ZyAstSpec *type = view(list.items[1], ZY_AST_BLUEPRINT);
-    assert(type->as.blueprint.bases.count == 2);
-    check_span(view(type->as.blueprint.bases.items[1], ZY_AST_NAME)->span, 34, 37);
+    assert(type->as.blueprint.bases.count == 1);
+    check_span(view(type->as.blueprint.bases.items[0], ZY_AST_NAME)->span, 26, 32);
     const ZyAstSpec *fn = view(child(type->as.blueprint.body, 0), ZY_AST_FUNC);
     assert(fn->as.func.params.count == 1);
     view(fn->as.func.params.items[0], ZY_AST_NAME);
     const ZyAstSpec *give = view(child(fn->as.func.body, 0), ZY_AST_GIVE);
     view(view(give->as.single.expr, ZY_AST_MEMBER)->as.member.object, ZY_AST_NAME);
     test_reset(&arena);
+}
+
+static void attempts(void)
+{
+    ZySource src = source("attempt:\n    trigger \"x\"\nrescue:\n    skip\nensure:\n"
+                          "    attempt:\n        null\n    ensure:\n        stop\n");
+    ZyAstArena arena = {.limit = 512};
+    ZyParseResult parsed = zy_parse_program(src, &arena);
+    assert(parsed.root && !parsed.error);
+    ZyAstList list = view(parsed.root, ZY_AST_MODULE)->as.children;
+    assert(list.count == 1);
+    const ZyAstSpec *outer = view(list.items[0], ZY_AST_ATTEMPT);
+    view(child(outer->as.attempt.body, 0), ZY_AST_TRIGGER);
+    view(child(outer->as.attempt.rescue, 0), ZY_AST_SKIP);
+    const ZyAstSpec *inner = view(child(outer->as.attempt.ensure, 0), ZY_AST_ATTEMPT);
+    assert(inner->as.attempt.ensure && !inner->as.attempt.rescue);
+    view(child(inner->as.attempt.ensure, 0), ZY_AST_STOP);
+    test_reset(&arena);
+
+    const char *bad[] = {
+        "attempt:\n    null\n",
+        "attempt:\n    null\nensure:\n    null\nrescue:\n    null\n",
+        "rescue:\n    null\n",
+        "trigger\n"
+    };
+    const char *messages[] = {
+        "expected rescue or ensure", "expected operand", "expected operand", "expected operand"
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        parsed = zy_parse_program(source(bad[i]), &arena);
+        assert(!parsed.root && parsed.error && strstr(parsed.error, messages[i]));
+        test_reset(&arena);
+    }
 }
 
 static void compound_assignments(void)
@@ -141,11 +174,53 @@ static void compound_assignments(void)
     }
 }
 
+static void aggregate_syntax(void)
+{
+    ZyAstArena arena = {.limit = 512};
+    ZyParseResult r = zy_parse_program(source("items = [1, 2]\nitems[0] += 3\nuser.name *= 2\n"), &arena);
+    assert(r.root && !r.error);
+    ZyAstList statements = view(r.root, ZY_AST_MODULE)->as.children;
+    const ZyAstSpec *list = view(view(statements.items[0], ZY_AST_ASSIGN)->as.assign.value, ZY_AST_LIST);
+    assert(list->as.children.count == 2);
+    const ZyAstSpec *index = view(statements.items[1], ZY_AST_ASSIGN);
+    assert(index->as.assign.compound_op.end - index->as.assign.compound_op.begin == 2);
+    view(index->as.assign.target, ZY_AST_INDEX);
+    const ZyAstSpec *member = view(statements.items[2], ZY_AST_ASSIGN);
+    assert(member->as.assign.compound_op.end - member->as.assign.compound_op.begin == 2);
+    view(member->as.assign.target, ZY_AST_MEMBER);
+    test_reset(&arena);
+}
+
+static void blueprint_meta(void)
+{
+    ZyAstArena arena = {.limit = 512};
+    ZyParseResult r = zy_parse_program(source("blueprint User(Base, meta=Meta):\n    func init(this):\n        null\n"), &arena);
+    assert(r.root && !r.error);
+    const ZyAstSpec *type = view(view(r.root, ZY_AST_MODULE)->as.children.items[0], ZY_AST_BLUEPRINT);
+    assert(type->as.blueprint.bases.count == 1);
+    assert(view(type->as.blueprint.meta, ZY_AST_NAME));
+    test_reset(&arena);
+    const char *bad[] = {
+        "blueprint User(meta=Meta, Base):\n    null\n",
+        "blueprint User(meta=Meta, meta=Other):\n    null\n",
+        "blueprint User(Base, metaclass=Meta):\n    null\n",
+        "blueprint User(Base, meta=):\n    null\n",
+        "blueprint User(Base, Other):\n    null\n"
+    };
+    const char *messages[] = {
+        "meta clause must be last", "duplicate meta clause",
+        "expected base name or meta=Name", "expected metaclass name",
+        "blueprint supports at most one base"
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        r = zy_parse_program(source(bad[i]), &arena);
+        assert(!r.root && r.error && strstr(r.error, messages[i]));
+    }
+}
+
 static void errors(void)
 {
     const struct { const char *text, *error; size_t begin, end; } cases[] = {
-        {"a[f()] += 1", "compound assignment requires a simple name", 7, 9},
-        {"a.x *= 2", "compound assignment requires a simple name", 4, 6},
         {"x +=", "expected operand", 4, 4},
         {"when x:\nx", "expected indent", 8, 9}, {"until x\n", "expected colon", 7, 8},
         {"func f(a,):", "expected parameter name", 9, 10},
@@ -172,10 +247,13 @@ static void errors(void)
 int main(void)
 {
     test_pratt();
+    aggregate_syntax();
+    blueprint_meta();
     example();
     nested();
     blueprint();
     compound_assignments();
+    attempts();
     errors();
     puts("Parser integration tests passed");
 }

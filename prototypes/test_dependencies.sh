@@ -1,8 +1,8 @@
 # Published revisions used by the Parser and Iterator integration tests.
 develop=ea818a495cd775ab3d70eae1e1f246d4351a6271
-classes=c54b8c01f87bb8334eab1f58971d206586b15966
+classes=9416ed0c8039b3286377d530bd9994f1d732f177
 value=a025641b323f95cdca3fba5da73979317a3ddc6c
-functions=23e3e1a4dc5308ab7b6528128ecdd0be475cc206
+functions=987f75ce86a6ebcba6bea8f5940f7fd528c15776
 
 # Full clones already contain these objects. Fetch a missing pin in shallow
 # or single-branch clones without moving any local or remote-tracking branch.

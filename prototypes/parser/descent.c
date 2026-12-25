@@ -1,5 +1,6 @@
 #include "descent.h"
 #include "parser_internal.h"
+#include <string.h>
 
 static Node *statement(Parser *p, unsigned depth);
 
@@ -77,12 +78,58 @@ done:
     return result;
 }
 
-static bool name_list(Parser *p, NodeList *names, bool params)
+static Node *attempt(Parser *p, ZyAstSpec spec, unsigned depth)
+{
+    spec.as.attempt.body = block(p, depth);
+    if (!spec.as.attempt.body) return NULL;
+    if (peek(p).code == ZY_KW_RESCUE) {
+        zy_parser_advance(p);
+        spec.as.attempt.rescue = block(p, depth);
+        if (!spec.as.attempt.rescue) return NULL;
+    }
+    if (peek(p).code == ZY_KW_ENSURE) {
+        zy_parser_advance(p);
+        spec.as.attempt.ensure = block(p, depth);
+        if (!spec.as.attempt.ensure) return NULL;
+    }
+    if (!spec.as.attempt.rescue && !spec.as.attempt.ensure)
+        return zy_parser_fail(p, "expected rescue or ensure");
+    spec.span.end = p->end;
+    return zy_parser_make(p, spec);
+}
+
+static bool name_list(Parser *p, NodeList *names, bool params, Node **meta)
 {
     zy_parser_advance(p); /* Opening parenthesis. */
     if (peek(p).code != ZY_D_RPAREN) {
         for (;;) {
             ZyToken t = peek(p);
+            if (!params && t.kind == ZY_T_NAME &&
+                zy_tokens_peek(p->stream, 1).code == ZY_OP_ASSIGN) {
+                if (*meta) { zy_parser_fail(p, "duplicate meta clause"); return false; }
+                ZySourceSpan spelling = t.span;
+                if (spelling.end - spelling.begin != 4 ||
+                    memcmp(p->source + spelling.begin, "meta", 4) != 0)
+                    { zy_parser_fail(p, "expected base name or meta=Name"); return false; }
+                zy_parser_advance(p);
+                zy_parser_advance(p);
+                if (peek(p).kind != ZY_T_NAME)
+                    { zy_parser_fail(p, "expected metaclass name"); return false; }
+                ZyAstSpec meta_spec = {.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span};
+                *meta = zy_parser_make(p, meta_spec);
+                if (!*meta) return false;
+                if (peek(p).code == ZY_D_COMMA) {
+                    zy_parser_advance(p);
+                    ZyToken following = peek(p);
+                    if (following.kind == ZY_T_NAME &&
+                        zy_tokens_peek(p->stream, 1).code == ZY_OP_ASSIGN &&
+                        following.span.end - following.span.begin == 4 &&
+                        memcmp(p->source + following.span.begin, "meta", 4) == 0)
+                        { zy_parser_fail(p, "duplicate meta clause"); return false; }
+                    { zy_parser_fail(p, "meta clause must be last"); return false; }
+                }
+                break;
+            }
             /* Semantic checks the receiver in the context of its blueprint. */
             bool receiver = params && t.code == ZY_KW_THIS;
             if (t.kind != ZY_T_NAME && !receiver) {
@@ -105,11 +152,16 @@ static Node *declaration(Parser *p, ZyAstSpec spec, unsigned depth)
         return zy_parser_fail(p, func ? "expected function name" : "expected blueprint name");
     ZySourceSpan name = zy_parser_advance(p).span;
     NodeList names = {0};
+    Node *meta = NULL;
     Node *result = NULL;
     if (peek(p).code == ZY_D_LPAREN) {
-        if (!name_list(p, &names, func)) goto done;
+        if (!name_list(p, &names, func, &meta)) goto done;
     } else if (func) {
         return zy_parser_fail(p, "expected (");
+    }
+    if (!func && names.count > 1) {
+        zy_parser_fail(p, "blueprint supports at most one base");
+        goto done;
     }
     Node *body = block(p, depth);
     if (!body) goto done;
@@ -121,6 +173,7 @@ static Node *declaration(Parser *p, ZyAstSpec spec, unsigned depth)
         spec.as.blueprint.name = name;
         spec.as.blueprint.bases = list_view(names);
         spec.as.blueprint.body = body;
+        spec.as.blueprint.meta = meta;
     }
     spec.span.end = p->end;
     result = zy_parser_make(p, spec);
@@ -163,10 +216,12 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
                 return NULL;
             }
             if (compound) {
-                if (kind != ZY_AST_NAME)
-                    return zy_parser_fail(p, "compound assignment requires a simple name");
-                binary_op = op.span;
-                binary_op.end--; /* Exclude the trailing '=' from the binary operator. */
+                if (kind == ZY_AST_NAME) {
+                    binary_op = op.span;
+                    binary_op.end--;
+                } else {
+                    spec.as.assign.compound_op = op.span;
+                }
             }
             zy_parser_advance(p);
             spec.as.assign.target = lhs;
@@ -204,6 +259,8 @@ static Node *statement(Parser *p, unsigned depth)
     case ZY_KW_EMIT: spec.kind = ZY_AST_EMIT; break;
     case ZY_KW_STOP: spec.kind = ZY_AST_STOP; break;
     case ZY_KW_SKIP: spec.kind = ZY_AST_SKIP; break;
+    case ZY_KW_ATTEMPT: spec.kind = ZY_AST_ATTEMPT; break;
+    case ZY_KW_TRIGGER: spec.kind = ZY_AST_TRIGGER; break;
     case ZY_KW_NULL: spec.kind = ZY_AST_NULL; break;
     default:
         spec.kind = ZY_AST_ASSIGN;
@@ -215,6 +272,7 @@ static Node *statement(Parser *p, unsigned depth)
     case ZY_AST_BLUEPRINT:
     case ZY_AST_FUNC: return declaration(p, spec, depth);
     case ZY_AST_WHEN: return conditional(p, spec, depth);
+    case ZY_AST_ATTEMPT: return attempt(p, spec, depth);
     case ZY_AST_CYCLE:
         if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected cycle variable");
         spec.as.cycle.name = zy_parser_advance(p).span;
@@ -231,7 +289,7 @@ static Node *statement(Parser *p, unsigned depth)
         if (!spec.as.until.body) return NULL;
         break;
     default:
-        if (spec.kind == ZY_AST_EMIT || spec.kind == ZY_AST_GIVE) {
+        if (spec.kind == ZY_AST_EMIT || spec.kind == ZY_AST_GIVE || spec.kind == ZY_AST_TRIGGER) {
             spec.as.single.expr = zy_parser_expression(p, 0, 0);
             if (!spec.as.single.expr) return NULL;
         } else if (spec.kind == ZY_AST_USE) {

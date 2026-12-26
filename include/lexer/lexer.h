@@ -123,13 +123,13 @@ typedef enum { ZY_LEX_READY, ZY_LEX_BAD_ARGUMENT, ZY_LEX_OOM } ZyLexStatus;
  *   exponent alone also makes REAL. "1." is WHOLE then DOT. No sign. The
  *   exponent sign is optional; "e" is lower case.
  * - TEXT "..." and RUNE '...' stay on one line; spans include the quotes. A
- *   backslash protects the next byte; escapes are decoded by later stages. A
+ *   backslash protects the next byte; lexer/literal.h decodes the escapes. A
  *   rune holds one valid UTF-8 character or a backslash and one ASCII character.
  *   OPEN_* spans stop before the line break.
  * - A UTF-8 byte order mark at offset 0 is skipped and is not indentation.
  * - A \r not followed by \n is BAD_CHAR outside quotes and comments.
- * - Invalid UTF-8 inside TEXT is not checked here; the stage that decodes
- *   escapes must reject it.
+ * - Unknown escapes, and invalid UTF-8 inside TEXT, are not checked here;
+ *   lexer/literal.h rejects them.
  *
  * Notes for the Parser: an unclosed bracket removes the layout tokens of the
  * rest of the file, so report the opener and stop. A tab-indented block has no

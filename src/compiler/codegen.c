@@ -196,6 +196,7 @@ static bool load_name(Compiler *c, ZySourceSpan span)
         return emit(c, ZY_BC_LOAD, (size_t)ref.index);
     case ZY_NAME_BUILTIN:
         if (matches(c, span, "show")) return emit(c, ZY_BC_LOAD_SHOW, 0);
+        if (matches(c, span, "input")) return emit(c, ZY_BC_LOAD_INPUT, 0);
         return zy_exec_error(c->error, span.begin, "CompileError: unsupported builtin %.80s",
                              c->semantic->name);
     case ZY_NAME_CAPTURE:

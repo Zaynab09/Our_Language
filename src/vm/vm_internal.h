@@ -24,6 +24,7 @@ typedef struct {
     ZyGcObject *unset; /* internal marker, distinct from a captured nil */
     ZyCapture **captures; /* per-run descriptors decoded from function prefixes */
     ZyGcObject *show;
+    ZyGcObject *input;
     ZyGcObject *imports[ZY_EXEC_MAX_MODULES];
     ZyImport import_module;
     void *import_context;

@@ -10,6 +10,7 @@
 #endif
 
 static const ZyFunction builtin_show = {.name = "show"};
+static const ZyFunction builtin_input = {.name = "input"};
 
 static void trace_stack(const void *source, ZyVisit visit, void *context)
 {
@@ -17,6 +18,7 @@ static void trace_stack(const void *source, ZyVisit visit, void *context)
     if (vm->unset) visit(vm->unset, context);
     if (vm->loop) zy_vm_trace_tasks(vm, visit, context);
     if (vm->show) visit(vm->show, context);
+    if (vm->input) visit(vm->input, context);
     if (vm->fault.tag == ZY_VALUE_OBJECT) visit(vm->fault.as.object, context);
     for (size_t i = 0; i < ZY_EXEC_MAX_MODULES; i++) {
         if (vm->imports[i]) visit(vm->imports[i], context);
@@ -182,6 +184,35 @@ static bool load_function(VM *vm, const ZyCallFrame *frame, size_t index)
     return true;
 }
 
+/* One line of standard input as text, without the line break. */
+static bool read_line(VM *vm, ZyValue *out)
+{
+    char *bytes = NULL;
+    size_t length = 0, capacity = 0;
+    int c;
+    if (fflush(vm->out) == EOF) return zy_exec_error(vm->error, vm->ip, "IOError: input failed");
+    while ((c = getchar()) != EOF && c != '\n') {
+        if (length == capacity) {
+            capacity = capacity ? capacity * 2 : 64;
+            char *grown = capacity > length ? realloc(bytes, capacity) : NULL;
+            if (!grown) {
+                free(bytes);
+                return value_error(vm, ZY_VAL_OOM);
+            }
+            bytes = grown;
+        }
+        bytes[length++] = (char)c;
+    }
+    if (ferror(stdin) || (c == EOF && !length)) {
+        free(bytes);
+        return zy_vm_error(vm, ZY_ERROR_RUNTIME, "input: nothing left to read");
+    }
+    if (length && bytes[length - 1] == '\r') length--;
+    ZyValueStatus status = zy_text_new(vm->module->heap, bytes, length, out);
+    free(bytes);
+    return status == ZY_VAL_OK || value_error(vm, status);
+}
+
 static bool call(VM *vm, size_t argc)
 {
     size_t slot = vm->state.top - argc - 1;
@@ -190,6 +221,13 @@ static bool call(VM *vm, size_t argc)
         return zy_vm_error(vm, ZY_ERROR_TYPE, "value is not callable");
     }
     const ZyClosure *closure = zy_gc_data(value.as.object);
+    if (closure->function == &builtin_input) {
+        if (argc) return zy_vm_error(vm, ZY_ERROR_TYPE, "input() takes no arguments");
+        ZyValue line;
+        if (!read_line(vm, &line)) return false;
+        vm->state.stack[slot] = line;
+        return true;
+    }
     if (closure->function != &builtin_show) {
         const ZyChunk *chunk = (const ZyChunk *)closure->function;
         if (chunk->is_stream) return zy_vm_stream(vm, chunk, argc);
@@ -346,6 +384,12 @@ static bool execute(VM *vm, size_t first, ZyValueStep *step)
                 vm->show = zy_closure_new(module->heap, &builtin_show, NULL, 0, NULL, NULL);
             if (!vm->show) return value_error(vm, ZY_VAL_OOM);
             vm->state.stack[vm->state.top++] = zy_from_object(vm->show);
+            break;
+        case ZY_BC_LOAD_INPUT:
+            if (!vm->input)
+                vm->input = zy_closure_new(module->heap, &builtin_input, NULL, 0, NULL, NULL);
+            if (!vm->input) return value_error(vm, ZY_VAL_OOM);
+            vm->state.stack[vm->state.top++] = zy_from_object(vm->input);
             break;
         case ZY_BC_IMPORT: {
             const char *name = zy_text_view(module->constants[arg])->bytes;

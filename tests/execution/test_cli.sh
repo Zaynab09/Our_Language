@@ -245,3 +245,13 @@ ln -s a.zy "$tmp/self.zy"
 printf 'show(1)\nuse self\n' > "$tmp/a.zy"
 "$zyron" compile "$tmp/a.zy"
 expect_failure '1\n' 'ImportError: cyclic import: a -> a' exec "$tmp/a.zybc"
+
+# input() returns one line of standard input as text, without the line break.
+printf 'name = input()\nshow("hi", name)\nshow(input() + "!")\n' > "$tmp/input.zy"
+printf 'Ali Vali\r\n\n' | "$zyron" run "$tmp/input.zy" > "$tmp/actual"
+printf 'hi Ali Vali\n!\n' > "$tmp/expected"
+diff -u "$tmp/expected" "$tmp/actual"
+printf 'show(input())\n' > "$tmp/eof.zy"
+expect_error 'nothing left to read' run "$tmp/eof.zy" < /dev/null
+printf 'input(1)\n' > "$tmp/args.zy"
+expect_error 'input() takes no arguments' run "$tmp/args.zy"

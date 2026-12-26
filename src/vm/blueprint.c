@@ -19,7 +19,7 @@ static bool class_error(VM *vm, ZyClassStatus status)
 /* The adapter retains the selected metaclass for the full call. */
 static const ZyFunction *method_function(const VM *vm, ZyValue value)
 {
-    if (value.tag != ZY_VALUE_OBJECT || value.as.object == vm->show ||
+    if (value.tag != ZY_VALUE_OBJECT || value.as.object == vm->show || value.as.object == vm->input ||
         zy_object_kind(value) != ZY_OBJ_CALLABLE) return NULL;
     const ZyClosure *closure = zy_gc_data(value.as.object);
     return closure->function;

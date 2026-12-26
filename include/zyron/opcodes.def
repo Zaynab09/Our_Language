@@ -16,6 +16,7 @@ ZY_OP(CHECK_TYPE,    0x0b, 4, 1, 1)
 ZY_OP(CAPTURE_LOCAL, 0x0c, 4, 0, 0)
 ZY_OP(CAPTURE_OUTER, 0x0d, 4, 0, 0)
 ZY_OP(LOAD_CAPTURE,  0x0e, 4, 0, 1)
+ZY_OP(LOAD_INPUT,    0x0f, 0, 0, 1)
 
 /* The same names select the corresponding operations in the Value API. */
 ZY_BINARY_OP(ADD,   0x10, "+")

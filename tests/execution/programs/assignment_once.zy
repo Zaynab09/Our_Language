@@ -1,0 +1,30 @@
+blueprint Box:
+    value = 5
+items = [[3], []]
+func target():
+    show("target")
+    give items[0]
+func index():
+    show("index")
+    give 0
+func receiver():
+    show("receiver")
+    give Box
+func rhs():
+    show("rhs")
+    items[0][0] = 100
+    Box.value = 100
+    give 4
+target()[index()] += rhs()
+show(items)
+Box.value = 5
+receiver().value *= rhs()
+show(Box.value)
+attempt:
+    items[0][2] += rhs()
+rescue:
+    show("index error")
+attempt:
+    Box.value //= 0
+rescue:
+    show("unchanged", Box.value)

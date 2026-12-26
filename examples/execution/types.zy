@@ -1,0 +1,14 @@
+seal units: whole = 3
+price: real = 5
+code: octet = 255
+
+func total(count: whole, cost: real):
+    give count * cost
+
+show(price, total(units, price), code)
+
+input_value: dynamic = "three"
+attempt:
+    show(total(input_value, price))
+rescue:
+    show("expected a whole number")

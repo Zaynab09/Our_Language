@@ -1,0 +1,13 @@
+blueprint Audit:
+    func before_create(this, name):
+        show("Creating", name)
+    func after_create(this, cls):
+        cls.ready = cls.enabled
+
+blueprint User(meta=Audit):
+    enabled = true
+
+blueprint Admin(User):
+    null
+
+show(User.ready, Admin.ready)

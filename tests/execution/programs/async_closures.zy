@@ -1,0 +1,21 @@
+async func tick():
+    give "!"
+
+func make(prefix):
+    async func inner(extra):
+        func format():
+            give prefix + extra
+        attempt:
+            extra = extra + await tick()
+            give format
+        ensure:
+            extra = extra + await tick()
+    prefix = prefix + "-"
+    give inner
+
+prefix = "global"
+one = make("A")("one")
+two = make("B")("two")
+first = await one
+second = await two
+show(first(), second(), prefix)

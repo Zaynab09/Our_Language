@@ -101,6 +101,95 @@ static bool close_delimiter(Parser *p, ZyToken open, ZyTokenCode close, const ch
     return false;
 }
 
+/* One-item parentheses group an expression unless there is a comma.
+ * An empty brace pair is a map. The first colon distinguishes nonempty
+ * maps from sets, and all following entries must have the same form. */
+static Node *collection(Parser *p, unsigned depth)
+{
+    ZyToken open = zy_parser_advance(p);
+    ZyAstSpec spec = {.span = open.span};
+    ZyTokenCode close;
+    const char *message;
+    if (open.code == ZY_D_LPAREN) {
+        spec.kind = ZY_AST_TUPLE;
+        close = ZY_D_RPAREN;
+        message = "expected )";
+    } else if (open.code == ZY_D_LBRACE) {
+        spec.kind = ZY_AST_MAP;
+        close = ZY_D_RBRACE;
+        message = "expected }";
+    } else {
+        spec.kind = ZY_AST_LIST;
+        close = ZY_D_RBRACKET;
+        message = "expected ]";
+    }
+    NodeList items = {0};
+    Node *result = NULL;
+    while (peek(p).code != close) {
+        Node *item = zy_parser_expression(p, 0, depth + 1);
+        if (!item) goto done;
+        if (!items.count) {
+            if (spec.kind == ZY_AST_TUPLE && peek(p).code != ZY_D_COMMA)
+                return close_delimiter(p, open, close, message) ? item : NULL;
+            if (spec.kind == ZY_AST_MAP && peek(p).code != ZY_D_COLON)
+                spec.kind = ZY_AST_SET;
+        }
+        if (!zy_parser_append(p, &items, item)) goto done;
+        if (spec.kind == ZY_AST_MAP) {
+            if (!zy_parser_expect(p, ZY_D_COLON, "expected : after map key") ||
+                !zy_parser_append(p, &items, zy_parser_expression(p, 0, depth + 1))) goto done;
+        } else if (spec.kind == ZY_AST_SET && peek(p).code == ZY_D_COLON) {
+            zy_parser_fail(p, "cannot mix set elements and map entries");
+            goto done;
+        }
+        if (peek(p).code != ZY_D_COMMA) break;
+        zy_parser_advance(p);
+    }
+    if (close_delimiter(p, open, close, message)) {
+        spec.span.end = p->end;
+        spec.as.children = list_view(items);
+        result = zy_parser_make(p, spec);
+    }
+done:
+    free(items.items);
+    return result;
+}
+
+static Node *subscript(Parser *p, ZySourceSpan start, Node *left, unsigned depth)
+{
+    ZyToken open = zy_parser_advance(p);
+    ZyAstSpec spec = {.span = start};
+    Node *first = NULL;
+    if (peek(p).code != ZY_D_COLON) {
+        first = zy_parser_expression(p, 0, depth + 1);
+        if (!first) return NULL;
+    }
+    if (peek(p).code != ZY_D_COLON) {
+        spec.kind = ZY_AST_INDEX;
+        spec.as.index.object = left;
+        spec.as.index.index = first;
+    } else {
+        spec.kind = ZY_AST_SLICE;
+        spec.as.slice.object = left;
+        spec.as.slice.start = first;
+        zy_parser_advance(p);
+        if (peek(p).code != ZY_D_RBRACKET && peek(p).code != ZY_D_COLON) {
+            spec.as.slice.stop = zy_parser_expression(p, 0, depth + 1);
+            if (!spec.as.slice.stop) return NULL;
+        }
+        if (peek(p).code == ZY_D_COLON) {
+            zy_parser_advance(p);
+            if (peek(p).code != ZY_D_RBRACKET) {
+                spec.as.slice.step = zy_parser_expression(p, 0, depth + 1);
+                if (!spec.as.slice.step) return NULL;
+            }
+        }
+    }
+    if (!close_delimiter(p, open, ZY_D_RBRACKET, "expected ]")) return NULL;
+    spec.span.end = p->end;
+    return zy_parser_make(p, spec);
+}
+
 static Node *prefix(Parser *p, int min_bp, unsigned depth)
 {
     ZyToken t = peek(p);
@@ -109,31 +198,8 @@ static Node *prefix(Parser *p, int min_bp, unsigned depth)
     else if (t.kind == ZY_T_WHOLE || t.kind == ZY_T_REAL || t.kind == ZY_T_TEXT ||
              t.kind == ZY_T_RUNE || t.code == ZY_KW_NIL || t.code == ZY_KW_TRUE ||
              t.code == ZY_KW_FALSE) spec.kind = ZY_AST_LITERAL;
-    else if (t.code == ZY_D_LBRACKET) {
-        ZyToken open = zy_parser_advance(p);
-        NodeList items = {0};
-        Node *list = NULL;
-        if (peek(p).code != ZY_D_RBRACKET) {
-            for (;;) {
-                if (!zy_parser_append(p, &items, zy_parser_expression(p, 0, depth + 1))) goto list_done;
-                if (peek(p).code != ZY_D_COMMA) break;
-                zy_parser_advance(p);
-                if (peek(p).code == ZY_D_RBRACKET) break;
-            }
-        }
-        if (close_delimiter(p, open, ZY_D_RBRACKET, "expected ]")) {
-            spec.kind = ZY_AST_LIST;
-            spec.span.end = p->end;
-            spec.as.children = list_view(items);
-            list = zy_parser_make(p, spec);
-        }
-list_done:
-        free(items.items);
-        return list;
-    } else if (t.code == ZY_D_LPAREN) {
-        zy_parser_advance(p);
-        Node *inside = zy_parser_expression(p, 0, depth + 1);
-        return inside && close_delimiter(p, t, ZY_D_RPAREN, "expected )") ? inside : NULL;
+    else if (t.code == ZY_D_LBRACKET || t.code == ZY_D_LBRACE || t.code == ZY_D_LPAREN) {
+        return collection(p, depth);
     } else if (t.code == ZY_OP_PLUS || t.code == ZY_OP_MINUS || t.code == ZY_OP_BIT_NOT ||
                t.code == ZY_KW_AWAIT || (t.code == ZY_KW_NOT && min_bp <= BP_NOT)) {
         zy_parser_advance(p);
@@ -186,11 +252,8 @@ Node *zy_parser_expression(Parser *p, int min_bp, unsigned depth)
             continue;
         }
         if (op.code == ZY_D_LBRACKET) {
-            zy_parser_advance(p);
-            spec.kind = ZY_AST_INDEX;
-            spec.as.index.object = left;
-            spec.as.index.index = zy_parser_expression(p, 0, depth + 1);
-            if (!spec.as.index.index || !close_delimiter(p, op, ZY_D_RBRACKET, "expected ]")) return NULL;
+            left = subscript(p, start, left, depth);
+            continue;
         } else if (op.code == ZY_OP_DOT) {
             zy_parser_advance(p);
             if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected member name");

@@ -1161,6 +1161,13 @@ static void zy_test_bad_input(void)
     assert(zy_ast_view(module)->as.children.items[0] == give);
     ZyAstSpec invalid[] = {
         {.kind = (ZyAstKind)99, .span = all},
+        {.kind = ZY_AST_MAP, .span = all, .as.children = {&literal, 1}},
+        {.kind = ZY_AST_SET, .span = all, .as.children = {&foreign_item, 1}},
+        {.kind = ZY_AST_TUPLE, .span = all, .as.children = {&noop, 1}},
+        {.kind = ZY_AST_SLICE, .span = all, .as.slice = {.start = literal}},
+        {.kind = ZY_AST_SLICE, .span = all, .as.slice = {.object = name, .stop = foreign_item}},
+        {.kind = ZY_AST_SLICE, .span = all, .as.slice = {.object = name, .step = noop}},
+        {.kind = ZY_AST_SLICE, .span = all, .as.slice = {name, literal, name, NULL}},
         {.kind = ZY_AST_TRIGGER, .span = all, .as.single.expr = NULL},
         {.kind = ZY_AST_TRIGGER, .span = all, .as.single.expr = block},
         {.kind = ZY_AST_TRIGGER, .span = all, .as.single.expr = foreign_item},

@@ -5,8 +5,11 @@
 #include <string.h>
 
 /* LANGUAGE_SPEC.md, section 14 */
-static const char *const builtins[] = {"show", "iter",  "next", "span", "input", "cancel",
-                                       "len",  "type", "whole", "real", "text"};
+static const char *const builtins[] = {
+#define ZY_BUILTIN(id, spelling, min, max) spelling,
+#include "zyron/builtins.def"
+#undef ZY_BUILTIN
+};
 
 static const char *name_text(ZySemantic *semantic, ZySourceSpan span)
 {
@@ -39,7 +42,7 @@ ZyNameRef zy_semantic_resolve(ZySemantic *semantic, ZyScope *scope, ZySourceSpan
     }
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
         if (strcmp(builtins[i], text) == 0) {
-            return (ZyNameRef){ZY_NAME_BUILTIN, -1};
+            return (ZyNameRef){ZY_NAME_BUILTIN, (int)i};
         }
     }
     return (ZyNameRef){ZY_NAME_UNKNOWN, -1};
@@ -182,6 +185,12 @@ static ZyType expression_type(ZySemantic *semantic, const ZyScope *scope, const 
         return literal_type(semantic, spec->span);
     case ZY_AST_LIST:
         return ZY_TYPE_LIST;
+    case ZY_AST_TUPLE:
+        return ZY_TYPE_TUPLE;
+    case ZY_AST_MAP:
+        return ZY_TYPE_MAP;
+    case ZY_AST_SET:
+        return ZY_TYPE_SET;
     case ZY_AST_NAME: {
         const char *name = name_text(semantic, spec->span);
         for (; scope != NULL; scope = scope->parent) {
@@ -505,6 +514,16 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
         return status == ZY_SEMANTIC_OK
                    ? visit(semantic, function, spec->as.index.index, place, depth + 1)
                    : status;
+    case ZY_AST_SLICE: {
+        const ZyAstNode *parts[] = {spec->as.slice.object, spec->as.slice.start,
+                                    spec->as.slice.stop, spec->as.slice.step};
+        for (size_t i = 0; i < 4; i++) {
+            if (!parts[i]) continue;
+            status = visit(semantic, function, parts[i], place, depth + 1);
+            if (status != ZY_SEMANTIC_OK) return status;
+        }
+        return ZY_SEMANTIC_OK;
+    }
     case ZY_AST_MEMBER:
         return visit(semantic, function, spec->as.member.object, place, depth + 1);
     case ZY_AST_ASSIGN:
@@ -522,6 +541,9 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
         }
         return status;
     case ZY_AST_LIST:
+    case ZY_AST_TUPLE:
+    case ZY_AST_MAP:
+    case ZY_AST_SET:
     case ZY_AST_BLOCK:
     case ZY_AST_MODULE:
         return visit_all(semantic, function, spec->as.children, place, depth + 1);

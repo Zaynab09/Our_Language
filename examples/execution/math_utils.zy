@@ -1,0 +1,2 @@
+func square(x):
+    give x * x

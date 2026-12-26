@@ -28,7 +28,8 @@ typedef enum {
     ZY_AST_MODULE, ZY_AST_CYCLE, ZY_AST_FUNC, ZY_AST_EMIT,
     ZY_AST_STOP, ZY_AST_SKIP, ZY_AST_USE, ZY_AST_GIVE,
     ZY_AST_WHEN, ZY_AST_UNTIL, ZY_AST_NULL, ZY_AST_INDEX, ZY_AST_MEMBER,
-    ZY_AST_BLUEPRINT, ZY_AST_LIST, ZY_AST_ATTEMPT, ZY_AST_TRIGGER
+    ZY_AST_BLUEPRINT, ZY_AST_LIST, ZY_AST_ATTEMPT, ZY_AST_TRIGGER,
+    ZY_AST_TUPLE, ZY_AST_MAP, ZY_AST_SET, ZY_AST_SLICE
 } ZyAstKind;
 
 /* A single token is identified by its exact span. The parser marks the
@@ -63,6 +64,8 @@ typedef struct {
         } binary;
         struct { const ZyAstNode *callee; ZyAstList args; } call;
         struct { const ZyAstNode *object, *index; } index;
+        /* Missing slice bounds and step are NULL. */
+        struct { const ZyAstNode *object, *start, *stop, *step; } slice;
         struct { const ZyAstNode *object; ZySourceSpan name; } member;  /* name excludes '.' */
         struct {
             const ZyAstNode *target, *value;       /* NAME, INDEX or MEMBER = expr */
@@ -76,8 +79,8 @@ typedef struct {
         } assign;
         /* EXPR_STMT, EMIT, GIVE and TRIGGER require one expression. */
         struct { const ZyAstNode *expr; } single;
-        /* BLOCK and MODULE hold statements. LIST holds zero or more
-         * expressions in source order. Its span includes both brackets. */
+        /* BLOCK and MODULE hold statements. Collection literals hold
+         * expressions in order, alternating key and value for MAP. */
         ZyAstList children;
         struct {
             const ZyAstNode *condition, *body;

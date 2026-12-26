@@ -52,7 +52,7 @@ typedef enum {
     ZY_NAME_LOCAL,   /* index: slot; symbols[slot].captured means a cell */
     ZY_NAME_CAPTURE, /* index: position in scope->captures */
     ZY_NAME_GLOBAL,  /* index: slot in the module scope */
-    ZY_NAME_BUILTIN, /* index unused */
+    ZY_NAME_BUILTIN, /* index: row of builtins.def */
     ZY_NAME_UNKNOWN,
     ZY_NAME_NO_MEMORY
 } ZyNameKind;

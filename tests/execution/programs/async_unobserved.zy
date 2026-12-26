@@ -1,0 +1,5 @@
+async func bad():
+    give 1 / 0
+
+bad()
+show("scheduled")

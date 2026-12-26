@@ -1,0 +1,4 @@
+attempt:
+    await "no task"
+ensure:
+    show("cleanup")

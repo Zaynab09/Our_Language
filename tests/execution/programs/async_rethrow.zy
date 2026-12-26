@@ -1,0 +1,13 @@
+async func fail():
+    trigger "original"
+
+async func cleanup():
+    show("cleanup")
+
+async func worker():
+    attempt:
+        await fail()
+    ensure:
+        await cleanup()
+
+await worker()

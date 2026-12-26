@@ -52,7 +52,9 @@ typedef enum ZyErrorCode {
     ZY_ERROR_STOP_ITERATION,
     ZY_ERROR_CANCELLED,
     ZY_ERROR_OVERFLOW,
-    ZY_ERROR_RECURSION
+    ZY_ERROR_RECURSION,
+    ZY_ERROR_EOF,
+    ZY_ERROR_IO
 } ZyErrorCode;
 
 typedef struct ZyError {

@@ -1,0 +1,20 @@
+func depth(n):
+    when n == 0:
+        give 0
+    give 1 + depth(n - 1)
+func make(offset):
+    func inner(n):
+        cycle i within span(0, n):
+            emit i + offset
+    give inner
+func wrap(source):
+    cycle value within source:
+        emit [value, depth(90)]
+    emit nil
+factory = make(10)
+a = wrap(factory(2))
+b = wrap(factory(1))
+show(next(a), next(b), next(a))
+show(next(a), next(b))
+cycle unused within a:
+    show("unreachable")

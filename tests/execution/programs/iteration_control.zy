@@ -1,0 +1,27 @@
+a = [10, nil, 30]
+left = iter(a)
+right = iter(a)
+show(nil within a, 5 not within a)
+show(next(left), next(left), next(right))
+a[2] = 40
+cycle x within left:
+    show(x)
+cycle x within []:
+    show("unreachable")
+cycle i within span(5, 0, -1):
+    attempt:
+        when i == 4:
+            skip
+        when i == 2:
+            stop
+        show("value", i)
+    ensure:
+        show("done", i)
+func first():
+    cycle i within span(3, 6):
+        cycle j within [1, 2]:
+            attempt:
+                give i + j
+            ensure:
+                show("return")
+show(first())

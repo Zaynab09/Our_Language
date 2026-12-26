@@ -1,0 +1,34 @@
+async func echo(x):
+    give x
+
+func sync_error():
+    give 1 / 0
+
+async func child():
+    attempt:
+        sync_error()
+    ensure:
+        show(await echo("child"))
+
+async func parent():
+    attempt:
+        attempt:
+            give await child()
+        ensure:
+            show(await echo("inner"))
+    rescue:
+        show(await echo("caught"))
+        give await echo("answer" + "!")
+    ensure:
+        show(await echo("outer"))
+
+show(await parent())
+i = 0
+until i == 3:
+    attempt:
+        i = i + 1
+        when i == 1:
+            skip
+        stop
+    ensure:
+        show(await echo(i))

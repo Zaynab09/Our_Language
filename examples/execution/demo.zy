@@ -1,0 +1,38 @@
+use math_utils
+
+blueprint User:
+    func init(this, name: text):
+        this.name = name
+
+    func greet(this):
+        show("Привет, " + this.name + "!")
+
+attempt:
+    name = input("Имя: ")
+rescue:
+    show("Нет ввода. Покажем пример с Ali.")
+    name = "Ali"
+user = User(name)
+user.greet()
+show("Символов в имени:", len(user.name))
+
+attempt:
+    number = whole(input("Целое число: "))
+    squared = math_utils.square(number)
+rescue:
+    show("Нужно целое число, квадрат которого помещается в whole. Возьмём 5.")
+    number = 5
+    squared = math_utils.square(number)
+
+show(text(number) + "² = " + text(squared))
+show("Половина:", real(number) / 2)
+
+data = {"a": number, "name": user.name}
+point = (data["a"], squared)
+values = [number, squared, number]
+unique = {number, squared, number}
+
+show(type(data), data)
+show(type(point), point)
+show(type(unique), unique)
+show("Срез:", values[0:2])

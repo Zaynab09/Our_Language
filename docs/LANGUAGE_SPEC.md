@@ -892,7 +892,7 @@ await main()
 
 ## 15. Полный пример программы
 
-`main.zy` — целевой интеграционный пример после реализации соответствующих модулей.
+Сохраните пример в файле `main.zy` в корне репозитория.
 
 ```zyron
 >> ZYRON v0.1 example
@@ -907,7 +907,7 @@ func numbers(limit: whole):
         emit i
         i += 1
 
-func is_even(value: whole) -> logic:
+func is_even(value: whole):
     give value % 2 == 0
 
 show(title)
@@ -936,17 +936,19 @@ Total: 6
 Guest
 ```
 
-После реализации компилятора и VM:
+Из корня репозитория соберите CLI и запустите пример:
 
 ```sh
-zyron compile main.zy
-zyron disasm main.zybc
-zyron exec main.zybc
-zyron run main.zy
+make
+build/zyron run main.zy
 ```
 
-Команды компиляции и исполнения пока запланированы. Стартовая CLI
-поддерживает help, version и status, но не исполняет примеры.
+Чтобы сохранить байт-код и выполнить его отдельно:
+
+```sh
+build/zyron compile main.zy -o main.zybc
+build/zyron exec main.zybc
+```
 
 ## 16. Контракты и проверка реализации
 

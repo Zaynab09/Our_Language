@@ -222,7 +222,7 @@ flowchart LR
 
 ## Build & Testing
 
-Для отдельной проверки аллокатора, арены AST, кучи и Mark-and-Sweep запустите из корня проекта в Bash с GCC команду `bash tests/memory/run.sh`. [Описание API и проверки памяти](docs/MEMORY.md) включает режимы аудита и санитайзеров. Общая сборка и регистрация в CTest пока запланированы.
+Для отдельной проверки аллокатора, арены AST, кучи и Mark-and-Sweep запустите из корня проекта в Bash с GCC команду `bash tests/memory/run.sh`. [Описание API и проверки памяти](docs/MEMORY.md) включает режимы аудита и санитайзеров. Для совместной проверки Memory с другими модулями в Debug и Release запустите `bash tests/memory/integration.sh cmake` после `git fetch origin`. Скрипт использует CMake из [PR #5](https://github.com/Zaynab09/Our_Language/pull/5) во временном каталоге.
 
 Сценарии с AST, Value, замыканиями, кадрами, коллекциями, итератором, генератором и планировщиком запускает `bash tests/memory/integration.sh`. Нужны GCC, tar и GNU ld с поддержкой `--wrap`. Перед первым запуском выполните `git fetch origin`. Скрипт извлекает [фиксированные версии прототипов](docs/MEMORY.md#совместные-проверки) во временный каталог. Рабочая ветка сохраняется.
 

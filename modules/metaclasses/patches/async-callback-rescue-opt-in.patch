@@ -1,0 +1,37 @@
+--- a/prototypes/async/async_frame.h
++++ b/prototypes/async/async_frame.h
+@@ -1,5 +1,7 @@
+ #ifndef ZY_ASYNC_FRAME_H
+ #define ZY_ASYNC_FRAME_H
++
++#define ZY_ASYNC_CALLBACK_RESCUE 1
+ 
+ #include "async.h"
+ #include "runtime_roots.h"
+@@ -52,6 +54,8 @@
+     void *context;
+     ZyValue value;
+     const char *failure; /* adapter diagnostic, separate from language errors */
++    /* Optional VM dispatcher handles all signals before any unwind. */
++    bool dispatch_errors_in_callback;
+ } ZyValueTask;
+ 
+ /* Zero initialize once. Await &owner->gc.task in the same loop and heap.
+--- a/prototypes/async/async_frame.c
++++ b/prototypes/async/async_frame.c
+@@ -139,7 +139,7 @@
+     ZyValueTask *owner = frame->context;
+     ZyValue value = input.payload ? *(const ZyValue *)input.payload : zy_nil();
+     ZyAsyncStack *vm = frame->vm;
+-    if (input.signal == ZY_ERROR) {
++    if (input.signal == ZY_ERROR && !owner->dispatch_errors_in_callback) {
+         /* The resumed call is the only frame owned by this coroutine. */
+         size_t first = vm->calls->count - 1;
+         size_t old_top = vm->top;
+@@ -199,4 +199,4 @@
+     owner->gc.task.result.payload = NULL;
+     owner->value = zy_nil();
+     return true;
+-}
+\ No newline at end of file
++}

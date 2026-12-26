@@ -1,0 +1,41 @@
+name: Memory sanitizers
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'include/memory/**'
+      - 'src/memory/**'
+      - 'prototypes/memory/**'
+      - 'tests/memory/**'
+      - '.github/workflows/memory-sanitizers.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  leaks:
+    name: GC roots and LeakSanitizer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: gcc
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # integration.sh reads pinned Compiler/VM and CMake commits.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify the tested revision
+        run: git log -1 --format='%H %s'
+      - name: Allocation audit
+        run: bash tests/memory/run.sh audit
+      - name: Memory with ASan, UBSan and LeakSanitizer
+        run: bash tests/memory/run.sh sanitize
+      - name: GC roots and integration suites
+        run: bash tests/memory/integration.sh sanitize
+      - name: CTest and async cancellation in Debug and Release
+        run: bash tests/memory/integration.sh cmake sanitize

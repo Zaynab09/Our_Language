@@ -196,6 +196,10 @@ static ZyType expression_type(ZySemantic *semantic, const ZyScope *scope, const 
         if (spelled(semantic, spec->as.unary.op, "not")) {
             return ZY_TYPE_LOGIC;
         }
+        /* await gives the result of a task, not the type of its operand. */
+        if (!ONE_OF(semantic, spec->as.unary.op, "+", "-", "~")) {
+            return ZY_TYPE_DYNAMIC;
+        }
         type = expression_type(semantic, scope, spec->as.unary.operand);
         if (widens_to_whole(type)) {
             return ZY_TYPE_WHOLE;

@@ -170,9 +170,10 @@ static const ZyAstNode *expression(void)
                                 .span = since(begin),
                                 .as.children = {items, count}});
     }
-    bool sign = take('-') || take('+') || take('~');
-    if (sign || take_line(0, "not ")) {
-        ZySourceSpan op = sign ? since(pos - 1) : (ZySourceSpan){0, pos - 4, pos - 1};
+    size_t start = pos;
+    if (take('-') || take('+') || take('~') || take_line(0, "not ") || take_line(0, "await ")) {
+        ZySourceSpan op = since(start);
+        op.end -= src[pos - 1] == ' ';
         const ZyAstNode *value = operand(word());
         return make((ZyAstSpec){.kind = ZY_AST_UNARY,
                                 .span = since(op.begin),
@@ -892,6 +893,10 @@ static void test_expression_types(void)
         {"~r", ZY_TYPE_DYNAMIC},      {"not w", ZY_TYPE_LOGIC},
         {"show(1)", ZY_TYPE_DYNAMIC}, {"d[0]", ZY_TYPE_DYNAMIC},
         {"d.w", ZY_TYPE_DYNAMIC},     {"show", ZY_TYPE_DYNAMIC},
+        /* The result of a task, whatever the operand is. */
+        {"await w", ZY_TYPE_DYNAMIC}, {"await 1", ZY_TYPE_DYNAMIC},
+        {"await o", ZY_TYPE_DYNAMIC}, {"await r", ZY_TYPE_DYNAMIC},
+        {"await t", ZY_TYPE_DYNAMIC}, {"await show(1)", ZY_TYPE_DYNAMIC},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char source[256];
@@ -905,6 +910,15 @@ static void test_expression_types(void)
             expect_mismatch(source, cases[i].value, ZY_TYPE_NIL, cases[i].type);
         }
     }
+}
+
+/* A bad await fails at run time, where rescue can catch it. */
+static void test_await(void)
+{
+    expect_ok("attempt:\n    x: text = await 1\nrescue:\n    show(\"caught\")\n");
+    expect_ok("x: octet = await 300\n");
+    expect_ok("blueprint A():\n    f: list = await 1\n");
+    expect_error("x: text = await abc\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
 }
 
 /* What the compiler reads to decide where a run time check is needed. */
@@ -976,8 +990,9 @@ int main(void)
     test_annotations();
     test_octet_literals();
     test_expression_types();
+    test_await();
     test_slot_types();
     test_bad_input_and_depth();
-    puts("semantic: 22 tests passed");
+    puts("semantic: 23 tests passed");
     return 0;
 }

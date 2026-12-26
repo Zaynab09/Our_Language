@@ -122,6 +122,22 @@ static void test_new_nodes(void)
     expect_error("blueprint A(meta=M):\n    null\n", ZY_SEMANTIC_UNKNOWN_NAME, "M");
 }
 
+/* Annotations and await, parsed since 8fa45c5. */
+static void test_annotations(void)
+{
+    expect_ok("x: real = 1\nseal s: text = \"a\"\nfunc f(a: whole, b):\n    c: list = [a, b]\n");
+    expect_error("x: whole = \"abc\"\n", ZY_SEMANTIC_TYPE_MISMATCH, "\"abc\"");
+    expect_error("x: int = 1\n", ZY_SEMANTIC_UNKNOWN_TYPE, "int");
+    expect_error("x: octet = 256\n", ZY_SEMANTIC_OCTET_RANGE, "256");
+
+    /* await binds before +, its result is known only at run time. */
+    expect_ok("attempt:\n    x: text = await 1\nrescue:\n    show(\"caught\")\n");
+    expect_ok("x: text = await 1 + 2\n");
+    expect_ok("x: text = await -1\n");
+    expect_ok("async func f():\n    give \"a\"\nx: text = await f()\n");
+    expect_error("x: text = await 1 == 2\n", ZY_SEMANTIC_TYPE_MISMATCH, "await 1 == 2");
+}
+
 static void test_errors(void)
 {
     expect_error("x = 1\nshow(x + abc)\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
@@ -146,7 +162,8 @@ int main(void)
     test_functions();
     test_blueprints();
     test_new_nodes();
+    test_annotations();
     test_errors();
-    puts("parser + semantic: 5 tests passed");
+    puts("parser + semantic: 6 tests passed");
     return 0;
 }

@@ -1,0 +1,52 @@
+name: ZYRON execution
+
+on:
+  push:
+    branches: [feature/execution]
+
+permissions:
+  contents: read
+
+jobs:
+  execution:
+    name: Compiler, VM and sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # tools/execution-deps.sh reads pinned commits from the team history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test source and bytecode execution
+        run: make -j2 test
+      - name: Check memory, leaks and undefined behavior
+        run: make -j2 sanitize LDFLAGS=-no-pie
+      - name: Test async rescue and cancellation
+        run: |
+          bash prototypes/async/rescue_e2e/run.sh build/sanitize/zyron
+          bash prototypes/async/rescue_e2e/check-cancel.sh build/sanitize/zyron
+
+  ctest:
+    name: CTest (Debug and Release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Load the shared build until PR 5 lands
+        shell: bash
+        run: |
+          if [[ ! -f CMakeLists.txt ]]; then
+            git archive bd55fe3ece9d2446bf6456aa2cbdae3a069a5772 -- \
+              CMakeLists.txt cmake tests/build prototypes/concurrency | tar -xkf -
+          fi
+      - name: Test all modules against this revision
+        env:
+          CFLAGS: -DZY_MEMORY_TEST_ANNOTATIONS
+        run: cmake -DSTRICT=ON -P cmake/check.cmake

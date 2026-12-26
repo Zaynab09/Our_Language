@@ -1,9 +1,0 @@
---- a/prototypes/parser/test_descent.c
-+++ b/prototypes/parser/test_descent.c
-@@ -215,5 +215,6 @@ static void blueprint_meta(void)
-     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
-         r = zy_parse_program(source(bad[i]), &arena);
-         assert(!r.root && r.error && strstr(r.error, messages[i]));
-+        test_reset(&arena);
-     }
- }

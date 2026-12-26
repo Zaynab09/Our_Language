@@ -83,7 +83,6 @@ static void zy_test_seal(ZyAstArena *arena) {
     zy_scope_free(outer);
 }
 
-#ifdef ZY_MEMORY_TEST_ANNOTATIONS
 /* Syntax errors leave a partial tree. Reuse the real arena after every
  * failure, including errors after a base or metaclass node was created. */
 static void zy_invalid_blueprints(ZyAstArena *arena) {
@@ -103,7 +102,6 @@ static void zy_invalid_blueprints(ZyAstArena *arena) {
         ZY_CHECK(zy_test_live_blocks() == before);
     }
 }
-#endif
 
 int main(void) {
     zy_test_start();
@@ -121,6 +119,8 @@ int main(void) {
         {"x: whole = 1\nx: text = \"a\"\n", ZY_SEMANTIC_TYPE_CONFLICT, "text", false},
         {"blueprint A:\n    legs: whole = \"a\"\n", ZY_SEMANTIC_TYPE_MISMATCH, "\"a\"", false},
         {"a: octet = 256\n", ZY_SEMANTIC_OCTET_RANGE, "256", false},
+        /* Source spans count bytes, including the two bytes of U+04B7. */
+        {"x: rune = '\xD2\xB7'\ny: rune = \"z\"\n", ZY_SEMANTIC_TYPE_MISMATCH, "\"z\"", false},
 #endif
     };
     /* Small blocks exercise partial construction and reuse after each failure. */
@@ -130,9 +130,7 @@ int main(void) {
     ZY_CHECK(baseline > 0); /* Detect a build without working allocation wrappers. */
     zy_test_seal(arena);
     ZY_CHECK(zy_test_live_blocks() == baseline);
-#ifdef ZY_MEMORY_TEST_ANNOTATIONS
     zy_invalid_blueprints(arena);
-#endif
     size_t failures = 0;
     for (size_t i = 0; i < sizeof(examples) / sizeof(examples[0]); ++i) {
         for (size_t allowed = 0; ; ++allowed) {

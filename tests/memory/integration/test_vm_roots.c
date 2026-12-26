@@ -2,6 +2,7 @@
 #include "support/check.h"
 #include "zyron/execution.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* Build this test with ZY_EXEC_GC_BUDGET=1. Count actual collections, not
@@ -35,7 +36,9 @@ static void zy_check_pool(ZyBytecode *module, size_t live) {
     for (size_t i = 0; i < module->constant_count; ++i) {
         ZyValue value = module->constants[i];
         if (value.tag == ZY_VALUE_OBJECT) {
-            ZY_CHECK(zy_is_text(value) && zy_text_view(value)->length > 0);
+            ZY_CHECK(zy_is_text(value));
+            const ZyText *text = zy_text_view(value);
+            ZY_CHECK(text->bytes[text->length] == '\0');
             ++texts;
         }
     }
@@ -57,7 +60,6 @@ static void zy_run_ok(ZyBytecode *module, const char *expected) {
     ZY_CHECK(fclose(out) == 0);
 }
 
-#ifdef ZY_MEMORY_TEST_ASYNC
 static void zy_run_traced(ZyBytecode *module, const char *expected) {
     ZyProbe counter = {0};
     ZyProbe *slot = &counter;
@@ -69,21 +71,47 @@ static void zy_run_traced(ZyBytecode *module, const char *expected) {
     ZY_CHECK(zy_gc_remove_root(module->heap, &slot));
 }
 
+/* Fail each allocation on the way to a complete module. No partially
+ * decoded heap, registered pool or chunk may survive a failed read. */
+static ZyBytecode *zy_retry_read(FILE *file) {
+    size_t baseline = zy_test_live_blocks();
+    for (size_t allowed = 0; ; ++allowed) {
+        ZY_CHECK(allowed < 256);
+        ZyExecError error = {0};
+        rewind(file);
+        zy_test_fail_after(allowed);
+        ZyBytecode *module = zy_bytecode_read(file, &error);
+        zy_test_fail_never();
+        if (module) {
+            ZY_CHECK(allowed > 0);
+            printf("ZYBC: recovered after %zu allocation failures\n", allowed);
+            return module;
+        }
+        ZY_CHECK(error.message[0] && !ferror(file));
+        ZY_CHECK(zy_test_live_blocks() == baseline);
+    }
+}
+
 /* Run in two independent heaps. Drop the compiler's module before reading
  * the bytecode to expose any ownership accidentally shared by the two. */
 static void zy_round_trip(const char *source, const char *expected) {
     size_t baseline = zy_test_live_blocks();
-    ZyBytecode *module = zy_compile(source);
+    /* The compiled module must not borrow the parser's source buffer. */
+    size_t bytes = strlen(source) + 1;
+    char *input = malloc(bytes);
+    ZY_CHECK(input);
+    memcpy(input, source, bytes);
+    ZyBytecode *module = zy_compile(input);
+    free(input);
     zy_run_traced(module, expected);
     FILE *file = tmpfile();
     ZyExecError error = {0};
     ZY_CHECK(file && zy_bytecode_write(file, module, &error));
     zy_bytecode_free(module);
     ZY_CHECK(zy_test_live_blocks() == baseline);
-    rewind(file);
-    module = zy_bytecode_read(file, &error);
+    module = zy_retry_read(file);
     ZY_CHECK(fclose(file) == 0);
-    ZY_CHECK(module && zy_gc_collect(module->heap, NULL));
+    ZY_CHECK(zy_gc_collect(module->heap, NULL));
     zy_run_traced(module, expected);
     zy_bytecode_free(module);
     ZY_CHECK(zy_test_live_blocks() == baseline);
@@ -135,8 +163,19 @@ static void zy_suspended_roots(void) {
         "await step()\n"
         "cancel(job)\n"
         "show(await job)\n", "done\nstill here\n");
+    /* A rejected assignment must preserve the previous list across await.
+     * Its dynamic text contains NUL. The rune U+04B7 is stored inline. */
+    zy_round_trip(
+        "async func echo(x):\n"
+        "    give x\n"
+        "letter: rune = '\xD2\xB7'\n"
+        "held: list = [\"a\\0\" + \"b\", letter, '\\0', \"\"]\n"
+        "attempt:\n"
+        "    held = await echo(7)\n"
+        "rescue:\n"
+        "    show(await echo(held))\n",
+        "[\"a\\0b\", '\xD2\xB7', '\\0', \"\"]\n");
 }
-#endif
 
 static void zy_active_frames(void) {
     /* Force stack growth. Each caller needs its own heap string after return. */
@@ -218,10 +257,8 @@ int main(void) {
     ZY_CHECK(zy_test_live_blocks() == 0);
     zy_error_exit();
     ZY_CHECK(zy_test_live_blocks() == 0);
-#ifdef ZY_MEMORY_TEST_ASYNC
     zy_suspended_roots();
-    puts("VM GC: cyclic generator, captured cell, cancellation passed from source and bytecode");
-#endif
+    puts("VM GC: cyclic generator, captured cell, cancellation and typed list passed twice");
     size_t failures = zy_allocation_failures();
     ZY_CHECK(zy_test_live_blocks() == 0);
     printf("VM GC: recursion, retry, runtime error, %zu allocation failures, zero live blocks\n",

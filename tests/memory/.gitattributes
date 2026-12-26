@@ -1,3 +1,2 @@
 run.sh text eol=lf
 integration.sh text eol=lf
-integration/*.patch text eol=lf

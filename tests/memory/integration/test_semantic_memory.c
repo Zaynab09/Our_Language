@@ -113,12 +113,14 @@ int main(void) {
         {"func f(x, x):\n    give x\n", ZY_SEMANTIC_DUPLICATE_PARAM, "x", false},
         {"func f(x, y):\n    emit x\n    emit y\n", ZY_SEMANTIC_OK, NULL, true},
         {"func f(x):\n    give x\n", ZY_SEMANTIC_OK, NULL, false},
-#ifdef ZY_MEMORY_TEST_ANNOTATIONS
+#ifndef ZY_MEMORY_PR2_COMPAT
         {"func f(x: text):\n    y: list = [x]\n    give y\n", ZY_SEMANTIC_OK, NULL, false},
         {"func f(x: int):\n    give x\n", ZY_SEMANTIC_UNKNOWN_TYPE, "int", false},
         {"x: whole = 1\nx: text = \"a\"\n", ZY_SEMANTIC_TYPE_CONFLICT, "text", false},
         {"blueprint A:\n    legs: whole = \"a\"\n", ZY_SEMANTIC_TYPE_MISMATCH, "\"a\"", false},
         {"a: octet = 256\n", ZY_SEMANTIC_OCTET_RANGE, "256", false},
+        /* await is dynamic. The runtime, not the analyzer, rejects a non-task. */
+        {"async func f():\n    x: text = await 1\n", ZY_SEMANTIC_OK, NULL, false},
         /* Source spans count bytes, including the two bytes of U+04B7. */
         {"x: rune = '\xD2\xB7'\ny: rune = \"z\"\n", ZY_SEMANTIC_TYPE_MISMATCH, "\"z\"", false},
 #endif

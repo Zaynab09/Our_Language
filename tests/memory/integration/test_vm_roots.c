@@ -46,11 +46,12 @@ static void zy_check_pool(ZyBytecode *module, size_t live) {
     ZY_CHECK(zy_test_live_blocks() == live);
 }
 
-static void zy_run_ok(ZyBytecode *module, const char *expected) {
+static void zy_run_with_loader(ZyBytecode *module, const char *expected,
+                               ZyImport loader, void *context) {
     FILE *out = tmpfile();
     ZyExecError error = {0};
     ZY_CHECK(out);
-    bool ok = zy_vm_run(module, out, NULL, NULL, &error);
+    bool ok = zy_vm_run(module, out, loader, context, &error);
     if (!ok) fprintf(stderr, "%s at %zu\n", error.message, error.offset);
     ZY_CHECK(ok);
     rewind(out);
@@ -58,6 +59,42 @@ static void zy_run_ok(ZyBytecode *module, const char *expected) {
     size_t n = fread(bytes, 1, sizeof bytes, out);
     ZY_CHECK(feof(out) && n == strlen(expected) && !memcmp(bytes, expected, n));
     ZY_CHECK(fclose(out) == 0);
+}
+
+static void zy_run_ok(ZyBytecode *module, const char *expected) {
+    zy_run_with_loader(module, expected, NULL, NULL);
+}
+
+static bool zy_load_alias(void *context, const char *name, size_t *id, ZyExecError *error) {
+    (void)error;
+    size_t *calls = context;
+    ZY_CHECK(!strcmp(name, *calls == 1 ? "alias" : "shared"));
+    ++*calls;
+    *id = ZY_EXEC_MAX_MODULES - 1;
+    return true;
+}
+
+/* After rebinding shared, only the last slot of the import cache owns the
+ * module. A dynamic string triggers GC before the alias is type-checked. */
+static void zy_import_cache(void) {
+    ZyBytecode *module = zy_compile(
+        "use shared\n"
+        "shared = nil\n"
+        "buffer = \"a\" + \"b\"\n"
+        "use alias\n"
+        "ref: module = alias\n"
+        "use shared\n"
+        "show(shared == ref)\n");
+    ZyProbe counter = {0};
+    ZyProbe *slot = &counter;
+    ZY_CHECK(zy_gc_add_source(module->heap, &slot, zy_probe));
+    size_t live = zy_test_live_blocks();
+    size_t calls = 0;
+    zy_run_with_loader(module, "true\n", zy_load_alias, &calls);
+    ZY_CHECK(calls == 3 && counter.calls >= 2);
+    zy_check_pool(module, live);
+    ZY_CHECK(zy_gc_remove_root(module->heap, &slot));
+    zy_bytecode_free(module);
 }
 
 static void zy_run_traced(ZyBytecode *module, const char *expected) {
@@ -147,7 +184,8 @@ static void zy_suspended_roots(void) {
         "        label = label + await tick()\n"
         "saved = await make(\"ok\")\n"
         "show(saved())\n", "ok!!\n");
-    /* A task cancelled while suspended must execute cleanup exactly once. */
+    /* A cancelled task runs cleanup once. Its result survives another
+     * suspension even after the first caller has discarded the value. */
     zy_round_trip(
         "async func step():\n"
         "    give \"done\"\n"
@@ -162,7 +200,24 @@ static void zy_suspended_roots(void) {
         "job = wait_for_step()\n"
         "await step()\n"
         "cancel(job)\n"
-        "show(await job)\n", "done\nstill here\n");
+        "show(await job)\n"
+        "await step()\n"
+        "show(await job, cancel(job))\n", "done\nstill here\nstill here false\n");
+    /* The class joins a cycle after publication. An invalid await fails at
+     * runtime and the class attribute must still be live during rescue. */
+    zy_round_trip(
+        "async func tick():\n"
+        "    give \"!\"\n"
+        "blueprint Audit:\n"
+        "    func after_create(this, cls):\n"
+        "        cls.labels = [nil, \"k\" + \"ept\"]\n"
+        "blueprint Box(meta=Audit):\n"
+        "    null\n"
+        "Box.labels[0] = Box\n"
+        "attempt:\n"
+        "    bad: text = await 1\n"
+        "rescue:\n"
+        "    show(Box.labels[0].labels[1] + await tick())\n", "kept!\n");
     /* A rejected assignment must preserve the previous list across await.
      * Its dynamic text contains NUL. The rune U+04B7 is stored inline. */
     zy_round_trip(
@@ -257,8 +312,11 @@ int main(void) {
     ZY_CHECK(zy_test_live_blocks() == 0);
     zy_error_exit();
     ZY_CHECK(zy_test_live_blocks() == 0);
+    zy_import_cache();
+    ZY_CHECK(zy_test_live_blocks() == 0);
+    puts("VM GC: import cache, alias and module cleanup passed");
     zy_suspended_roots();
-    puts("VM GC: cyclic generator, captured cell, cancellation and typed list passed twice");
+    puts("VM GC: cyclic generator, closure, cancellation, metaclass and typed list passed twice");
     size_t failures = zy_allocation_failures();
     ZY_CHECK(zy_test_live_blocks() == 0);
     printf("VM GC: recursion, retry, runtime error, %zu allocation failures, zero live blocks\n",

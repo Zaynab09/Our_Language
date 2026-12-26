@@ -23,3 +23,9 @@ async, await, trigger, attempt, rescue и ensure. До её появления �
 Сравниваются коды выхода, stdout и stderr обоих запусков. Допускается только
 добавление имени исходника в строке await в стеке модуля. Идентичность объекта
 ошибки проверяется отдельно на уровне C.
+
+Для проверки правил cancel выполните из корня feature/async
+`bash prototypes/async/rescue_e2e/check-cancel.sh /path/to/zyron`.
+Сценарий recover.zy взят из tests/execution/programs/async_cancel_rescue.zy
+в ef50a07. Проверяем отмену до старта, во время ожидания и после завершения,
+повторный cancel и await, восстановление в rescue, тип и число аргументов.

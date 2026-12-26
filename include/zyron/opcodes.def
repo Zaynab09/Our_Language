@@ -16,6 +16,7 @@ ZY_OP(CHECK_TYPE,    0x0b, 4, 1, 1)
 ZY_OP(CAPTURE_LOCAL, 0x0c, 4, 0, 0)
 ZY_OP(CAPTURE_OUTER, 0x0d, 4, 0, 0)
 ZY_OP(LOAD_CAPTURE,  0x0e, 4, 0, 1)
+ZY_OP(LOAD_BUILTIN,  0x0f, 4, 0, 1)
 
 /* The same names select the corresponding operations in the Value API. */
 ZY_BINARY_OP(ADD,   0x10, "+")
@@ -75,3 +76,8 @@ ZY_OP(NEXT_OR_JUMP,  0x57, 4, 1, 1)
 ZY_OP(STREAM,        0x58, 0, 0, 0)
 ZY_OP(EMIT,          0x59, 0, 1, 0)
 ZY_OP(WITHIN,        0x5a, 0, 2, 1)
+ZY_OP(BUILD_TUPLE,   0x5b, 4, 0, 1)
+ZY_OP(BUILD_SET,     0x5c, 4, 0, 1)
+/* BUILD_MAP counts pairs. SLICE consumes object, start, stop and step. */
+ZY_OP(BUILD_MAP,     0x5d, 4, 0, 1)
+ZY_OP(SLICE,         0x5e, 0, 4, 1)

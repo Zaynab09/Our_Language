@@ -150,8 +150,42 @@ static void ensure_paths(void)
           "ensure:\n    show(3)\n", "3\n", "RuntimeError: second");
 }
 
+static void instances(void)
+{
+    check("blueprint User:\n"
+          "    prefix = \"Hello\"\n"
+          "    func init(this, name: text):\n        this.name = name\n        give 77\n"
+          "    func greet(this):\n        show(this.prefix, this.name)\n"
+          "blueprint Admin(User):\n    prefix = \"Hi\"\n"
+          "a: instance = User(\"Ali\")\nb = Admin(\"Bob\")\n"
+          "a.greet()\nsaved = b.greet\nb.name = \"B\"\nb = nil\nsaved()\n"
+          "a.count = 21\na.count *= 2\nshow(a.name, a.count, type(a), type(saved))\n"
+          "show(a.init(\"New\"), a.name)\n",
+          "Hello Ali\nHi B\nAli 42 instance callable\n77 New\n", NULL);
+    check("func maker(step):\n    blueprint Counter:\n"
+          "        func init(this, value):\n            this.x = value + step\n"
+          "        func count(this):\n            this.x += step\n            give this.x\n"
+          "    give Counter\n"
+          "read = maker(2)(38).count\nshow(read(), read())\n", "42 44\n", NULL);
+    check("blueprint Plain:\n    x = 1\np = Plain()\np.x += 2\nshow(p.x, Plain.x)\n"
+          "p.x = nil\nshow(p.x, Plain().x)\n", "3 1\nnil 1\n", NULL);
+    check("blueprint C:\n    func init(this):\n        trigger \"oops\"\n"
+          "saved = 12\nattempt:\n    saved = C()\nrescue:\n    show(saved)\n",
+          "12\n", NULL);
+    check("blueprint C:\n    null\nC(1)\n", "", "expects 0 arguments");
+    check("blueprint C:\n    null\nshow(C().missing)\n", "", "AttributeError");
+    check("blueprint C:\n    init = 1\nC()\n", "", "init must be a method");
+    check("blueprint C:\n    func init(this, x: text):\n        null\nC(1)\n",
+          "", "expected text, got whole");
+    check("blueprint C:\n    func f(this, x):\n        null\nC().f()\n", "", "expects 1");
+    check("blueprint C:\n    func init(this):\n        emit 1\nC()\n", "", "synchronous");
+    check("blueprint M:\n    func after_create(this, cls):\n        cls()\n"
+          "blueprint C(meta=M):\n    null\n", "", "unfinished class");
+}
+
 int main(void)
 {
+    instances();
     fault_identity();
     ensure_paths();
     check("start = 40\nblueprint Audit:\n"

@@ -24,6 +24,7 @@ zy_add_library(zy_execution
     SOURCES src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c
             src/bytecode/disasm.c src/compiler/frontend.c src/compiler/codegen.c
             src/vm/vm.c src/vm/blueprint.c src/vm/tasks.c src/vm/iteration.c
+            src/vm/builtins.c src/vm/collections.c src/vm/modules.c
             prototypes/memory/collection_roots.c prototypes/memory/value_items.c
     LINK ${zy_execution_deps})
 
@@ -36,6 +37,7 @@ if(BUILD_TESTING)
     zy_add_test(execution.file SOURCES tests/execution/test_file.c LINK zy_execution)
     zy_add_test(execution.validator SOURCES tests/execution/test_validator.c LINK zy_execution)
     zy_add_test(execution.metaclasses SOURCES tests/execution/test_metaclasses.c LINK zy_execution)
+    zy_add_test(execution.modules SOURCES tests/execution/test_modules.c LINK zy_execution)
     zy_add_test(execution.async SOURCES tests/execution/test_async.c LINK zy_execution)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         zy_add_test(execution.async_oom

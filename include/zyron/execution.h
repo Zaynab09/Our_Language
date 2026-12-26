@@ -34,8 +34,13 @@ typedef struct {
     /* Derived from the bytecode prefix, never borrowed from the compiler. */
     size_t entry, capture_count;
     size_t parent_locals, parent_captures; /* minimum slots required by LOAD_FUNC */
-    bool is_async, has_await, is_stream;
+    bool is_async, has_await, is_stream, has_import;
 } ZyChunk;
+
+typedef struct {
+    char *name;
+    uint32_t slot;
+} ZyExport;
 
 typedef struct {
     ZyHeap *heap;
@@ -43,6 +48,8 @@ typedef struct {
     size_t constant_count, constant_capacity;
     ZyChunk *chunks; /* [0] is module code, its locals are globals */
     size_t chunk_count;
+    ZyExport *exports; /* sorted source names, excluding compiler temporaries */
+    size_t export_count;
 } ZyBytecode;
 
 /* A module owns its heap, constants and all chunk storage (including names).
@@ -75,5 +82,18 @@ ZyBytecode *zy_compile_source(const char *source, size_t length, ZyExecError *er
 typedef bool (*ZyImport)(void *context, const char *name, size_t *id, ZyExecError *error);
 bool zy_vm_run(ZyBytecode *module, FILE *out, ZyImport import_module,
                void *context, ZyExecError *error);
+
+/* Linked execution. The resolver only loads code. Return the same code
+ * pointer for every alias, including a cycle back to the entry module.
+ * Both fields are borrowed through the end of zy_vm_execute. The VM
+ * initializes modules once per run and owns their live bindings. */
+typedef struct {
+    ZyBytecode *code;
+    const char *path;
+} ZyModuleSource;
+typedef bool (*ZyModuleLoader)(void *context, const ZyBytecode *from, const char *name,
+                               ZyModuleSource *result, ZyExecError *error);
+bool zy_vm_execute(ZyBytecode *module, FILE *in, FILE *out, ZyModuleLoader load,
+                   void *context, ZyExecError *error);
 
 #endif

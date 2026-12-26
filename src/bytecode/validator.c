@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 static bool valid_constant(ZyValue value)
 {
@@ -23,16 +24,21 @@ static bool valid_constant(ZyValue value)
 }
 
 /* Module and attribute names must be identifiers, not paths or C string prefixes. */
+static bool identifier_bytes(const char *bytes, size_t length)
+{
+    for (size_t i = 0; i < length; ++i) {
+        char c = bytes[i];
+        if (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) continue;
+        if (i == 0 || c < '0' || c > '9') return false;
+    }
+    return length != 0;
+}
+
 static bool identifier(ZyValue value)
 {
     if (!zy_is_text(value)) return false;
     const ZyText *text = zy_text_view(value);
-    for (size_t i = 0; i < text->length; ++i) {
-        char c = text->bytes[i];
-        if (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) continue;
-        if (i == 0 || c < '0' || c > '9') return false;
-    }
-    return text->length != 0;
+    return identifier_bytes(text->bytes, text->length);
 }
 
 static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction ins)
@@ -42,6 +48,8 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
     switch (ins.op) {
     case ZY_BC_LOAD_CONST:
         return arg < module->constant_count;
+    case ZY_BC_LOAD_BUILTIN:
+        return arg < ZY_BUILTIN_COUNT;
     case ZY_BC_CHECK_TYPE:
         return arg <= ZY_TYPE_TASK;
     case ZY_BC_LOAD:
@@ -64,7 +72,11 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
     case ZY_BC_EMIT:
         return module->chunks[index].is_stream;
     case ZY_BC_BUILD_LIST:
+    case ZY_BC_BUILD_TUPLE:
+    case ZY_BC_BUILD_SET:
         return arg <= ZY_EXEC_MAX_SLOTS - 1 - locals;
+    case ZY_BC_BUILD_MAP:
+        return arg <= (ZY_EXEC_MAX_SLOTS - 1 - locals) / 2;
     case ZY_BC_SPAN:
         return arg == 2 || arg == 3;
     case ZY_BC_AWAIT:
@@ -139,6 +151,7 @@ static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
     ZyChunk *chunk = &module->chunks[index];
     chunk->rescue_count = 0;
     chunk->has_await = false;
+    chunk->has_import = false;
     ZyInstruction ins;
     for (size_t ip = chunk->entry; ip < chunk->size; ip = ins.next) {
         if (!zy_decode(chunk, ip, &ins)) {
@@ -156,6 +169,7 @@ static bool layout(ZyBytecode *module, size_t index, uint32_t *depths,
         if (conditional_jump(ins.op)) (*branches)++;
         if (ins.op == ZY_BC_ATTEMPT) chunk->rescue_count++;
         if (ins.op == ZY_BC_AWAIT) chunk->has_await = true;
+        if (ins.op == ZY_BC_IMPORT) chunk->has_import = true;
     }
     return true;
 }
@@ -195,8 +209,10 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
             zy_decode(chunk, ip, &ins);
             const ZyOpcodeInfo *info = &zy_opcodes[ins.op];
             size_t pops = info->pops;
-            if (ins.op == ZY_BC_CALL || ins.op == ZY_BC_BUILD_LIST || ins.op == ZY_BC_SPAN)
+            if (ins.op == ZY_BC_CALL || ins.op == ZY_BC_BUILD_LIST || ins.op == ZY_BC_SPAN ||
+                ins.op == ZY_BC_BUILD_TUPLE || ins.op == ZY_BC_BUILD_SET)
                 pops += ins.argument;
+            if (ins.op == ZY_BC_BUILD_MAP) pops += 2u * ins.argument;
             if (ins.op == ZY_BC_BUILD_CLASS) pops += zy_class_operands(ins.argument);
             if (depth < pops) return invalid(chunk, ip, error, "stack underflow");
             if (ins.op == ZY_BC_TRIGGER) break;
@@ -225,10 +241,20 @@ bool zy_validate(ZyBytecode *module, ZyExecError *error)
 {
     if (!module || !module->heap || !module->chunks || !module->chunk_count ||
         module->chunk_count > ZY_EXEC_MAX_CHUNKS || module->chunks[0].fn.arity ||
+        module->export_count >= ZY_EXEC_MAX_SLOTS ||
+        module->export_count > module->chunks[0].fn.local_count ||
+        (module->export_count && !module->exports) ||
         module->constant_count > ZY_EXEC_MAX_CONSTANTS ||
         module->constant_count > module->constant_capacity ||
         (module->constant_count && !module->constants)) {
         return zy_exec_error(error, 0, "BytecodeError: invalid module");
+    }
+    for (size_t i = 0; i < module->export_count; i++) {
+        const ZyExport *entry = &module->exports[i];
+        if (entry->slot >= module->chunks[0].fn.local_count || !entry->name ||
+            !identifier_bytes(entry->name, strlen(entry->name)) ||
+            (i && strcmp(module->exports[i - 1].name, entry->name) >= 0))
+            return zy_exec_error(error, 0, "BytecodeError: invalid module export %zu", i);
     }
     for (size_t i = 0; i < module->constant_count; i++) {
         if (!valid_constant(module->constants[i])) {

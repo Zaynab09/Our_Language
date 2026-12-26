@@ -99,6 +99,17 @@ static bool encode(Buffer *b, const ZyBytecode *m)
             !append(b, c->fn.name, n)) return false;
         offset += c->size;
     }
+    /* Old FUNC sections end after the chunk records. New modules can
+     * carry a sorted name-to-slot table without changing their code. */
+    if (m->export_count) {
+        if (!append(b, "EXPT", 4) || !put32(b, m->export_count)) return false;
+        for (size_t i = 0; i < m->export_count; i++) {
+            const ZyExport *entry = &m->exports[i];
+            size_t length = strlen(entry->name);
+            if (!put32(b, entry->slot) || !put32(b, length) || !append(b, entry->name, length))
+                return false;
+        }
+    }
     starts[CODE] = b->size;
     for (size_t i = 0; i < m->chunk_count; i++) {
         if (!append(b, m->chunks[i].code, m->chunks[i].size)) return false;
@@ -221,6 +232,30 @@ static bool decode_chunk(Cursor *functions, Cursor *code, size_t offset, ZyChunk
     return true;
 }
 
+static bool decode_exports(Cursor *func, ZyBytecode *module)
+{
+    const uint8_t *header = take(func, 8);
+    if (!header || memcmp(header, "EXPT", 4)) return false;
+    size_t count = zy_read_u32(header + 4);
+    if (!count || count >= ZY_EXEC_MAX_SLOTS || count > module->chunks[0].fn.local_count ||
+        count > func->left / 9) return false;
+    module->exports = calloc(count, sizeof *module->exports);
+    if (!module->exports) return false;
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *record = take(func, 8);
+        if (!record) return false;
+        size_t length = zy_read_u32(record + 4);
+        const uint8_t *name = take(func, length);
+        if (!name || !length || memchr(name, 0, length)) return false;
+        char *copy = malloc(length + 1);
+        if (!copy) return false;
+        memcpy(copy, name, length);
+        copy[length] = '\0';
+        module->exports[module->export_count++] = (ZyExport){copy, zy_read_u32(record)};
+    }
+    return true;
+}
+
 static ZyBytecode *decode(Cursor cons, Cursor func, Cursor code, ZyExecError *error)
 {
     const uint8_t *start = cons.p;
@@ -261,6 +296,10 @@ static ZyBytecode *decode(Cursor cons, Cursor func, Cursor code, ZyExecError *er
             zy_exec_error(error, offset, "BytecodeError: invalid function %zu", i);
             goto fail;
         }
+    }
+    if (func.left && !decode_exports(&func, m)) {
+        zy_exec_error(error, 0, "BytecodeError: invalid export table");
+        goto fail;
     }
     if (cons.left || func.left || code.left) {
         zy_exec_error(error, 0, "BytecodeError: unused section bytes");

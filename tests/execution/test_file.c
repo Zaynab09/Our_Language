@@ -86,6 +86,8 @@ int main(void)
 
     ZyBytecode *copy = load(bytes, n, &error);
     assert(copy && copy->constant_count == count && copy->chunk_count == 2);
+    assert(copy->export_count == 1 && copy->exports[0].slot == 0);
+    assert(!strcmp(copy->exports[0].name, "add"));
     assert(!strcmp(copy->chunks[1].fn.name, "add") && copy->chunks[1].fn.arity == 2);
     pool = copy->constants;
     assert(pool[base].tag == ZY_VALUE_NIL);
@@ -113,11 +115,16 @@ int main(void)
     const size_t func = zy_read_u32(bytes + 24);
     const size_t code = zy_read_u32(bytes + 36);
     assert(func > 44 + 29 && code > func + 24 && code < n);
+    /* EXPT, count, slot, length and name. Never accept a missing or
+     * out-of-range slot, oversized count or invalid identifier. */
+    size_t exports = code - 19;
+    assert(!memcmp(bytes + exports, "EXPT", 4));
     /* Header, directory, counts, tags, bool, lengths, UTF-8, function span,
        name, instruction. Only one field is corrupted at a time. */
     const size_t corrupt[] = {0, 4, 5, 6, 7, 8, 12, 19, 24, 36, 47, 48,
                               func - 27, func - 7, func - 3, func + 3,
-                              func + 12, func + 19, func + 23, code};
+                              func + 12, func + 19, func + 23, code,
+                              exports, exports + 7, exports + 8, exports + 15, exports + 16};
     for (size_t i = 0; i < sizeof corrupt / sizeof *corrupt; i++) {
         size_t pos = corrupt[i];
         uint8_t saved = bytes[pos];
@@ -125,5 +132,19 @@ int main(void)
         reject(bytes, n);
         bytes[pos] = saved;
     }
+    /* Legacy FUNC ends right after the last chunk. Loading this file
+     * must leave the original local bindings and instructions intact. */
+    size_t tail = code - exports;
+    memmove(bytes + exports, bytes + code, n - code);
+    zy_write_u32(bytes + 28, (uint32_t)(exports - func));
+    zy_write_u32(bytes + 36, (uint32_t)exports);
+    copy = load(bytes, n - tail, &error);
+    assert(copy && !copy->export_count && !copy->exports);
+    file = tmpfile();
+    assert(file && zy_vm_run(copy, file, NULL, NULL, &error));
+    rewind(file);
+    assert(fread(output, 1, sizeof output, file) == 3 && !memcmp(output, "30\n", 3));
+    fclose(file);
+    zy_bytecode_free(copy);
     return 0;
 }

@@ -73,6 +73,11 @@ bool zy_disassemble(FILE *out, ZyBytecode *module, ZyExecError *error)
         function_name(out, &chunk->fn);
         fprintf(out, " (args=%zu, locals=%zu, max_stack=%zu) ==\n",
                 chunk->fn.arity, chunk->fn.local_count, chunk->max_stack);
+        if (i == 0) {
+            for (size_t j = 0; j < module->export_count; j++)
+                fprintf(out, "      ; export %.80s = slot %" PRIu32 "\n",
+                        module->exports[j].name, module->exports[j].slot);
+        }
         ZyInstruction ins;
         for (size_t ip = 0; ip < chunk->size; ip = ins.next) {
             zy_decode(chunk, ip, &ins);
@@ -83,6 +88,8 @@ bool zy_disassemble(FILE *out, ZyBytecode *module, ZyExecError *error)
                 ins.op == ZY_BC_GET_ATTR || ins.op == ZY_BC_SET_ATTR) {
                 fputs("  ; ", out);
                 constant(out, module->constants[ins.argument]);
+            } else if (ins.op == ZY_BC_LOAD_BUILTIN) {
+                fprintf(out, "  ; %s", zy_builtins[ins.argument].fn.name);
             } else if (ins.op == ZY_BC_BUILD_CLASS) {
                 fprintf(out, "  ; members=%" PRIu32 "%s%s", ins.argument >> ZY_CLASS_SHIFT,
                         (ins.argument & ZY_CLASS_BASE) ? ", base" : "",

@@ -26,6 +26,7 @@ struct Task {
 
 struct ZyVmLoop {
     ZyEventLoop scheduler;
+    struct ZyVmLoop *parent;
     Task *children, *current, *root;
     size_t count;
     ZyExecError fatal;
@@ -43,10 +44,10 @@ static void trace_task(const void *source, ZyVisit visit, void *context)
  * live on their handles instead of permanently retaining scheduler roots. */
 void zy_vm_trace_tasks(const VM *vm, ZyVisit visit, void *context)
 {
-    trace_task(vm->loop->root, visit, context);
-    for (Task *t = vm->loop->children; t; t = t->next) visit(t->handle, context);
-    for (size_t i = 0; i < vm->chunks[0].fn.local_count; i++)
-        zy_gc_trace_value(&vm->globals[i], visit, context);
+    for (const struct ZyVmLoop *loop = vm->loop; loop; loop = loop->parent) {
+        trace_task(loop->root, visit, context);
+        for (Task *t = loop->children; t; t = t->next) visit(t->handle, context);
+    }
 }
 
 static void unlink_task(Task *task)
@@ -164,11 +165,11 @@ static bool schedule(VM *vm, Task *task)
 bool zy_vm_spawn(VM *vm)
 {
     struct ZyVmLoop *loop = vm->loop;
-    if (loop->count >= ZY_EXEC_MAX_TASKS) {
+    if (!loop || loop->count >= ZY_EXEC_MAX_TASKS) {
         vm->state.top = zy_call_leave(&vm->calls);
         return zy_vm_error(vm, ZY_ERROR_RUNTIME, "task limit exceeded");
     }
-    ZyGcObject *handle = zy_heap_alloc(vm->module->heap, sizeof(Task), trace_task, NULL);
+    ZyGcObject *handle = zy_heap_alloc(vm->state.heap, sizeof(Task), trace_task, NULL);
     Task *task = handle ? zy_gc_data(handle) : NULL;
     if (task) *task = (Task){.header = {ZY_OBJ_TASK}, .handle = handle};
     if (!task || !schedule(vm, task)) {
@@ -218,14 +219,8 @@ static void shutdown_task(Task *task)
 bool zy_vm_run_tasks(VM *vm)
 {
     Task root = {0};
-    struct ZyVmLoop loop = {.root = &root};
+    struct ZyVmLoop loop = {.root = &root, .parent = vm->loop};
     ZyExecError *output = vm->error;
-    size_t count = vm->chunks[0].fn.local_count;
-    if (count) {
-        vm->globals = malloc(count * sizeof *vm->globals);
-        if (!vm->globals) return zy_exec_error(output, 0, "MemoryError: module bindings");
-        memcpy(vm->globals, vm->state.stack + 1, count * sizeof *vm->globals);
-    }
     vm->loop = &loop;
     if (!schedule(vm, &root)) {
         zy_exec_error(&loop.fatal, 0, "MemoryError: scheduling module");
@@ -246,11 +241,9 @@ bool zy_vm_run_tasks(VM *vm)
             shutdown_task(t);
         }
     }
-    vm->loop = NULL;
+    vm->loop = loop.parent;
     vm->error = output;
     vm->fault = zy_nil();
-    free(vm->globals);
-    vm->globals = NULL;
     if (output) *output = loop.fatal;
     return !loop.fatal.message[0];
 }

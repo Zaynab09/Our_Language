@@ -195,9 +195,8 @@ static bool load_name(Compiler *c, ZySourceSpan span)
     case ZY_NAME_LOCAL:
         return emit(c, ZY_BC_LOAD, (size_t)ref.index);
     case ZY_NAME_BUILTIN:
-        if (matches(c, span, "show")) return emit(c, ZY_BC_LOAD_SHOW, 0);
-        return zy_exec_error(c->error, span.begin, "CompileError: unsupported builtin %.80s",
-                             c->semantic->name);
+        return ref.index == ZY_BUILTIN_SHOW ? emit(c, ZY_BC_LOAD_SHOW, 0)
+                                            : emit(c, ZY_BC_LOAD_BUILTIN, (size_t)ref.index);
     case ZY_NAME_CAPTURE:
         return emit(c, ZY_BC_LOAD_CAPTURE, (size_t)ref.index);
     case ZY_NAME_NO_MEMORY:
@@ -441,21 +440,26 @@ static bool call_expression(Compiler *c, const ZyAstSpec *spec)
 {
     const ZyAstSpec *fn = zy_ast_view(spec->as.call.callee);
     ZyAstList args = spec->as.call.args;
-    if (fn->kind == ZY_AST_NAME &&
-        zy_semantic_resolve(c->semantic, c->function->scope, fn->span).kind == ZY_NAME_BUILTIN) {
-        if (matches(c, fn->span, "span")) {
-            if (args.count != 2 && args.count != 3)
-                return zy_exec_error(c->error, fn->span.begin, "CompileError: span expects 2 or 3 arguments");
-            return expressions(c, args) && emit(c, ZY_BC_SPAN, args.count);
-        }
-        ZyOpcode op = matches(c, fn->span, "cancel") ? ZY_BC_CANCEL :
-                      matches(c, fn->span, "iter") ? ZY_BC_ITER :
-                      matches(c, fn->span, "next") ? ZY_BC_NEXT : ZY_BC_CALL;
-        if (op != ZY_BC_CALL) {
-            if (args.count != 1)
-                return zy_exec_error(c->error, fn->span.begin, "CompileError: %.80s expects 1 argument",
-                                     c->semantic->name);
-            return generate(c, args.items[0]) && emit(c, op, 0);
+    if (fn->kind == ZY_AST_NAME) {
+        ZyNameRef ref = zy_semantic_resolve(c->semantic, c->function->scope, fn->span);
+        if (ref.kind == ZY_NAME_BUILTIN) {
+            const ZyBuiltinInfo *info = &zy_builtins[ref.index];
+            if (args.count < info->minimum || args.count > info->maximum) {
+                if (info->minimum == info->maximum)
+                    return zy_exec_error(c->error, fn->span.begin, "CompileError: %s expects 1 argument",
+                                         info->fn.name);
+                return zy_exec_error(c->error, fn->span.begin,
+                                     "CompileError: %s expects %zu or %zu arguments",
+                                     info->fn.name, info->minimum, info->maximum);
+            }
+            /* Keep the existing compact instructions for direct calls. */
+            switch (ref.index) {
+            case ZY_BUILTIN_SPAN: return expressions(c, args) && emit(c, ZY_BC_SPAN, args.count);
+            case ZY_BUILTIN_CANCEL: return expressions(c, args) && emit(c, ZY_BC_CANCEL, 0);
+            case ZY_BUILTIN_ITER: return expressions(c, args) && emit(c, ZY_BC_ITER, 0);
+            case ZY_BUILTIN_NEXT: return expressions(c, args) && emit(c, ZY_BC_NEXT, 0);
+            default: break;
+            }
         }
     }
     return generate(c, spec->as.call.callee) && expressions(c, args) &&
@@ -601,7 +605,24 @@ static bool generate(Compiler *c, const ZyAstNode *node)
     case ZY_AST_BLOCK:
         return expressions(c, spec->as.children);
     case ZY_AST_LIST:
-        return expressions(c, spec->as.children) && emit(c, ZY_BC_BUILD_LIST, spec->as.children.count);
+    case ZY_AST_TUPLE:
+    case ZY_AST_SET:
+    case ZY_AST_MAP: {
+        ZyOpcode op = spec->kind == ZY_AST_LIST ? ZY_BC_BUILD_LIST :
+                      spec->kind == ZY_AST_TUPLE ? ZY_BC_BUILD_TUPLE :
+                      spec->kind == ZY_AST_SET ? ZY_BC_BUILD_SET : ZY_BC_BUILD_MAP;
+        size_t count = spec->as.children.count;
+        return expressions(c, spec->as.children) && emit(c, op, op == ZY_BC_BUILD_MAP ? count / 2 : count);
+    }
+    case ZY_AST_SLICE: {
+        const ZyAstNode *parts[] = {spec->as.slice.start, spec->as.slice.stop, spec->as.slice.step};
+        if (!generate(c, spec->as.slice.object)) return false;
+        for (size_t i = 0; i < 3; i++) {
+            if (!(parts[i] ? generate(c, parts[i]) : constant(c, ZY_BC_LOAD_CONST, zy_nil())))
+                return false;
+        }
+        return emit(c, ZY_BC_SLICE, 0);
+    }
     case ZY_AST_INDEX:
         return generate(c, spec->as.index.object) && generate(c, spec->as.index.index) &&
                emit(c, ZY_BC_GET_INDEX, 0);
@@ -712,6 +733,31 @@ static bool compile_chunk(Compiler *c, size_t index)
     return constant(c, ZY_BC_LOAD_CONST, zy_nil()) && emit(c, ZY_BC_RETURN, 0);
 }
 
+static int compare_exports(const void *a, const void *b)
+{
+    return strcmp(((const ZyExport *)a)->name, ((const ZyExport *)b)->name);
+}
+
+/* Once all references have been resolved, transfer just the source names
+ * from the module scope. Hidden cycle/ensure slots have no public name. */
+static bool export_globals(Compiler *c)
+{
+    ZyScope *scope = c->semantic->functions[0].scope;
+    if (!scope->count) return true;
+    if (scope->count >= ZY_EXEC_MAX_SLOTS)
+        return zy_exec_error(c->error, 0, "CompileError: too many module bindings");
+    ZyExport *exports = malloc(scope->count * sizeof *exports);
+    if (!exports) return zy_exec_error(c->error, 0, "MemoryError: module exports");
+    for (size_t i = 0; i < scope->count; i++) {
+        exports[i] = (ZyExport){scope->symbols[i].name, (uint32_t)i};
+        scope->symbols[i].name = NULL;
+    }
+    qsort(exports, scope->count, sizeof *exports, compare_exports);
+    c->module->exports = exports;
+    c->module->export_count = scope->count;
+    return true;
+}
+
 static const char *semantic_error(ZySemanticStatus status)
 {
     switch (status) {
@@ -770,7 +816,7 @@ ZyBytecode *zy_compile_typed_ast(const ZyAstNode *root, const char *source, size
         c.module = zy_bytecode_new(semantic.count, error);
         bool ok = c.module != NULL;
         for (size_t i = 0; ok && i < semantic.count; i++) ok = compile_chunk(&c, i);
-        if (!ok || !zy_validate(c.module, error)) {
+        if (!ok || !export_globals(&c) || !zy_validate(c.module, error)) {
             zy_bytecode_free(c.module);
             c.module = NULL;
         }

@@ -4,6 +4,12 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
+const ZyBuiltinInfo zy_builtins[ZY_BUILTIN_COUNT] = {
+#define ZY_BUILTIN(id, spelling, min, max) [ZY_BUILTIN_##id] = {{.name = spelling}, min, max},
+#include "zyron/builtins.def"
+#undef ZY_BUILTIN
+};
+
 const ZyOpcodeInfo zy_opcodes[256] = {
 #define ZY_OP(name, byte, width, pops, pushes) \
     [byte] = {#name, width, pops, pushes, NULL, {0}},
@@ -88,6 +94,8 @@ void zy_bytecode_free(ZyBytecode *module)
         free(module->chunks[i].code);
     }
     free(module->chunks);
+    for (size_t i = 0; i < module->export_count; i++) free(module->exports[i].name);
+    free(module->exports);
     free(module->constants);
     free(module);
 }

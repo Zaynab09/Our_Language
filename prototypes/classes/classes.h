@@ -23,7 +23,8 @@ typedef ZyClassStatus (*ZyGetter)(ZyInstance *self, ZyValue closure, ZyValue *ou
 typedef ZyClassStatus (*ZySetter)(ZyInstance *self, ZyValue closure, ZyValue value);
 
 typedef enum {
-    ZY_MEMBER_VALUE, ZY_MEMBER_METHOD, ZY_MEMBER_DESCRIPTOR, ZY_MEMBER_PROPERTY
+    ZY_MEMBER_VALUE, ZY_MEMBER_METHOD, ZY_MEMBER_DESCRIPTOR, ZY_MEMBER_PROPERTY,
+    ZY_MEMBER_BYTECODE /* a closure dispatched by the VM on its own call stack */
 } ZyMemberKind;
 
 typedef struct {
@@ -68,6 +69,9 @@ ZyClassStatus zy_class_lookup(const ZyClass *cls, const char *name, ZyMember *ou
  * A failed constructor leaves *out NULL. The heap reclaims unused objects. */
 ZyClassStatus zy_instance_new(ZyClass *cls, const ZyValue *args, size_t argc,
                               ZyInstance **out);
+/* Allocate only. The VM invokes a bytecode init in an ordinary frame.
+ * Keep the unpublished instance rooted until initialization completes. */
+ZyClassStatus zy_instance_allocate(ZyClass *cls, ZyInstance **out);
 ZyValue zy_instance_value(const ZyInstance *self);
 ZyGcObject *zy_instance_object(const ZyInstance *self);
 ZyClass *zy_instance_class(const ZyInstance *self);
@@ -80,6 +84,8 @@ ZyClassStatus zy_instance_set(ZyInstance *self, const char *name, ZyValue value)
 /* Dispatch bound methods only. The VM handles other callable kinds. */
 ZyClassStatus zy_attribute_call(ZyValue attribute, const ZyValue *args,
                                 size_t argc, ZyValue *out);
+/* Unpack a bytecode method without invoking it. Both outputs are optional. */
+bool zy_bound_bytecode(ZyValue method, ZyValue *receiver, ZyValue *closure);
 
 /* For a saved ZyValue register its stable address with zy_gc_add_source
  * and this trace function. Remove the root before the address expires. */

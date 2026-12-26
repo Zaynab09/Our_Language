@@ -213,7 +213,7 @@ expect_output "$expected" exec "$tmp/main.zybc" -I "$tmp/lib"
 
 printf 'null\n' > "$tmp/math_utils.zy"
 printf 'use math_utils\nshow(math_utils.square(5))\n' > "$tmp/main.zy"
-expect_error 'module exports' run "$tmp/main.zy"
+expect_error "AttributeError: module has no attribute 'square'" run "$tmp/main.zy"
 
 printf 'use missing\n' > "$tmp/main.zy"
 expect_error "ImportError: module 'missing' not found" run "$tmp/main.zy"
@@ -245,3 +245,130 @@ ln -s a.zy "$tmp/self.zy"
 printf 'show(1)\nuse self\n' > "$tmp/a.zy"
 "$zyron" compile "$tmp/a.zy"
 expect_failure '1\n' 'ImportError: cyclic import: a -> a' exec "$tmp/a.zybc"
+
+# Console input is synchronous. Empty lines, CRLF, a final unterminated
+# line and EOF must stay distinct across compilation and execution.
+cat > "$tmp/io.zy" <<'ZY'
+name = input("Имя: ")
+blank = input()
+n = whole(input())
+r = real(input())
+show(name, len(name), len(blank), type(n), type(r), text(n) + "!", r)
+attempt:
+    input()
+rescue:
+    show("EOF")
+ZY
+printf 'Юсуф🙂\r\n\n-42\n2.50' > "$tmp/in"
+expected='Имя: Юсуф🙂 5 0 whole real -42! 2.5
+EOF'
+expect_output "$expected" run "$tmp/io.zy" < "$tmp/in"
+"$zyron" compile "$tmp/io.zy"
+rm "$tmp/io.zy"
+expect_output "$expected" exec "$tmp/io.zybc" < "$tmp/in"
+expect_failure 'Имя: ' 'EOFError' exec "$tmp/io.zybc" < /dev/null
+printf '\377\n' > "$tmp/bad-utf8"
+expect_failure 'Имя: ' 'invalid UTF-8' exec "$tmp/io.zybc" < "$tmp/bad-utf8"
+printf 'show(len(input()))\n' > "$tmp/long.zy"
+awk 'BEGIN { for (i = 0; i < 8193; i++) printf "a" }' > "$tmp/long-input"
+expect_output '8193' run "$tmp/long.zy" < "$tmp/long-input"
+
+# Run the actual demonstration. Then remove both sources: imports must
+# resolve the compiled dependency and read its export table.
+examples=$(CDPATH= cd "$(dirname "$0")/../../examples/execution" && pwd)
+mkdir "$tmp/demo"
+cp "$examples/demo.zy" "$examples/math_utils.zy" "$tmp/demo/"
+printf 'Ali\n5\n' > "$tmp/in"
+expected='Имя: Привет, Ali!
+Символов в имени: 3
+Целое число: 5² = 25
+Половина: 2.5
+map {"a": 5, "name": "Ali"}
+tuple (5, 25)
+set {5, 25}
+Срез: [5, 25]'
+expect_output "$expected" run "$tmp/demo/demo.zy" < "$tmp/in"
+"$zyron" compile "$tmp/demo/demo.zy"
+"$zyron" compile "$tmp/demo/math_utils.zy"
+rm "$tmp/demo/demo.zy" "$tmp/demo/math_utils.zy"
+expect_output "$expected" exec "$tmp/demo/demo.zybc" < "$tmp/in"
+"$zyron" disasm "$tmp/demo/math_utils.zybc" > "$tmp/module.asm"
+grep -Fq 'export square = slot 0' "$tmp/module.asm"
+"$zyron" disasm "$tmp/demo/demo.zybc" > "$tmp/demo.asm"
+for op in BUILD_MAP BUILD_TUPLE BUILD_SET SLICE LOAD_BUILTIN; do
+    grep -Fq "$op" "$tmp/demo.asm"
+done
+
+# A later use inside a function must resolve beside its defining file.
+# Check the module cache, same-named caller globals, escaped methods,
+# nested captures and the module's own scheduler and exception handlers.
+cat > "$tmp/lib/library.zy" <<'ZY'
+show("loaded")
+offset = 3
+async func add(x):
+    give x + offset
+start = await add(4)
+func factory(k):
+    func plus(x):
+        give x + k + offset
+    give plus
+func local_use(x):
+    use helper
+    give helper.square(x)
+blueprint User:
+    func init(this, name):
+        this.name = name
+    func greet(this):
+        give "Hi " + this.name
+    async func number(this, x):
+        give await add(x)
+    func values(this):
+        emit this.name
+        emit offset
+counts = {"n": 0}
+func tick():
+    counts["n"] += 1
+    give counts["n"]
+func apply(fn):
+    give fn(offset)
+func fail():
+    trigger "child"
+ZY
+printf 'func square(x):\n    give 0\n' > "$tmp/helper.zy"
+cp "$examples/math_utils.zy" "$tmp/lib/helper.zy"
+cat > "$tmp/caller.zy" <<'ZY'
+offset = 1000
+func here(x):
+    give x + offset
+async func early():
+    give here(4)
+waiting = early()
+use library
+use library
+square = library.local_use
+show(type(library), type(library.factory), library.start, square(5), library.apply(here))
+show(library.factory(37)(2), library.tick(), library.tick(), library.counts)
+a = library.User("Ali")
+show(a.greet(), await a.number(39), await waiting)
+show(set(a.values()))
+attempt:
+    library.fail()
+rescue:
+    show("caught")
+show(offset, library.offset, await library.add(7))
+ZY
+expected='loaded
+module callable 7 25 1003
+42 1 2 {"n": 2}
+Hi Ali 42 1004
+{"Ali", 3}
+caught
+1000 3 10'
+expect_output "$expected" run "$tmp/caller.zy" -I "$tmp/lib"
+"$zyron" compile "$tmp/caller.zy"
+"$zyron" compile "$tmp/lib/library.zy"
+"$zyron" compile "$tmp/lib/helper.zy"
+rm "$tmp/caller.zy" "$tmp/lib/library.zy" "$tmp/lib/helper.zy"
+expect_output "$expected" exec "$tmp/caller.zybc" -I "$tmp/lib"
+printf 'use library\nlibrary.offset = 1\n' > "$tmp/readonly.zy"
+expect_failure 'loaded\n' 'AttributeError: module bindings are read-only' run "$tmp/readonly.zy" -I "$tmp/lib"

@@ -14,6 +14,20 @@ typedef enum {
 #undef ZY_UNARY_OP
 } ZyOpcode;
 
+typedef enum {
+#define ZY_BUILTIN(id, spelling, min, max) ZY_BUILTIN_##id,
+#include "zyron/builtins.def"
+#undef ZY_BUILTIN
+    ZY_BUILTIN_COUNT
+} ZyBuiltin;
+
+typedef struct {
+    ZyFunction fn;
+    size_t minimum, maximum;
+} ZyBuiltinInfo;
+
+extern const ZyBuiltinInfo zy_builtins[ZY_BUILTIN_COUNT];
+
 enum { ZY_CLASS_BASE = 1, ZY_CLASS_META = 2, ZY_CLASS_SHIFT = 2 };
 
 static inline size_t zy_class_operands(uint32_t argument)

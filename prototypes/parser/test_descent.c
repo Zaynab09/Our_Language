@@ -210,6 +210,29 @@ static void aggregate_syntax(void)
     assert(member->as.assign.compound_op.end - member->as.assign.compound_op.begin == 2);
     view(member->as.assign.target, ZY_AST_MEMBER);
     test_reset(&arena);
+
+    ZySource src = source("x = {(1,): {1, 2,}, (): ([1][::2], a[1:-1],),}\n");
+    r = zy_parse_program(src, &arena);
+    assert(r.root && !r.error);
+    const ZyAstNode *stmt = view(r.root, ZY_AST_MODULE)->as.children.items[0];
+    ZyAstList map = view(view(stmt, ZY_AST_ASSIGN)->as.assign.value, ZY_AST_MAP)->as.children;
+    assert(map.count == 4);
+    assert(view(map.items[0], ZY_AST_TUPLE)->as.children.count == 1);
+    assert(view(map.items[1], ZY_AST_SET)->as.children.count == 2);
+    assert(view(map.items[2], ZY_AST_TUPLE)->as.children.count == 0);
+    ZyAstList items = view(map.items[3], ZY_AST_TUPLE)->as.children;
+    const ZyAstSpec *slice = view(items.items[0], ZY_AST_SLICE);
+    assert(!slice->as.slice.start && !slice->as.slice.stop && slice->as.slice.step);
+    view(slice->as.slice.object, ZY_AST_LIST);
+    slice = view(items.items[1], ZY_AST_SLICE);
+    assert(slice->as.slice.start && slice->as.slice.stop && !slice->as.slice.step);
+    size_t allocations = arena.used;
+    test_reset(&arena);
+    for (arena.limit = 0; arena.limit < allocations; arena.limit++) {
+        r = zy_parse_program(src, &arena);
+        assert(!r.root && r.error && !strcmp(r.error, "out of memory"));
+        test_reset(&arena);
+    }
 }
 
 static void blueprint_meta(void)

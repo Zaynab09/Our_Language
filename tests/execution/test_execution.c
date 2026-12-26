@@ -279,8 +279,87 @@ static void iteration(void)
     zy_bytecode_free(m);
 }
 
+static void builtins(void)
+{
+    example("show(len(\"Ж🙂\\0\"), len([]), len(span(5, -2, -2)))\n"
+            "show(type(1), type(1.0), type(nil), type(true), type('Z'), type(input))\n"
+            "show(whole(\"-3\"), whole(-3.9), real(\"1.25\"), real(2), \"#\" + text(7))\n"
+            "show(text(false), text([\"a\", nil]), type(text(1)), type(type(1)))\n",
+            "3 0 4\nwhole real nil logic rune callable\n-3 -3 1.25 2.0 #7\n"
+            "false [\"a\", nil] text text\n");
+    example("func apply(f, x):\n    give f(x)\n"
+            "func other(len):\n    give len(3.5)\n"
+            "show(apply(whole, \"42\"), apply(len, [1, 2]), other(whole))\n"
+            "show(apply(next, apply(iter, [3])), len == len, len == type)\n",
+            "42 2 3\n3 true false\n");
+    example("func len(x):\n    give x + 10\nshow(len(2))\n", "12\n");
+    compile_error("input(1, 2)\n", "expects 0 or 1");
+    compile_error("type()\n", "expects 1 argument");
+    compile_error("len(1, 2)\n", "expects 1 argument");
+    runtime_error("f = input\nf(1, 2)\n", "TypeError");
+    runtime_error("len(nil)\n", "TypeError");
+    runtime_error("len(span(-9223372036854775808, 9223372036854775807))\n", "OverflowError");
+    runtime_error("whole(\"12a\")\n", "ValueError: invalid value for whole");
+    runtime_error("whole(\"9223372036854775808\")\n", "OverflowError: value out of range for whole");
+    runtime_error("real(\"x\")\n", "ValueError: invalid value for real");
+    runtime_error("real([])\n", "TypeError: cannot convert list to real");
+}
+
+static void collections(void)
+{
+    example("show((), (1), (1,), (1, 2,), {}, set(), {3, 2, 3,})\n"
+            "p: tuple = (1, 2)\ns: set = {p, p, 5, 5.0}\n"
+            "m: map = {\"a\": 1, p: \"pair\", \"a\": 3,}\n"
+            "m[\"a\"] += 2\nm[\"b\"] = nil\n"
+            "show(m, m[(1, 2)], len(m), len(s), len(p))\n"
+            "show(p within s, \"b\" within m, 2 within p, \"a\" not within {})\n"
+            "show(type(m), type(p), type(s), {1, 2} == {2, 1}, {1: 2} == {1.0: 2})\n",
+            "() 1 (1,) (1, 2) {} set() {3, 2}\n"
+            "{\"a\": 5, (1, 2): \"pair\", \"b\": nil} pair 3 2 2\n"
+            "true true true true\nmap tuple set true true\n");
+    example("a = [0, 1, 2, 3]\nb = a[0:2]\nb[0] = 9\n"
+            "show(a, b, a[2:], a[:2], a[3:1], a[::2], a[::-1])\n"
+            "show(a[-3:-1], a[-99:99], a[1::-1], a[:-1:-1], a[3:0:-2])\n"
+            "show(a[::-9223372036854775808], a[::9223372036854775807], [][::-1])\n"
+            "show((1, 2, 3)[1:2], (1, 2)[0], ()[:], (1, 2)[::-1])\n",
+            "[0, 1, 2, 3] [9, 1] [2, 3] [0, 1] [] [0, 2] [3, 2, 1, 0]\n"
+            "[1, 2] [0, 1, 2, 3] [1, 0] [] [3, 1]\n[3] [0] []\n(2,) 1 () (2, 1)\n");
+    example("s = \"Ж🙂wЁ\"\nshow(s[1], s[0:2], s[::-1], s[1::2], s[2:2] == \"\")\n"
+            "show(\"🙂w\" within s, \"a\" within \"\\0a\", \"\" within \"\")\n",
+            "🙂 Ж🙂 Ёw🙂Ж 🙂Ё true\ntrue true true\n");
+    example("func mark(x):\n    show(x)\n    give x\n"
+            "m = {mark(1): mark(2), mark(3): mark(4)}\n"
+            "m[mark(1)] += mark(10)\nshow(m)\n"
+            "show([0, 1, 2][mark(0):mark(2):mark(1)])\n",
+            "1\n2\n3\n4\n1\n10\n{1: 12, 3: 4}\n0\n2\n1\n[0, 1]\n");
+    example("func f():\n    emit \"a\" + \"b\"\n    emit \"ab\"\n    emit nil\n"
+            "show(set(f()), set([1, 1, 2]), set((2, 3)), set({\"a\": 5}))\n"
+            "cycle k within {\"a\": 1, \"b\": 2}:\n    show(k)\n"
+            "cycle t within {(3,), (4,), (4,)}:\n    show(t[0])\n",
+            "{\"ab\", nil} {1, 2} {2, 3} {\"a\"}\na\nb\n3\n4\n");
+    compile_error("a = {1: 2, 3}\n", "SyntaxError");
+    compile_error("a = {1, 2: 3}\n", "SyntaxError");
+    compile_error("a = (1,,)\n", "SyntaxError");
+    compile_error("a = [1][1:2:3:4]\n", "SyntaxError");
+    compile_error("a = [1][missing:]\n", "unknown name");
+    compile_error("a = {1: missing}\n", "unknown name");
+    compile_error("a: tuple = {1, 2}\n", "expected tuple, got set");
+    runtime_error("show({}[\"missing\"])\n", "KeyError");
+    runtime_error("show({[]: 1})\n", "unhashable");
+    runtime_error("show({(1, [])})\n", "unhashable");
+    runtime_error("show([] within {})\n", "unhashable");
+    runtime_error("a = (1, 2)\na[0] = 3\n", "immutable");
+    runtime_error("show((1,)[1])\n", "IndexError");
+    runtime_error("show({1, 2}[0])\n", "TypeError");
+    runtime_error("show([1][::0])\n", "ValueError");
+    runtime_error("show({}[:])\n", "TypeError");
+    runtime_error("show([1][1.0:2])\n", "TypeError");
+}
+
 int main(void)
 {
+    builtins();
+    collections();
     example("", "");
     example("x = 10 + 20\nshow(x)\nseal limit = 40\nx = limit - x\nshow(x)\n", "30\n10\n");
     example("show(2 + 3 * 4, (2 + 3) * 4, 2 ** 3 ** 2, -7 // 3, -7 % 3, 7 / 2)\n",

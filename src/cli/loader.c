@@ -95,15 +95,13 @@ bool zy_set_module_origin(ZyBytecode *module, const char *source, const char *ou
     return true;
 }
 
-/* Cache only successful imports. A rescued failure may be retried. */
-enum { MAX_DEPTH = 32 };
+/* Code and canonical paths live until the entire run ends. The VM owns
+ * initialization and bindings, including retries after a failed use. */
 typedef struct {
     const char *const *dirs;
     size_t dir_count;
-    char *loaded[ZY_EXEC_MAX_MODULES];
+    ZyModuleSource files[ZY_EXEC_MAX_MODULES + 1];
     size_t count;
-    const char *active[MAX_DEPTH];
-    size_t depth;
     const char *origin;
 } Loader;
 
@@ -112,7 +110,7 @@ static bool is_root_source(const Loader *loader, const char *path)
 {
     const char *origin = loader->origin;
     if (!origin) return false;
-    RelativePath candidate = relative_to_output(loader->active[0], path);
+    RelativePath candidate = relative_to_output(loader->files[0].path, path);
     for (size_t i = 0; i < candidate.parents; i++) {
         if (strncmp(origin, "../", 3) != 0) return false;
         origin += 3;
@@ -120,84 +118,71 @@ static bool is_root_source(const Loader *loader, const char *path)
     return strcmp(origin, candidate.tail) == 0;
 }
 
-static char *resolve(const Loader *loader, const char *name, ZyExecError *error)
+static char *resolve(const Loader *loader, const char *parent, const char *name,
+                     bool *binary, ZyExecError *error)
 {
-    const char *parent = loader->active[loader->depth - 1];
-    /* All active paths are absolute. Search beside the importer first. */
+    /* Search beside the defining file, even for a use inside an exported
+     * function called long after that file has finished initializing. */
     for (size_t i = 0; i <= loader->dir_count; i++) {
         const char *dir = i ? loader->dirs[i - 1] : parent;
         size_t n = i ? strlen(dir) : (size_t)(strrchr(parent, '/') - parent);
-        char candidate[PATH_MAX];
-        if (n >= sizeof candidate ||
-            snprintf(candidate, sizeof candidate, "%.*s/%s.zy", (int)n, dir, name)
-                >= (int)sizeof candidate) {
-            zy_exec_error(error, 0, "ImportError: module path too long for %s", name);
-            return NULL;
-        }
-        char *path = realpath(candidate, NULL);
-        if (path) return path;
-        if (errno != ENOENT && errno != ENOTDIR) {
-            zy_exec_error(error, 0, "ImportError: %s: %s", candidate, strerror(errno));
-            return NULL;
+        for (unsigned format = 0; format < 2; format++) {
+            char candidate[PATH_MAX];
+            const char *suffix = format ? ".zybc" : ".zy";
+            if (n >= sizeof candidate ||
+                snprintf(candidate, sizeof candidate, "%.*s/%s%s", (int)n, dir, name, suffix)
+                    >= (int)sizeof candidate) {
+                zy_exec_error(error, 0, "ImportError: module path too long for %s", name);
+                return NULL;
+            }
+            char *path = realpath(candidate, NULL);
+            if (path) {
+                *binary = format != 0;
+                return path;
+            }
+            if (errno != ENOENT && errno != ENOTDIR) {
+                zy_exec_error(error, 0, "ImportError: %s: %s", candidate, strerror(errno));
+                return NULL;
+            }
         }
     }
     zy_exec_error(error, 0, "ImportError: module '%s' not found (from %s)", name, parent);
     return NULL;
 }
 
-static void report_cycle(const Loader *loader, size_t start, const char *source,
-                         ZyExecError *error)
-{
-    char chain[sizeof error->message];
-    size_t used = 0;
-    for (size_t i = start; i <= loader->depth; i++) {
-        const char *path = i == start || i == loader->depth ? source : loader->active[i];
-        const char *name = strrchr(path, '/') + 1;
-        size_t n = strcspn(name, ".");
-        int written = snprintf(chain + used, sizeof chain - used, "%s%.*s",
-                               i == start ? "" : " -> ", (int)n, name);
-        if (written < 0 || (size_t)written >= sizeof chain - used) break;
-        used += (size_t)written;
-    }
-    zy_exec_error(error, 0, "ImportError: cyclic import: %s", chain);
-}
-
-static bool import_module(void *context, const char *name, size_t *id, ZyExecError *error)
+static bool load_module(void *context, const ZyBytecode *from, const char *name,
+                        ZyModuleSource *result, ZyExecError *error)
 {
     Loader *loader = context;
-    char *path = resolve(loader, name, error);
+    size_t parent = 0;
+    while (parent < loader->count && loader->files[parent].code != from) parent++;
+    if (parent == loader->count) return zy_exec_error(error, 0, "ImportError: unknown importer");
+    bool binary;
+    char *path = resolve(loader, loader->files[parent].path, name, &binary, error);
     if (!path) return false;
-    for (size_t i = 0; i < loader->depth; i++) {
-        if (strcmp(loader->active[i], path) == 0 || (i == 0 && is_root_source(loader, path))) {
-            report_cycle(loader, i, path, error);
-            free(path);
-            return false;
-        }
+    if (is_root_source(loader, path)) {
+        *result = (ZyModuleSource){loader->files[0].code, loader->origin};
+        free(path);
+        return true;
     }
     for (size_t i = 0; i < loader->count; i++) {
-        if (strcmp(loader->loaded[i], path) == 0) {
+        if (strcmp(loader->files[i].path, path) == 0) {
+            *result = loader->files[i];
             free(path);
-            *id = i;
             return true;
         }
     }
-    /* Reserve space for each in-flight import, excluding the entry file. */
-    if (loader->depth == MAX_DEPTH || loader->count + loader->depth - 1 >= ZY_EXEC_MAX_MODULES) {
+    if (loader->count > ZY_EXEC_MAX_MODULES) {
         free(path);
         return zy_exec_error(error, 0, "ImportError: module limit reached at '%s'", name);
     }
-
-    loader->active[loader->depth++] = path;
-    ZyBytecode *module = zy_load_program(path, false, error);
-    bool ok = module && zy_vm_run(module, stdout, import_module, loader, error);
-    zy_bytecode_free(module);
-    loader->depth--;
-    if (!ok) {
+    ZyBytecode *code = zy_load_program(path, binary, error);
+    if (!code) {
         free(path);
         return false;
     }
-    *id = loader->count;
-    loader->loaded[loader->count++] = path;
+    *result = (ZyModuleSource){code, path};
+    loader->files[loader->count++] = *result;
     return true;
 }
 
@@ -206,12 +191,15 @@ bool zy_run_program(ZyBytecode *module, const char *path, const char *const *dir
 {
     char *root = realpath(path, NULL);
     if (!root) return zy_exec_error(error, 0, "%s: %s", path, strerror(errno));
-    Loader loader = {.dirs = dirs, .dir_count = count, .active = {root}, .depth = 1};
+    Loader loader = {.dirs = dirs, .dir_count = count, .files = {{module, root}}, .count = 1};
     const char *name = module->chunks[0].fn.name;
     if (strncmp(name, module_prefix, sizeof module_prefix - 1) == 0)
         loader.origin = name + sizeof module_prefix - 1;
-    bool ok = zy_vm_run(module, stdout, import_module, &loader, error);
-    for (size_t i = 0; i < loader.count; i++) free(loader.loaded[i]);
+    bool ok = zy_vm_execute(module, stdin, stdout, load_module, &loader, error);
+    for (size_t i = 1; i < loader.count; i++) {
+        zy_bytecode_free(loader.files[i].code);
+        free((void *)loader.files[i].path);
+    }
     free(root);
     return ok;
 }

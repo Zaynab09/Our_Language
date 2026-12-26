@@ -1,0 +1,13 @@
+async func value():
+    give 42
+
+async func work():
+    attempt:
+        show(await value())
+    rescue:
+        show("unexpected")
+    ensure:
+        show("cleanup")
+    give 7
+
+show(await work())

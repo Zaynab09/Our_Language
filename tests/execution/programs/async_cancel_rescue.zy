@@ -1,0 +1,16 @@
+async func tick():
+    give "ok"
+
+async func waiting():
+    attempt:
+        await tick()
+    rescue:
+        show("interrupted")
+        give "recovered"
+    ensure:
+        show("ensure", await tick())
+
+t = waiting()
+await tick()
+show(cancel(t))
+show(await t, cancel(t))

@@ -1,0 +1,23 @@
+async func bad():
+    trigger "one fault"
+
+async func watch(task_ref, name):
+    attempt:
+        await task_ref
+    rescue:
+        show(name, "caught")
+    ensure:
+        show(name, "done")
+
+failed = bad()
+a = watch(failed, "left")
+b = watch(failed, "right")
+await a
+await b
+await watch(failed, "late")
+
+async func successful():
+    give "a" + "b"
+
+ready = successful()
+show(await ready, await ready)

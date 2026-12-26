@@ -1,0 +1,13 @@
+/* Wire ID is the row index. Append only. Name, spelling, min/max arity. */
+ZY_BUILTIN(SHOW,   "show",   0, SIZE_MAX)
+ZY_BUILTIN(ITER,   "iter",   1, 1)
+ZY_BUILTIN(NEXT,   "next",   1, 1)
+ZY_BUILTIN(SPAN,   "span",   2, 3)
+ZY_BUILTIN(INPUT,  "input",  0, 1)
+ZY_BUILTIN(CANCEL, "cancel", 1, 1)
+ZY_BUILTIN(LEN,    "len",    1, 1)
+ZY_BUILTIN(TYPE,   "type",   1, 1)
+ZY_BUILTIN(WHOLE,  "whole",  1, 1)
+ZY_BUILTIN(REAL,   "real",   1, 1)
+ZY_BUILTIN(TEXT,   "text",   1, 1)
+ZY_BUILTIN(SET,    "set",    0, 1)

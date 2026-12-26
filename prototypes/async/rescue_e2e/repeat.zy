@@ -1,0 +1,14 @@
+async func fail():
+    trigger "original_fault"
+
+async func observe(t):
+    attempt:
+        await t
+    rescue:
+        show("caught")
+    ensure:
+        show("cleanup")
+
+t = fail()
+await observe(t)
+await observe(t)

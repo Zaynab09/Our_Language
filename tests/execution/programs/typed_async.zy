@@ -1,0 +1,17 @@
+async func fetch(x: real):
+    give x
+
+func sequence(x: real):
+    emit x
+
+job: task = fetch(12)
+amount: real = await job
+stream0: stream = sequence(8)
+show(amount, next(stream0))
+
+attempt:
+    await fetch("wrong")
+rescue:
+    show("bad parameter")
+ensure:
+    show("done")

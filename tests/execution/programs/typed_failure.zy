@@ -1,0 +1,4 @@
+func store(value: whole):
+    show("unreachable")
+
+store("invalid")

@@ -1,0 +1,15 @@
+async func twice(n):
+    give n * 2
+
+async func work(n):
+    show(n)
+    x = "saved"
+    result = 1 + await twice(n)
+    show(x, result)
+    give result
+
+a = work(10)
+b = work(20)
+show("start")
+show(await a + await b)
+show(await a)

@@ -1,0 +1,11 @@
+async func fail(message):
+    trigger message
+
+async func worker():
+    attempt:
+        await fail("original")
+    ensure:
+        show("cleanup")
+        await fail("replacement")
+
+await worker()

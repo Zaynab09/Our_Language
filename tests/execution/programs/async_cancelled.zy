@@ -1,0 +1,5 @@
+async func skip_me():
+    show("unreachable")
+t = skip_me()
+cancel(t)
+await t

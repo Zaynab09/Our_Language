@@ -1,0 +1,10 @@
+func add(a, b):
+    give a + b
+
+func factorial(n):
+    when n <= 1:
+        give 1
+    give n * factorial(n - 1)
+
+show(add(10, 20))   >> 30
+show(factorial(5))  >> 120

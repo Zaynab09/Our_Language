@@ -1,0 +1,18 @@
+async func value(x):
+    give x
+
+async func verify():
+    attempt:
+        give 5 + await value(1) + await 9
+    rescue:
+        show("discarded temporaries")
+        attempt:
+            trigger "first"
+        rescue:
+            give await value(17)
+        ensure:
+            show("inner")
+    ensure:
+        show("outer")
+
+show("result", await verify())

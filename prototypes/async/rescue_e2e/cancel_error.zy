@@ -1,0 +1,6 @@
+async func worker():
+    give 1
+
+t = worker()
+show(cancel(t))
+await t

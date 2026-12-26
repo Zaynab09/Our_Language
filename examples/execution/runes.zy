@@ -1,0 +1,12 @@
+func echo(x: rune):
+    give x
+
+letter: rune = 'Ж'
+face: rune = '🙂'
+show(echo('Z'), letter, '€', face)
+show('Ж' == letter, 'Z' == "Z", 'A' < 'B')
+show('\0' < '\n', '\r' > '\t', '\\', '\'', '"')
+attempt:
+    show(echo("Z"))
+rescue:
+    show("expected rune")

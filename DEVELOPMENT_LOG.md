@@ -48,9 +48,9 @@
 
 **Зависимости** — Ibrohim — владение памятью; Behruz — аннотации и анализ; Yusuf — проверки VM; Firuz — равенство ключей.
 
-**Статус** — шаги 1 и 2 приняты и объединены с `develop` ([PR 7](https://github.com/Zaynab09/Our_Language/pull/7)). Шаг 3: функции проверки готовы, VM использует их через `CHECK_TYPE` (PR 6), к анализатору не подключены. Контракт: [VALUE_API.md](docs/VALUE_API.md).
+**Статус** — шаги 1 и 2 приняты и объединены с `develop` ([PR 7](https://github.com/Zaynab09/Our_Language/pull/7), [PR 8](https://github.com/Zaynab09/Our_Language/pull/8)). Шаг 3: VM проверяет типы через `CHECK_TYPE` (PR 6), разбор аннотаций принят (PR 13), проверка в анализаторе на ревью ([PR 10](https://github.com/Zaynab09/Our_Language/pull/10)). Контракт: [VALUE_API.md](docs/VALUE_API.md).
 
-**Ожидается** — Umed: PR с типами в AST; Zaynab: разбор аннотаций в парсере; Behruz: проверка аннотаций в анализаторе.
+**Ожидается** — Zaynab: повторное ревью PR 10.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
@@ -66,6 +66,8 @@
 | 2026-12-25. Шаги 1–3: модуль Value/Object объединён с `develop` | Принято | `bash tests/value/run.sh` в трёх режимах на `develop` (`f38d413`): 6 из 6 групп | [a025641](https://github.com/Zaynab09/Our_Language/commit/a025641) | [PR 7](https://github.com/Zaynab09/Our_Language/pull/7) | Zaynab приняла модуль 2026-12-25, ревью проведено после слияния. Отзыв получен сообщением |
 | 2026-12-25. Шаг 3: проверка `CHECK_TYPE` в VM Yusuf (`af271c0`), номера `ZyType` закреплены тестом. Шаг 2: `\0` внутри коллекций печатается как `\0` | На ревью | GCC 16.2.1, Linux. `bash tests/value/run.sh` в режимах `release`, `undefined`, `sanitize`: 6 из 6 групп. `make test` и `make sanitize` в PR 6: пройдены | [21793eb](https://github.com/Zaynab09/Our_Language/commit/21793eb) | [PR 8](https://github.com/Zaynab09/Our_Language/pull/8) | Ожидает ревью |
 | 2026-12-25. Проверка с обновлёнными ветками команды, документы приведены к текущему состоянию, код не менялся | На ревью | GCC 16.2.1, Linux. `bash tests/value/run.sh` в трёх режимах: 6 из 6 групп. Вместе с этой веткой под ASan и UBSan проходят тесты AST и классов Umed (`9416ed0`) и семь наборов Behruz (`a7410b3`). Наборы Ziyodullo (`ac8e182`): 19 из 19 и 13 из 13 | — | [PR 8](https://github.com/Zaynab09/Our_Language/pull/8) | Ожидает ревью |
+| 2026-12-25. Шаг 3: анализатор проверяет аннотации переменных, параметров и полей класса, [описание](docs/FUNCTIONS_API.md) | Замечание исправлено следующей записью | GCC 16.2.1, Linux. Semantic: 22 из 22, Parser/Semantic: 5 из 5, Release и ASan/UBSan | [ab428ac](https://github.com/Zaynab09/Our_Language/commit/ab428ac) | [PR 10](https://github.com/Zaynab09/Our_Language/pull/10) | Ревью Zaynab 2026-12-26 на `15cdcd5`: тип `await` ошибочно брался от операнда. Отзыв получен сообщением |
+| 2026-12-26. Исправление по ревью: тип результата `await` неизвестен до выполнения, ошибку перехватывает `rescue`. Влит `develop` (`a424c3d`) | На ревью | GCC 16.2.1, Linux. Semantic: 23 из 23, Parser/Semantic (`0f25540`): 6 из 6, остальные наборы функций в Debug, Release и ASan/UBSan/LeakSanitizer. Новые тесты падают на прежнем коде. `make test` и `make sanitize` VM `ef50a07` с этим анализатором, наборы Value, Memory, Lexer и Collections: пройдены | [74ac790](https://github.com/Zaynab09/Our_Language/commit/74ac790) | [PR 10](https://github.com/Zaynab09/Our_Language/pull/10) | Ожидает ревью |
 
 ## Ibrohim
 

@@ -714,6 +714,8 @@ static void test_allocation_failures(void) {
     free(bytes);
 }
 
+void test_literals(void); /* test_literal.c */
+
 int main(void) {
     zy_test_start();
     test_samples();
@@ -729,6 +731,7 @@ int main(void) {
     test_bad_arguments();
     test_large_input();
     test_allocation_failures();
+    test_literals();
 
     zy_test_fail_never();
     ZY_CHECK(zy_test_live_blocks() == 0);

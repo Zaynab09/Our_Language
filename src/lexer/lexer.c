@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utf8.h"
+
 struct ZyTokenStream {
     ZyToken *tokens;
     size_t count, capacity, current;
@@ -234,31 +236,11 @@ static void number(Lexer *lx) {
     emit(lx, kind, ZY_C_NONE, ZY_LEX_ERR_NONE, begin, lx->pos);
 }
 
-/* Size of the single well-formed UTF-8 character at s, or 0. */
-static size_t utf8_size(const unsigned char *s, size_t available) {
-    unsigned char first = s[0], low = 0x80, high = 0xBF;
-    size_t size;
-    if (first < 0x80) return 1;
-    if (first >= 0xC2 && first <= 0xDF) size = 2;
-    else if (first >= 0xE0 && first <= 0xEF) size = 3;
-    else if (first >= 0xF0 && first <= 0xF4) size = 4;
-    else return 0;
-    /* No overlong forms, surrogates or values above U+10FFFF. */
-    if (first == 0xE0) low = 0xA0;
-    if (first == 0xED) high = 0x9F;
-    if (first == 0xF0) low = 0x90;
-    if (first == 0xF4) high = 0x8F;
-    if (size > available || s[1] < low || s[1] > high) return 0;
-    for (size_t i = 2; i < size; i++)
-        if (s[i] < 0x80 || s[i] > 0xBF) return 0;
-    return size;
-}
-
 static bool is_one_rune(const char *content, size_t size) {
     const unsigned char *s = (const unsigned char *)content;
     if (size == 0) return false;
     if (s[0] == '\\') return size == 2 && s[1] < 0x80;
-    return utf8_size(s, size) == size;
+    return zy_utf8_size(s, size) == size;
 }
 
 static void quoted(Lexer *lx) {

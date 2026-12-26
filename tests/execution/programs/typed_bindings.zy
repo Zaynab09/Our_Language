@@ -1,0 +1,39 @@
+func identity(x):
+    give x
+
+value = 1
+show(value)
+value: real = 2
+value += 1
+attempt:
+    value = identity("bad")
+rescue:
+    show("kept", value)
+
+func counter(value: whole):
+    func read():
+        give value
+    value += 1
+    give read
+
+read: callable = counter(9)
+show(read(), value)
+
+item: real = 0
+items: list = [1, 2, "bad"]
+attempt:
+    cycle item within items:
+        show(item)
+rescue:
+    show("stopped", item)
+
+price: text = "outer"
+blueprint Product:
+    price: real = identity(4)
+    code: octet = +7
+show(price, Product.price, Product.code)
+attempt:
+    blueprint Bad:
+        price: real = identity("bad")
+rescue:
+    show("bad field")

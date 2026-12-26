@@ -1,0 +1,8 @@
+func make_multiplier(factor):
+    func multiply(x):
+        give factor * x
+    give multiply
+
+double = make_multiplier(2)
+triple = make_multiplier(3)
+show(double(5), triple(5))

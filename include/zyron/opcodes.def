@@ -1,0 +1,83 @@
+/* name, wire byte, operand bytes, pops, pushes.
+ * CALL consumes the callee plus its u32 argument count. */
+ZY_OP(LOAD_CONST,    0x01, 4, 0, 1)
+ZY_OP(LOAD,          0x02, 4, 0, 1)
+ZY_OP(STORE,         0x03, 4, 1, 0)
+ZY_OP(LOAD_GLOBAL,   0x04, 4, 0, 1)
+ZY_OP(LOAD_FUNC,     0x05, 4, 0, 1)
+ZY_OP(LOAD_SHOW,     0x06, 0, 0, 1)
+ZY_OP(POP,           0x07, 0, 1, 0)
+ZY_OP(IMPORT,        0x08, 4, 0, 1)
+ZY_OP(DUP,           0x09, 0, 1, 2)
+ZY_OP(IS_NIL,        0x0a, 0, 1, 1)
+ZY_OP(CHECK_TYPE,    0x0b, 4, 1, 1)
+/* The first two descriptors are valid only in a function's prefix.
+ * LOAD_FUNC binds the cells before the first executable instruction. */
+ZY_OP(CAPTURE_LOCAL, 0x0c, 4, 0, 0)
+ZY_OP(CAPTURE_OUTER, 0x0d, 4, 0, 0)
+ZY_OP(LOAD_CAPTURE,  0x0e, 4, 0, 1)
+ZY_OP(LOAD_BUILTIN,  0x0f, 4, 0, 1)
+
+/* The same names select the corresponding operations in the Value API. */
+ZY_BINARY_OP(ADD,   0x10, "+")
+ZY_BINARY_OP(SUB,   0x11, "-")
+ZY_BINARY_OP(MUL,   0x12, "*")
+ZY_BINARY_OP(DIV,   0x13, "/")
+ZY_BINARY_OP(FLOOR, 0x14, "//")
+ZY_BINARY_OP(MOD,   0x15, "%")
+ZY_BINARY_OP(POW,   0x16, "**")
+ZY_BINARY_OP(EQ,    0x17, "==")
+ZY_BINARY_OP(NE,    0x18, "!=")
+ZY_BINARY_OP(LT,    0x19, "<")
+ZY_BINARY_OP(LE,    0x1a, "<=")
+ZY_BINARY_OP(GT,    0x1b, ">")
+ZY_BINARY_OP(GE,    0x1c, ">=")
+ZY_UNARY_OP(PLUS,   0x20, "+")
+ZY_UNARY_OP(MINUS,  0x21, "-")
+ZY_UNARY_OP(INVERT, 0x22, "~")
+ZY_UNARY_OP(NOT,    0x23, "not")
+ZY_BINARY_OP(AND,   0x24, "&")
+ZY_BINARY_OP(OR,    0x25, "|")
+ZY_BINARY_OP(XOR,   0x26, "^")
+ZY_BINARY_OP(SHL,   0x27, "shl")
+ZY_BINARY_OP(SHR,   0x28, "shr")
+
+ZY_OP(JUMP,          0x30, 4, 0, 0)
+ZY_OP(JUMP_IF_FALSE, 0x31, 4, 1, 0)
+ZY_OP(CALL,          0x40, 4, 1, 1)
+ZY_OP(RETURN,        0x41, 0, 1, 0)
+ZY_OP(HALT,          0x42, 0, 0, 0)
+/* BUILD_CLASS stack: name, optional base and meta, (name, value) pairs,
+ * then file id, byte offset, line and column of the class name.
+ * Bits 0 and 1 mark base and meta, the remaining bits count pairs. */
+ZY_OP(BUILD_CLASS,   0x43, 4, 5, 1)
+ZY_OP(GET_ATTR,      0x44, 4, 1, 1)
+ZY_OP(SET_ATTR,      0x45, 4, 2, 0)
+ZY_OP(ATTEMPT,       0x46, 4, 0, 0)
+ZY_OP(TRIGGER,       0x47, 0, 1, 0)
+ZY_OP(CANCEL,        0x48, 0, 1, 1)
+/* 0x49 and 0x4a are reserved for the experimental stream operations. */
+ZY_OP(ASYNC,         0x4b, 0, 0, 0)
+ZY_OP(AWAIT,         0x4c, 0, 1, 1)
+/* File id, start byte, line, column. Width of the ASCII keyword in bytes. */
+ZY_OP(SOURCE,        0x4d, 4, 4, 0)
+
+/* BUILD_LIST and SPAN consume the count encoded in their operand. */
+ZY_OP(BUILD_LIST,    0x50, 4, 0, 1)
+ZY_OP(GET_INDEX,     0x51, 0, 2, 1)
+ZY_OP(SET_INDEX,     0x52, 0, 3, 0)
+ZY_OP(DUP2,          0x53, 0, 2, 4)
+ZY_OP(SPAN,          0x54, 4, 0, 1)
+ZY_OP(ITER,          0x55, 0, 1, 1)
+ZY_OP(NEXT,          0x56, 0, 1, 1)
+/* On DONE the taken branch consumes the iterator without pushing an item. */
+ZY_OP(NEXT_OR_JUMP,  0x57, 4, 1, 1)
+/* STREAM, like ASYNC, is a function prefix after any captures. */
+ZY_OP(STREAM,        0x58, 0, 0, 0)
+ZY_OP(EMIT,          0x59, 0, 1, 0)
+ZY_OP(WITHIN,        0x5a, 0, 2, 1)
+ZY_OP(BUILD_TUPLE,   0x5b, 4, 0, 1)
+ZY_OP(BUILD_SET,     0x5c, 4, 0, 1)
+/* BUILD_MAP counts pairs. SLICE consumes object, start, stop and step. */
+ZY_OP(BUILD_MAP,     0x5d, 4, 0, 1)
+ZY_OP(SLICE,         0x5e, 0, 4, 1)

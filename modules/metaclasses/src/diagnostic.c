@@ -80,6 +80,8 @@ const char *zy_error_code_name(ZyErrorCode code)
         case ZY_ERROR_CANCELLED: return "cancelled";
         case ZY_ERROR_OVERFLOW: return "overflow";
         case ZY_ERROR_RECURSION: return "recursion";
+        case ZY_ERROR_EOF: return "eof";
+        case ZY_ERROR_IO: return "io";
         default: return "unknown";
     }
 }
@@ -105,6 +107,8 @@ const char *zy_error_fault_name(ZyErrorCode code)
         case ZY_ERROR_CANCELLED: return "CancelledError";
         case ZY_ERROR_OVERFLOW: return "OverflowError";
         case ZY_ERROR_RECURSION: return "RecursionError";
+        case ZY_ERROR_EOF: return "EOFError";
+        case ZY_ERROR_IO: return "IOError";
         default: return NULL;
     }
 }

@@ -392,6 +392,13 @@ ZyClassStatus zy_class_define(ZyClass *cls, const char *name, ZyMember member)
     switch (member.kind) {
     case ZY_MEMBER_VALUE:
         break;
+    case ZY_MEMBER_BYTECODE: {
+        if (member.value.tag != ZY_VALUE_OBJECT || !zy_valid_value(cls->heap, member.value))
+            return ZY_CLASS_BAD_INPUT;
+        const ZyObject *header = zy_gc_data(member.value.as.object);
+        if (header->kind != ZY_OBJ_CALLABLE) return ZY_CLASS_BAD_INPUT;
+        break;
+    }
     case ZY_MEMBER_METHOD:
         if (!member.as.method) {
             return ZY_CLASS_BAD_INPUT;
@@ -438,7 +445,8 @@ static ZyClassStatus zy_bind_method(ZyInstance *self, const ZyMember *member, Zy
     }
     ZyBoundMethod *bound = zy_gc_data(object);
     *bound = (ZyBoundMethod){.header = {ZY_OBJ_METHOD}, .receiver = self,
-                             .method = member->as.method, .closure = member->value};
+                             .method = member->kind == ZY_MEMBER_METHOD ? member->as.method : NULL,
+                             .closure = member->value};
     *out = zy_from_object(object);
     return ZY_CLASS_OK;
 }
@@ -471,7 +479,7 @@ ZyClassStatus zy_instance_get(ZyInstance *self, const char *name, ZyValue *out)
     if (!member) {
         return ZY_CLASS_NO_ATTRIBUTE;
     }
-    if (member->kind == ZY_MEMBER_METHOD) {
+    if (member->kind == ZY_MEMBER_METHOD || member->kind == ZY_MEMBER_BYTECODE) {
         return zy_bind_method(self, member, out);
     }
     if (member->kind == ZY_MEMBER_VALUE) {
@@ -547,6 +555,7 @@ ZyClassStatus zy_attribute_call(ZyValue attribute, const ZyValue *args,
         return ZY_CLASS_NOT_CALLABLE;
     }
     const ZyBoundMethod *bound = payload;
+    if (!bound->method) return ZY_CLASS_NOT_CALLABLE;
     ZyHeap *heap = bound->receiver->cls->heap;
     if (!zy_gc_retain(heap, attribute.as.object)) {
         return ZY_CLASS_BAD_INPUT;
@@ -555,6 +564,31 @@ ZyClassStatus zy_attribute_call(ZyValue attribute, const ZyValue *args,
                                     args, argc, out);
     zy_gc_release(heap, attribute.as.object);
     return status;
+}
+
+bool zy_bound_bytecode(ZyValue method, ZyValue *receiver, ZyValue *closure)
+{
+    if (method.tag != ZY_VALUE_OBJECT || !method.as.object) return false;
+    const ZyObject *header = zy_gc_data(method.as.object);
+    if (header->kind != ZY_OBJ_METHOD) return false;
+    const ZyBoundMethod *bound = (const ZyBoundMethod *)header;
+    if (bound->method) return false;
+    if (receiver) *receiver = zy_instance_value(bound->receiver);
+    if (closure) *closure = bound->closure;
+    return true;
+}
+
+ZyClassStatus zy_instance_allocate(ZyClass *cls, ZyInstance **out)
+{
+    if (!out) return ZY_CLASS_BAD_INPUT;
+    *out = NULL;
+    if (!cls) return ZY_CLASS_BAD_INPUT;
+    ZyGcObject *object = zy_heap_alloc(cls->heap, sizeof(ZyInstance), zy_trace_instance, NULL);
+    if (!object) return ZY_CLASS_OOM;
+    ZyInstance *self = zy_gc_data(object);
+    *self = (ZyInstance){.header = {ZY_OBJ_INSTANCE}, .object = object, .cls = cls};
+    *out = self;
+    return ZY_CLASS_OK;
 }
 
 ZyClassStatus zy_instance_new(ZyClass *cls, const ZyValue *args, size_t argc,
@@ -574,12 +608,9 @@ ZyClassStatus zy_instance_new(ZyClass *cls, const ZyValue *args, size_t argc,
     if (!init && argc) {
         return ZY_CLASS_BAD_ARITY;
     }
-    ZyGcObject *object = zy_heap_alloc(cls->heap, sizeof(ZyInstance), zy_trace_instance, NULL);
-    if (!object) {
-        return ZY_CLASS_OOM;
-    }
-    ZyInstance *self = zy_gc_data(object);
-    *self = (ZyInstance){.header = {ZY_OBJ_INSTANCE}, .object = object, .cls = cls};
+    ZyInstance *self;
+    ZyClassStatus allocated = zy_instance_allocate(cls, &self);
+    if (allocated != ZY_CLASS_OK) return allocated;
     if (init) {
         /* Direct init needs no separately allocated bound method. */
         ZyValue roots[] = {zy_instance_value(self), init->value};

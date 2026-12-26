@@ -1,0 +1,18 @@
+func numbers(items):
+    show("started")
+    attempt:
+        cycle item within items:
+            emit item
+    ensure:
+        show("finished")
+
+values = [10, nil, 30]
+stream = numbers(values)
+show("created")
+show(next(stream))
+cycle item within stream:
+    show(item)
+attempt:
+    next(stream)
+rescue:
+    show("exhausted")

@@ -45,7 +45,9 @@ static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
     case ZY_CHILD_EXPR:
         return kind == ZY_AST_NAME || kind == ZY_AST_LITERAL ||
                kind == ZY_AST_UNARY || kind == ZY_AST_BINARY || kind == ZY_AST_CALL ||
-               kind == ZY_AST_INDEX || kind == ZY_AST_MEMBER || kind == ZY_AST_LIST;
+               kind == ZY_AST_INDEX || kind == ZY_AST_SLICE || kind == ZY_AST_MEMBER ||
+               kind == ZY_AST_LIST || kind == ZY_AST_TUPLE || kind == ZY_AST_MAP ||
+               kind == ZY_AST_SET;
     case ZY_CHILD_STMT:
         return kind == ZY_AST_ASSIGN || kind == ZY_AST_EXPR_STMT ||
                kind == ZY_AST_CYCLE || kind == ZY_AST_FUNC || kind == ZY_AST_EMIT ||
@@ -142,6 +144,19 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     case ZY_AST_INDEX:
         return zy_child(arena, span, spec->as.index.object, ZY_CHILD_EXPR) &&
                zy_child(arena, span, spec->as.index.index, ZY_CHILD_EXPR);
+    case ZY_AST_SLICE: {
+        if (!zy_child(arena, span, spec->as.slice.object, ZY_CHILD_EXPR)) return false;
+        const ZyAstNode *bounds[] = {spec->as.slice.start, spec->as.slice.stop, spec->as.slice.step};
+        size_t previous = spec->as.slice.object->spec.span.end;
+        for (size_t i = 0; i < 3; i++) {
+            if (!bounds[i]) continue;
+            if (!zy_child(arena, span, bounds[i], ZY_CHILD_EXPR) ||
+                bounds[i]->spec.span.begin <= previous || bounds[i]->spec.span.end >= span.end)
+                return false;
+            previous = bounds[i]->spec.span.end;
+        }
+        return span.end - spec->as.slice.object->spec.span.end >= 3;
+    }
     case ZY_AST_MEMBER:
         return zy_child(arena, span, spec->as.member.object, ZY_CHILD_EXPR) &&
                zy_token_span(span, spec->as.member.name);
@@ -174,7 +189,11 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     case ZY_AST_USE:
         return zy_token_span(span, spec->as.module_name);
     case ZY_AST_LIST:
-        if (span.end - span.begin < 2) {
+    case ZY_AST_TUPLE:
+    case ZY_AST_MAP:
+    case ZY_AST_SET:
+        if (span.end - span.begin < 2 ||
+            (spec->kind == ZY_AST_MAP && spec->as.children.count % 2 != 0)) {
             return false;
         }
         *list = &spec->as.children;
@@ -235,8 +254,8 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
                 return false;
             }
         }
-        if (spec->kind == ZY_AST_LIST) {
-            /* Leave room for the brackets and a comma between elements. */
+        if (role == ZY_CHILD_EXPR && spec->kind != ZY_AST_CALL) {
+            /* Leave room for delimiters and a comma or colon between elements. */
             size_t previous = i ? children->items[i - 1]->spec.span.end : span.begin;
             ZySourceSpan item = children->items[i]->spec.span;
             if (item.begin <= previous || item.end >= span.end) {

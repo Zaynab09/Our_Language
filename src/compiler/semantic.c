@@ -69,6 +69,211 @@ static ZySemanticStatus declare(ZySemantic *semantic, ZyScope *scope,
                 name);
 }
 
+/* type_name is empty when there is no annotation. */
+static ZySemanticStatus read_type(ZySemantic *semantic, ZySourceSpan type_name, ZyType *type)
+{
+    *type = ZY_TYPE_DYNAMIC;
+    if (type_name.end == 0 || zy_type_from_name(semantic->source + type_name.begin,
+                                                type_name.end - type_name.begin, type)) {
+        return ZY_SEMANTIC_OK;
+    }
+    return fail(semantic, ZY_SEMANTIC_UNKNOWN_TYPE, type_name);
+}
+
+/* The name is already declared in the scope. */
+static ZySemanticStatus annotate(ZySemantic *semantic, ZyScope *scope, ZySourceSpan name,
+                                 ZySourceSpan type_name)
+{
+    ZyType type;
+    ZySemanticStatus status = read_type(semantic, type_name, &type);
+    if (status != ZY_SEMANTIC_OK || type_name.end == 0) {
+        return status;
+    }
+    int slot = zy_scope_find(scope, name_text(semantic, name));
+    return zy_scope_annotate(scope, slot, type)
+               ? ZY_SEMANTIC_OK
+               : fail(semantic, ZY_SEMANTIC_TYPE_CONFLICT, type_name);
+}
+
+static bool spelled(const ZySemantic *semantic, ZySourceSpan span, const char *text)
+{
+    size_t size = strlen(text);
+    return span.end - span.begin == size &&
+           memcmp(semantic->source + span.begin, text, size) == 0;
+}
+
+static bool one_of(const ZySemantic *semantic, ZySourceSpan span,
+                   const char *const *words, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (spelled(semantic, span, words[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#define ONE_OF(semantic, span, ...)                                     \
+    one_of(semantic, span, (const char *const[]){__VA_ARGS__},          \
+           sizeof((const char *const[]){__VA_ARGS__}) / sizeof(char *))
+
+static ZyType literal_type(const ZySemantic *semantic, ZySourceSpan span)
+{
+    const char *text = semantic->source + span.begin;
+    if (*text == '"') {
+        return ZY_TYPE_TEXT;
+    }
+    if (*text == '\'') {
+        return ZY_TYPE_RUNE;
+    }
+    if (spelled(semantic, span, "nil")) {
+        return ZY_TYPE_NIL;
+    }
+    if (ONE_OF(semantic, span, "true", "false")) {
+        return ZY_TYPE_LOGIC;
+    }
+    for (size_t i = span.begin; i < span.end; i++) {
+        if (strchr(".eE", semantic->source[i]) != NULL) {
+            return ZY_TYPE_REAL;
+        }
+    }
+    return ZY_TYPE_WHOLE;
+}
+
+static bool widens_to_whole(ZyType type)
+{
+    return type == ZY_TYPE_WHOLE || type == ZY_TYPE_OCTET;
+}
+
+/* Follows the operations of the Value API. */
+static ZyType binary_type(const ZySemantic *semantic, const ZyAstSpec *spec, ZyType left,
+                          ZyType right)
+{
+    ZySourceSpan op = spec->as.binary.op;
+    if (spec->as.binary.code == ZY_AST_OP_NOT_WITHIN ||
+        ONE_OF(semantic, op, "==", "!=", "<", "<=", ">", ">=", "within")) {
+        return ZY_TYPE_LOGIC;
+    }
+    if (left == ZY_TYPE_TEXT && right == ZY_TYPE_TEXT && spelled(semantic, op, "+")) {
+        return ZY_TYPE_TEXT;
+    }
+    bool wholes = widens_to_whole(left) && widens_to_whole(right);
+    bool numbers = (widens_to_whole(left) || left == ZY_TYPE_REAL) &&
+                   (widens_to_whole(right) || right == ZY_TYPE_REAL);
+    if (wholes && ONE_OF(semantic, op, "+", "-", "*", "//", "%", "&", "|", "^", "shl", "shr")) {
+        return ZY_TYPE_WHOLE;
+    }
+    if (numbers && (spelled(semantic, op, "/") ||
+                    (!wholes && ONE_OF(semantic, op, "+", "-", "*", "//", "%", "**")))) {
+        return ZY_TYPE_REAL;
+    }
+    /* 2 ** n is whole or real, and/or/?? give either operand. */
+    return ZY_TYPE_DYNAMIC;
+}
+
+/* DYNAMIC when the type is not certain. The caller has visited the node, so
+ * its depth is limited and its names exist. */
+static ZyType expression_type(ZySemantic *semantic, const ZyScope *scope, const ZyAstNode *node)
+{
+    const ZyAstSpec *spec = zy_ast_view(node);
+    ZyType type;
+    switch (spec->kind) {
+    case ZY_AST_LITERAL:
+        return literal_type(semantic, spec->span);
+    case ZY_AST_LIST:
+        return ZY_TYPE_LIST;
+    case ZY_AST_NAME: {
+        const char *name = name_text(semantic, spec->span);
+        for (; scope != NULL; scope = scope->parent) {
+            int slot = zy_scope_find(scope, name);
+            if (slot != -1) {
+                return scope->symbols[slot].type;
+            }
+        }
+        return ZY_TYPE_DYNAMIC; /* builtin */
+    }
+    case ZY_AST_UNARY:
+        if (spelled(semantic, spec->as.unary.op, "not")) {
+            return ZY_TYPE_LOGIC;
+        }
+        /* await gives the result of a task, not the type of its operand. */
+        if (!ONE_OF(semantic, spec->as.unary.op, "+", "-", "~")) {
+            return ZY_TYPE_DYNAMIC;
+        }
+        type = expression_type(semantic, scope, spec->as.unary.operand);
+        if (widens_to_whole(type)) {
+            return ZY_TYPE_WHOLE;
+        }
+        return type == ZY_TYPE_REAL && !spelled(semantic, spec->as.unary.op, "~")
+                   ? ZY_TYPE_REAL
+                   : ZY_TYPE_DYNAMIC;
+    case ZY_AST_BINARY:
+        type = expression_type(semantic, scope, spec->as.binary.left);
+        return binary_type(semantic, spec, type,
+                           expression_type(semantic, scope, spec->as.binary.right));
+    default:
+        return ZY_TYPE_DYNAMIC;
+    }
+}
+
+/* 5, +5 or -5. Larger numbers stop at INT64_MAX: the compiler reports them. */
+static bool whole_literal(const ZySemantic *semantic, const ZyAstNode *node, int64_t *number)
+{
+    const ZyAstSpec *spec = zy_ast_view(node);
+    bool negative = false;
+    if (spec->kind == ZY_AST_UNARY && ONE_OF(semantic, spec->as.unary.op, "+", "-")) {
+        negative = spelled(semantic, spec->as.unary.op, "-");
+        spec = zy_ast_view(spec->as.unary.operand);
+    }
+    if (spec->kind != ZY_AST_LITERAL ||
+        literal_type(semantic, spec->span) != ZY_TYPE_WHOLE) {
+        return false;
+    }
+    int64_t value = 0;
+    for (size_t i = spec->span.begin; i < spec->span.end; i++) {
+        int digit = semantic->source[i] - '0';
+        value = value > (INT64_MAX - digit) / 10 ? INT64_MAX : value * 10 + digit;
+    }
+    *number = negative ? -value : value;
+    return true;
+}
+
+static ZySemanticStatus check_known(ZySemantic *semantic, ZyType annotation, ZyType known,
+                                    ZySourceSpan span)
+{
+    if (zy_type_check(annotation, known) != ZY_CHECK_REJECT) {
+        return ZY_SEMANTIC_OK;
+    }
+    semantic->expected = annotation;
+    semantic->found = known;
+    return fail(semantic, ZY_SEMANTIC_TYPE_MISMATCH, span);
+}
+
+static ZySemanticStatus check_value(ZySemantic *semantic, const ZyScope *scope,
+                                    ZyType annotation, const ZyAstNode *value)
+{
+    if (annotation == ZY_TYPE_DYNAMIC) {
+        return ZY_SEMANTIC_OK;
+    }
+    ZySourceSpan span = zy_ast_view(value)->span;
+    int64_t number;
+    if (annotation == ZY_TYPE_OCTET && whole_literal(semantic, value, &number)) {
+        ZyValue octet;
+        return zy_type_coerce_literal(annotation, zy_whole(number), &octet) == ZY_VAL_OK
+                   ? ZY_SEMANTIC_OK
+                   : fail(semantic, ZY_SEMANTIC_OCTET_RANGE, span);
+    }
+    return check_known(semantic, annotation, expression_type(semantic, scope, value), span);
+}
+
+/* For a name bound by func, blueprint or use. */
+static ZySemanticStatus check_binding(ZySemantic *semantic, const ZyScope *scope,
+                                      ZySourceSpan name, ZyType known)
+{
+    int slot = zy_scope_find(scope, name_text(semantic, name));
+    return check_known(semantic, scope->symbols[slot].type, known, name);
+}
+
 static ZyAstList statements_of(const ZyAstNode *block)
 {
     return zy_ast_view(block)->as.children;
@@ -90,6 +295,10 @@ static ZySemanticStatus declare_all(ZySemantic *semantic, ZyScope *scope,
             if (target->kind == ZY_AST_NAME) {
                 status = declare(semantic, scope, target->span,
                                  spec->as.assign.is_sealed);
+                if (status == ZY_SEMANTIC_OK) {
+                    status = annotate(semantic, scope, target->span,
+                                      spec->as.assign.type_name);
+                }
             }
         } else if (spec->kind == ZY_AST_FUNC) {
             status = declare(semantic, scope, spec->as.func.name, false);
@@ -134,7 +343,7 @@ static ZySemanticStatus declare_all(ZySemantic *semantic, ZyScope *scope,
 }
 
 /* Where a statement is, inside its own function. */
-enum { IN_CYCLE = 1, IN_ENSURE = 2 };
+enum { IN_CYCLE = 1, IN_ENSURE = 2, IN_CLASS = 4 };
 
 static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
                               const ZyAstNode *node, unsigned place, int depth);
@@ -184,6 +393,10 @@ static ZySemanticStatus analyze_function(ZySemantic *semantic, ZyScope *parent,
                 return fail(semantic, ZY_SEMANTIC_DUPLICATE_PARAM, name);
             }
             ZySemanticStatus status = declare(semantic, scope, name, false);
+            if (status == ZY_SEMANTIC_OK) {
+                status = annotate(semantic, scope, name,
+                                  zy_ast_view(params.items[i])->as.name.type_name);
+            }
             if (status != ZY_SEMANTIC_OK) {
                 return status;
             }
@@ -222,9 +435,17 @@ static ZySemanticStatus visit_blueprint(ZySemantic *semantic, size_t function,
         }
         if (item->kind == ZY_AST_ASSIGN && !item->as.assign.is_sealed &&
             zy_ast_view(item->as.assign.target)->kind == ZY_AST_NAME) {
+            ZyType type;
             status = visit(semantic, function, item->as.assign.value, 0, depth);
+            if (status == ZY_SEMANTIC_OK) {
+                status = read_type(semantic, item->as.assign.type_name, &type);
+            }
+            if (status == ZY_SEMANTIC_OK) {
+                status = check_value(semantic, semantic->functions[function].scope, type,
+                                     item->as.assign.value);
+            }
         } else if (item->kind == ZY_AST_FUNC || item->kind == ZY_AST_NULL) {
-            status = visit(semantic, function, body.items[i], 0, depth);
+            status = visit(semantic, function, body.items[i], IN_CLASS, depth);
         } else {
             status = fail(semantic, ZY_SEMANTIC_BLUEPRINT_BODY, item->span);
         }
@@ -264,8 +485,9 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
         }
     case ZY_AST_LITERAL:
     case ZY_AST_NULL:
-    case ZY_AST_USE:
         return ZY_SEMANTIC_OK;
+    case ZY_AST_USE:
+        return check_binding(semantic, scope, spec->as.module_name, ZY_TYPE_MODULE);
     case ZY_AST_UNARY:
         return visit(semantic, function, spec->as.unary.operand, place, depth + 1);
     case ZY_AST_BINARY:
@@ -291,7 +513,14 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
         if (status != ZY_SEMANTIC_OK) {
             return status;
         }
-        return visit(semantic, function, spec->as.assign.value, place, depth + 1);
+        status = visit(semantic, function, spec->as.assign.value, place, depth + 1);
+        if (status == ZY_SEMANTIC_OK &&
+            zy_ast_view(spec->as.assign.target)->kind == ZY_AST_NAME) {
+            status = check_value(semantic, scope,
+                                 expression_type(semantic, scope, spec->as.assign.target),
+                                 spec->as.assign.value);
+        }
+        return status;
     case ZY_AST_LIST:
     case ZY_AST_BLOCK:
     case ZY_AST_MODULE:
@@ -327,8 +556,17 @@ static ZySemanticStatus visit(ZySemantic *semantic, size_t function,
                    ? visit(semantic, function, spec->as.attempt.ensure, IN_ENSURE, depth + 1)
                    : status;
     case ZY_AST_BLUEPRINT:
-        return visit_blueprint(semantic, function, spec, depth + 1);
+        status = check_binding(semantic, scope, spec->as.blueprint.name, ZY_TYPE_CALLABLE);
+        return status == ZY_SEMANTIC_OK ? visit_blueprint(semantic, function, spec, depth + 1)
+                                        : status;
     case ZY_AST_FUNC:
+        /* The name of a method is not in this scope. */
+        status = place & IN_CLASS ? ZY_SEMANTIC_OK
+                                  : check_binding(semantic, scope, spec->as.func.name,
+                                                  ZY_TYPE_CALLABLE);
+        if (status != ZY_SEMANTIC_OK) {
+            return status;
+        }
         return analyze_function(semantic, scope, node, depth + 1);
     case ZY_AST_GIVE:
     case ZY_AST_EMIT:

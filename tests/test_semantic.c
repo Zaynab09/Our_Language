@@ -8,8 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A tiny parser for these tests only: names, numbers, +, calls, a.b, a[i] and
- * the statements the AST has. Replace it with Zaynab's parser when it lands. */
+/* A tiny parser for these tests only: names, literals, operators without
+ * precedence, calls, a.b, a[i], annotations and the statements the AST has. Replace it with Zaynab's parser when it lands. */
 static ZyAstArena *arena;
 static const char *src;
 static size_t pos;
@@ -44,7 +44,16 @@ static ZySourceSpan word(void)
         pos++;
     }
     size_t begin = pos;
-    while (isalnum((unsigned char)src[pos]) || src[pos] == '_') {
+    if (src[pos] == '"' || src[pos] == '\'') {
+        do {
+            pos++;
+        } while (src[pos] != src[begin]);
+        pos++;
+        return since(begin);
+    }
+    bool number = isdigit((unsigned char)src[pos]);
+    while (isalnum((unsigned char)src[pos]) || src[pos] == '_' ||
+           (number && src[pos] == '.')) {
         pos++;
     }
     assert(pos > begin);
@@ -73,9 +82,11 @@ static const ZyAstNode *expression(void);
 
 static const ZyAstNode *operand(ZySourceSpan first)
 {
-    bool number = isdigit((unsigned char)src[first.begin]);
+    char start = src[first.begin];
+    bool literal = isdigit((unsigned char)start) || start == '"' || start == '\'' ||
+                   is(first, "nil") || is(first, "true") || is(first, "false");
     const ZyAstNode *node = make((ZyAstSpec){
-        .kind = number ? ZY_AST_LITERAL : ZY_AST_NAME, .span = first});
+        .kind = literal ? ZY_AST_LITERAL : ZY_AST_NAME, .span = first});
     while (src[pos] == '(' || src[pos] == '[' || src[pos] == '.') {
         if (src[pos] != '(') {
             ZyAstSpec spec = {.kind = src[pos] == '[' ? ZY_AST_INDEX : ZY_AST_MEMBER};
@@ -107,16 +118,39 @@ static const ZyAstNode *operand(ZySourceSpan first)
     return node;
 }
 
+static bool take_operator(ZySourceSpan *op)
+{
+    /* Longer spellings first. */
+    static const char *const all[] = {
+        "not within", "within", "and", "or", "shl", "shr", "??", "**", "//", "==",
+        "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^"};
+    while (src[pos] == ' ') {
+        pos++;
+    }
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        if (strncmp(src + pos, all[i], strlen(all[i])) == 0) {
+            pos += strlen(all[i]);
+            *op = since(pos - strlen(all[i]));
+            return true;
+        }
+    }
+    return false;
+}
+
 static const ZyAstNode *expression_from(ZySourceSpan first)
 {
     const ZyAstNode *left = operand(first);
-    while (take('+')) {
-        ZySourceSpan op = since(pos - 1);
+    ZySourceSpan op;
+    while (take_operator(&op)) {
         const ZyAstNode *right = operand(word());
         left = make((ZyAstSpec){
             .kind = ZY_AST_BINARY,
             .span = since(first.begin),
-            .as.binary = {.op = op, .left = left, .right = right}});
+            .as.binary = {.op = op,
+                          .left = left,
+                          .right = right,
+                          .code = is(op, "not within") ? ZY_AST_OP_NOT_WITHIN
+                                                       : ZY_AST_OP_TOKEN}});
     }
     return left;
 }
@@ -135,6 +169,15 @@ static const ZyAstNode *expression(void)
         return make((ZyAstSpec){.kind = ZY_AST_LIST,
                                 .span = since(begin),
                                 .as.children = {items, count}});
+    }
+    size_t start = pos;
+    if (take('-') || take('+') || take('~') || take_line(0, "not ") || take_line(0, "await ")) {
+        ZySourceSpan op = since(start);
+        op.end -= src[pos - 1] == ' ';
+        const ZyAstNode *value = operand(word());
+        return make((ZyAstSpec){.kind = ZY_AST_UNARY,
+                                .span = since(op.begin),
+                                .as.unary = {op, value}});
     }
     return expression_from(word());
 }
@@ -172,6 +215,11 @@ static const ZyAstNode *when(size_t indent, size_t begin)
     return make(spec); /* copies the list */
 }
 
+static ZySourceSpan annotation(void)
+{
+    return take(':') ? word() : (ZySourceSpan){0};
+}
+
 static const ZyAstNode *statement(size_t indent)
 {
     ZyAstSpec spec = {0};
@@ -189,6 +237,7 @@ static const ZyAstNode *statement(size_t indent)
         spec.kind = ZY_AST_ASSIGN;
         spec.as.assign.is_sealed = true;
         spec.as.assign.target = expression();
+        spec.as.assign.type_name = annotation();
         assert(take('='));
         spec.as.assign.value = expression();
     } else if (is(first, "when")) {
@@ -223,8 +272,9 @@ static const ZyAstNode *statement(size_t indent)
         size_t count = 0;
         while (!take(')')) {
             assert(count < 8);
-            const ZyAstNode *item =
-                make((ZyAstSpec){.kind = ZY_AST_NAME, .span = word()});
+            ZyAstSpec name_spec = {.kind = ZY_AST_NAME, .span = word()};
+            name_spec.as.name.type_name = annotation();
+            const ZyAstNode *item = make(name_spec);
             if (spec.kind == ZY_AST_BLUEPRINT && take('=')) { /* meta=Name */
                 spec.as.blueprint.meta =
                     make((ZyAstSpec){.kind = ZY_AST_NAME, .span = word()});
@@ -247,7 +297,9 @@ static const ZyAstNode *statement(size_t indent)
         return make(spec);
     } else {
         const ZyAstNode *value = expression_from(first);
+        ZySourceSpan type_name = annotation();
         if (take('=')) {
+            spec.as.assign.type_name = type_name;
             spec.kind = ZY_AST_ASSIGN;
             spec.as.assign.target = value;
             spec.as.assign.value = expression();
@@ -743,6 +795,147 @@ static void test_empty_source(void)
     finish();
 }
 
+/* place is the value, or the name bound by func, blueprint or use. */
+static void expect_mismatch(const char *source, const char *place, ZyType expected,
+                            ZyType found)
+{
+    assert(analyze(source) == ZY_SEMANTIC_TYPE_MISMATCH);
+    assert(is(semantic.error, place));
+    assert(semantic.expected == expected && semantic.found == found);
+    finish();
+}
+
+static void test_annotations(void)
+{
+    expect_ok("a: whole = 20\nb: real = 15.5\nc: text = \"Z\"\nd: logic = true\n"
+              "e: rune = 'Z'\nf: nil = nil\ng: list = [1, 2]\n");
+    expect_ok("value: dynamic = 10\nvalue = \"Hello\"\n");
+    expect_ok("value = 10\nvalue = \"Hello\"\n");
+    expect_ok("price: real = 5\nprice = 1.5\n"); /* the only implicit conversion */
+
+    expect_mismatch("x: whole = \"abc\"\n", "\"abc\"", ZY_TYPE_WHOLE, ZY_TYPE_TEXT);
+    expect_mismatch("x: whole = 1.0\n", "1.0", ZY_TYPE_WHOLE, ZY_TYPE_REAL);
+    expect_mismatch("x: whole = 1e3\n", "1e3", ZY_TYPE_WHOLE, ZY_TYPE_REAL);
+    expect_mismatch("x: whole = nil\n", "nil", ZY_TYPE_WHOLE, ZY_TYPE_NIL);
+    expect_mismatch("x: logic = 1\n", "1", ZY_TYPE_LOGIC, ZY_TYPE_WHOLE);
+    expect_mismatch("x: text = 'a'\n", "'a'", ZY_TYPE_TEXT, ZY_TYPE_RUNE);
+    expect_mismatch("seal x: text = [1]\n", "[1]", ZY_TYPE_TEXT, ZY_TYPE_LIST);
+    expect_error("x: Whole = 1\n", ZY_SEMANTIC_UNKNOWN_TYPE, "Whole");
+    expect_error("func f(a: int):\n    give a\n", ZY_SEMANTIC_UNKNOWN_TYPE, "int");
+    /* An unknown name is reported before the type of the value. */
+    expect_error("x: whole = y\n", ZY_SEMANTIC_UNKNOWN_NAME, "y");
+
+    /* Every assignment in the scope is checked, wherever the annotation is. */
+    expect_mismatch("x: whole = 1\nx = \"a\"\n", "\"a\"", ZY_TYPE_WHOLE, ZY_TYPE_TEXT);
+    expect_mismatch("x = \"a\"\nx: whole = 1\n", "\"a\"", ZY_TYPE_WHOLE, ZY_TYPE_TEXT);
+    expect_mismatch("x: whole = 1\nwhen x:\n    x = true\n", "true", ZY_TYPE_WHOLE,
+                    ZY_TYPE_LOGIC);
+    expect_ok("x: whole = 1\nx: whole = 2\n");
+    expect_error("x: whole = 1\nx: text = \"a\"\n", ZY_SEMANTIC_TYPE_CONFLICT, "text");
+    expect_error("x: dynamic = 1\nx: text = \"a\"\n", ZY_SEMANTIC_TYPE_CONFLICT, "text");
+    /* The same name in a function is another variable. */
+    expect_ok("x: whole = 1\nfunc f():\n    x = \"a\"\n    give x\n");
+
+    expect_mismatch("func f(n: whole):\n    n = \"a\"\n", "\"a\"", ZY_TYPE_WHOLE,
+                    ZY_TYPE_TEXT);
+    expect_error("func f(n: whole):\n    n: text = \"a\"\n", ZY_SEMANTIC_TYPE_CONFLICT,
+                 "text");
+    expect_mismatch("f: whole = 1\nfunc f():\n    null\n", "f", ZY_TYPE_WHOLE,
+                    ZY_TYPE_CALLABLE);
+    expect_mismatch("F: whole = 1\nblueprint F():\n    null\n", "F", ZY_TYPE_WHOLE,
+                    ZY_TYPE_CALLABLE);
+    expect_mismatch("m: whole = 1\nuse m\n", "m", ZY_TYPE_WHOLE, ZY_TYPE_MODULE);
+    expect_ok("f: callable = show\nfunc f():\n    null\n");
+
+    /* A field has its own annotation, a method name is not in the scope. */
+    expect_ok("run: whole = 1\nblueprint A():\n    legs: whole = 4\n    run = \"a\"\n"
+              "    func run(this):\n        null\n");
+    expect_mismatch("blueprint A():\n    legs: whole = \"a\"\n", "\"a\"", ZY_TYPE_WHOLE,
+                    ZY_TYPE_TEXT);
+    expect_error("blueprint A():\n    legs: int = 4\n", ZY_SEMANTIC_UNKNOWN_TYPE, "int");
+}
+
+static void test_octet_literals(void)
+{
+    expect_ok("a: octet = 0\na = 255\na = +7\na = -0\n");
+    expect_error("a: octet = 256\n", ZY_SEMANTIC_OCTET_RANGE, "256");
+    expect_error("a: octet = -1\n", ZY_SEMANTIC_OCTET_RANGE, "-1");
+    expect_error("a: octet = 9223372036854775808\n", ZY_SEMANTIC_OCTET_RANGE,
+                 "9223372036854775808"); /* INT64_MAX + 1 */
+    expect_mismatch("a: octet = 1.0\n", "1.0", ZY_TYPE_OCTET, ZY_TYPE_REAL);
+    /* Only a literal becomes an octet, a computed whole does not. */
+    expect_mismatch("a: octet = 1 + 1\n", "1 + 1", ZY_TYPE_OCTET, ZY_TYPE_WHOLE);
+    expect_mismatch("a: octet = 1\na = a + 1\n", "a + 1", ZY_TYPE_OCTET, ZY_TYPE_WHOLE);
+    expect_ok("a: octet = 1\nb: octet = a\nc: whole = a + 1\n");
+}
+
+/* Nothing here fits nil, so the error tells which type the analyzer knows. */
+static void test_expression_types(void)
+{
+    static const struct {
+        const char *value;
+        ZyType type; /* DYNAMIC: left to the run time */
+    } cases[] = {
+        {"w + 1", ZY_TYPE_WHOLE},     {"o * o", ZY_TYPE_WHOLE},
+        {"w // 2", ZY_TYPE_WHOLE},    {"w % 2", ZY_TYPE_WHOLE},
+        {"w / 2", ZY_TYPE_REAL},      {"w + r", ZY_TYPE_REAL},
+        {"r - o", ZY_TYPE_REAL},      {"r ** 2", ZY_TYPE_REAL},
+        {"w ** 2", ZY_TYPE_DYNAMIC}, /* 2 ** -1 is a real */
+        {"w shl 1", ZY_TYPE_WHOLE},   {"w & o", ZY_TYPE_WHOLE},
+        {"r & 1", ZY_TYPE_DYNAMIC},   {"t + t", ZY_TYPE_TEXT},
+        {"t + 1", ZY_TYPE_DYNAMIC},   {"t * 2", ZY_TYPE_DYNAMIC},
+        {"w == t", ZY_TYPE_LOGIC},    {"w < 1", ZY_TYPE_LOGIC},
+        {"1 within d", ZY_TYPE_LOGIC}, {"1 not within d", ZY_TYPE_LOGIC},
+        {"w and w", ZY_TYPE_DYNAMIC}, {"w ?? w", ZY_TYPE_DYNAMIC},
+        {"d + 1", ZY_TYPE_DYNAMIC},   {"d", ZY_TYPE_DYNAMIC},
+        {"-w", ZY_TYPE_WHOLE},        {"-o", ZY_TYPE_WHOLE},
+        {"-r", ZY_TYPE_REAL},         {"~w", ZY_TYPE_WHOLE},
+        {"~r", ZY_TYPE_DYNAMIC},      {"not w", ZY_TYPE_LOGIC},
+        {"show(1)", ZY_TYPE_DYNAMIC}, {"d[0]", ZY_TYPE_DYNAMIC},
+        {"d.w", ZY_TYPE_DYNAMIC},     {"show", ZY_TYPE_DYNAMIC},
+        /* The result of a task, whatever the operand is. */
+        {"await w", ZY_TYPE_DYNAMIC}, {"await 1", ZY_TYPE_DYNAMIC},
+        {"await o", ZY_TYPE_DYNAMIC}, {"await r", ZY_TYPE_DYNAMIC},
+        {"await t", ZY_TYPE_DYNAMIC}, {"await show(1)", ZY_TYPE_DYNAMIC},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char source[256];
+        snprintf(source, sizeof(source),
+                 "w: whole = 1\no: octet = 1\nr: real = 1\nt: text = \"a\"\nd = 1\n"
+                 "func f():\n    x: nil = %s\n",
+                 cases[i].value);
+        if (cases[i].type == ZY_TYPE_DYNAMIC) {
+            expect_ok(source);
+        } else {
+            expect_mismatch(source, cases[i].value, ZY_TYPE_NIL, cases[i].type);
+        }
+    }
+}
+
+/* A bad await fails at run time, where rescue can catch it. */
+static void test_await(void)
+{
+    expect_ok("attempt:\n    x: text = await 1\nrescue:\n    show(\"caught\")\n");
+    expect_ok("x: octet = await 300\n");
+    expect_ok("blueprint A():\n    f: list = await 1\n");
+    expect_error("x: text = await abc\n", ZY_SEMANTIC_UNKNOWN_NAME, "abc");
+}
+
+/* What the compiler reads to decide where a run time check is needed. */
+static void test_slot_types(void)
+{
+    assert(analyze("x: whole = 1\ny = 2\nfunc f(a, b: text):\n    c: real = a\n") ==
+           ZY_SEMANTIC_OK);
+    const ZyScope *globals = semantic.functions[0].scope;
+    assert(globals->symbols[0].type == ZY_TYPE_WHOLE);
+    assert(globals->symbols[1].type == ZY_TYPE_DYNAMIC);
+    const ZyScope *f = semantic.functions[1].scope;
+    assert(f->symbols[0].type == ZY_TYPE_DYNAMIC);
+    assert(f->symbols[1].type == ZY_TYPE_TEXT);
+    assert(f->symbols[2].type == ZY_TYPE_REAL);
+    finish();
+}
+
 static void test_bad_input_and_depth(void)
 {
     assert(analyze("x = 1\n") == ZY_SEMANTIC_OK);
@@ -794,7 +987,12 @@ int main(void)
     test_metaclass();
     test_method_this();
     test_empty_source();
+    test_annotations();
+    test_octet_literals();
+    test_expression_types();
+    test_await();
+    test_slot_types();
     test_bad_input_and_depth();
-    puts("semantic: 18 tests passed");
+    puts("semantic: 23 tests passed");
     return 0;
 }

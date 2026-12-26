@@ -23,7 +23,11 @@ typedef enum {
     ZY_SEMANTIC_SEAL_DECLARED,     /* seal x when x already exists here */
     ZY_SEMANTIC_BLUEPRINT_BODY,    /* only methods, name = value and null */
     ZY_SEMANTIC_METHOD_THIS,       /* the first parameter must be this */
-    ZY_SEMANTIC_LEAVES_ENSURE      /* give, stop or skip would leave an ensure block */
+    ZY_SEMANTIC_LEAVES_ENSURE,     /* give, stop or skip would leave an ensure block */
+    ZY_SEMANTIC_UNKNOWN_TYPE,      /* x: wholee */
+    ZY_SEMANTIC_TYPE_CONFLICT,     /* x: text after x: whole in the same scope */
+    ZY_SEMANTIC_TYPE_MISMATCH,     /* see expected and found */
+    ZY_SEMANTIC_OCTET_RANGE        /* a literal outside 0..255 */
 } ZySemanticStatus;
 
 typedef struct {
@@ -41,6 +45,7 @@ typedef struct {
     size_t count;
     size_t capacity;
     ZySourceSpan error; /* place of the first error */
+    ZyType expected, found; /* only for TYPE_MISMATCH */
 } ZySemantic;
 
 typedef enum {
@@ -57,7 +62,12 @@ typedef struct {
     int index;
 } ZyNameRef;
 
-/* Stops at the first error. An empty source may be NULL. The source and the AST arena must outlive the
+/* An annotation covers every binding of the name in its scope, also the earlier
+ * ones. Only certain mismatches are errors here. The compiler checks each other
+ * store into a slot whose symbols[slot].type is not DYNAMIC at run time, and
+ * the parameters on entry.
+ *
+ * Stops at the first error. An empty source may be NULL. The source and the AST arena must outlive the
  * result. Call zy_semantic_free afterwards, also when this fails. */
 ZySemanticStatus zy_semantic_analyze(ZySemantic *result,
                                      const ZyAstNode *module,

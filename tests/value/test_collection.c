@@ -226,6 +226,9 @@ static void test_show(void)
     CHECK(shows(MAKE(ZY_OBJ_VECTOR, one, one), "[1, 1]") && shows(MAKE(ZY_OBJ_SET, one), "{1}"));
     CHECK(shows(MAKE(ZY_OBJ_MAP, text("a"), LIST(one), one, zy_rune('z')), "{\"a\": [1], 1: 'z'}"));
     CHECK(shows(LIST(text("a\"b\\\n\t\r'")), "[\"a\\\"b\\\\\\n\\t\\r'\"]"));
+    ZyValue zero;
+    CHECK(zy_text_new(heap, "a\0b", 3, &zero) == ZY_VAL_OK);
+    CHECK(shows(LIST(zero, zy_rune(0)), "[\"a\\0b\", '\\0']"));
     CHECK(shows(LIST(zy_rune('\''), text("\xD1\x8F")), "['\\'', \"\xD1\x8F\"]"));
     CHECK(shows(span(0, 5, 1), "span(0, 5)") && shows(span(5, 0, -1), "span(5, 0, -1)"));
 }

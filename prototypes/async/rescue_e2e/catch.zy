@@ -1,0 +1,15 @@
+async func fail():
+    trigger "original_fault"
+
+async func work():
+    saved = "caught"
+    attempt:
+        await fail()
+        show("unexpected")
+    rescue:
+        show(saved)
+    ensure:
+        show("cleanup")
+    give 7
+
+show(await work())

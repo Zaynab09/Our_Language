@@ -1,0 +1,81 @@
+name: Async language and VM
+on:
+  push:
+    branches: [feature/async]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch pending team modules
+        run: git fetch --no-tags https://github.com/Zaynab09/Our_Language.git '+refs/heads/feature/*:refs/remotes/team/feature/*'
+      - run: bash prototypes/async/run.sh --all
+      - run: bash prototypes/async/run_vm.sh
+      - run: bash prototypes/async/language/build.sh
+      - run: bash prototypes/async/language/test.sh
+      - run: python3 prototypes/async/language/test_streams.py build/zyron-async
+      - run: |
+          SANITIZE=1 bash prototypes/async/language/build.sh
+          bash prototypes/async/language/test.sh
+          python3 prototypes/async/language/test_streams.py build/zyron-async
+  cmake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git fetch --no-tags https://github.com/Zaynab09/Our_Language.git '+refs/heads/feature/*:refs/remotes/team/feature/*'
+      - run: bash prototypes/async/run_cmake.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+      - run: CC=gcc bash prototypes/async/language/build.sh
+      - run: python prototypes/async/language/test_streams.py build/zyron-async.exe
+  rescue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        parser: [execution, official]
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          git fetch --no-tags https://github.com/Zaynab09/Our_Language.git '+refs/heads/feature/*:refs/remotes/team/feature/*'
+          git worktree add --detach "$RUNNER_TEMP/vm" ef50a07cd014b18767d76d4eeda080ba5b4ed2d2
+      - if: matrix.parser == 'official'
+        run: |
+          cd "$RUNNER_TEMP/vm"
+          # The official parser already includes the annotation changes.
+          git merge-base --is-ancestor d158752be21935aac9ff13a30cbff812234e2382 0f2554065a63b0c08c31e88ed8c7b364feffe9c5
+          sed -i 's/^iteration=.*/iteration=0f2554065a63b0c08c31e88ed8c7b364feffe9c5/; /^require_commit parser-annotations/,/^done$/d' tools/execution-deps.sh
+      - run: make -C "$RUNNER_TEMP/vm" -j2 sanitize
+      - run: bash prototypes/async/rescue_e2e/run.sh "$RUNNER_TEMP/vm/build/sanitize/zyron"
+      - run: bash prototypes/async/rescue_e2e/check-cancel.sh "$RUNNER_TEMP/vm/build/sanitize/zyron"

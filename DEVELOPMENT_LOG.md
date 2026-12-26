@@ -48,9 +48,9 @@
 
 **Зависимости** — Ibrohim — владение памятью; Behruz — аннотации и анализ; Yusuf — проверки VM; Firuz — равенство ключей.
 
-**Статус** — шаг 1 и операции шага 2 реализованы, включая содержимое коллекций. Шаг 3: функции проверки готовы, к анализатору и VM не подключены. Контракт: [VALUE_API.md](docs/VALUE_API.md).
+**Статус** — шаги 1 и 2 приняты и объединены с `develop` ([PR 7](https://github.com/Zaynab09/Our_Language/pull/7)). Шаг 3: функции проверки готовы, VM использует их через `CHECK_TYPE` (PR 6), к анализатору не подключены. Контракт: [VALUE_API.md](docs/VALUE_API.md).
 
-**Ожидается** — Ibrohim: единый `zy_value_item_type()`; Umed: `ZyObject` и `ZyValue` в классах и экземплярах; Umed и Zaynab: тип в узлах AST и разбор аннотаций; Yusuf: инструкция проверки типа; Ziyodullo: перевод `ZyValueStatus` в fault.
+**Ожидается** — Umed: PR с типами в AST; Zaynab: разбор аннотаций в парсере; Behruz: проверка аннотаций в анализаторе.
 
 | Дата и выполненная работа | Статус | Тесты и результат | Коммит | PR | Решение Team Lead и ссылка на отзыв |
 | --- | --- | --- | --- | --- | --- |
@@ -63,6 +63,9 @@
 | 2026-12-24. Шаг 1: виды `ZY_OBJ_CLASS` и `ZY_OBJ_METHOD`, для языка `callable` | В работе, для сборки нужны PR 1 и PR 4 | GCC 16.2.1, Linux. `bash tests/value/run.sh` в режимах `release`, `undefined`, `sanitize`: пройдены 6 из 6 групп. Тесты Behruz closure, functions, suspend проходят | [7130bef](https://github.com/Zaynab09/Our_Language/commit/7130bef) | — | Ожидает ревью |
 | 2026-12-25. Исправления по ревью Zaynab: деление больших `whole` округляется один раз, `whole` в большой нечётной отрицательной степени сохраняет знак | На ревью | GCC 16.2.1, Linux. `bash tests/value/run.sh` в режимах `release`, `undefined`, `sanitize`: пройдены 6 из 6 групп, отдельно и вместе с `develop` (`ea818a4`). Новые тесты падают на прежнем коде. Разовая сверка с Python: 1 092 527 случайных делений и степеней, расхождений нет | [68d8c26](https://github.com/Zaynab09/Our_Language/commit/68d8c26) | — | Правила утверждены Zaynab 2026-12-25, финальное ревью ожидается |
 | 2026-12-25. Влит `develop` (`ea818a4`), проверена работа с VM Yusuf (`d269643`) | На ревью | GCC 16.2.1, Linux. `bash tests/value/run.sh` в трёх режимах: 6 из 6 групп; `bash tests/memory/run.sh`: 17 из 17; `bash tests/run.sh` (лексер и коллекции): пройдены. `make test` и `make sanitize` из `feature/execution` с этой версией Value вместо `4e071a5`: пройдены, во временной копии | [ec684c5](https://github.com/Zaynab09/Our_Language/commit/ec684c5) | — | Финальное ревью ожидается |
+| 2026-12-25. Шаги 1–3: модуль Value/Object объединён с `develop` | Принято | `bash tests/value/run.sh` в трёх режимах на `develop` (`f38d413`): 6 из 6 групп | [a025641](https://github.com/Zaynab09/Our_Language/commit/a025641) | [PR 7](https://github.com/Zaynab09/Our_Language/pull/7) | Zaynab приняла модуль 2026-12-25, ревью проведено после слияния. Отзыв получен сообщением |
+| 2026-12-25. Шаг 3: проверка `CHECK_TYPE` в VM Yusuf (`af271c0`), номера `ZyType` закреплены тестом. Шаг 2: `\0` внутри коллекций печатается как `\0` | На ревью | GCC 16.2.1, Linux. `bash tests/value/run.sh` в режимах `release`, `undefined`, `sanitize`: 6 из 6 групп. `make test` и `make sanitize` в PR 6: пройдены | [21793eb](https://github.com/Zaynab09/Our_Language/commit/21793eb) | [PR 8](https://github.com/Zaynab09/Our_Language/pull/8) | Ожидает ревью |
+| 2026-12-25. Проверка с обновлёнными ветками команды, документы приведены к текущему состоянию, код не менялся | На ревью | GCC 16.2.1, Linux. `bash tests/value/run.sh` в трёх режимах: 6 из 6 групп. Вместе с этой веткой под ASan и UBSan проходят тесты AST и классов Umed (`9416ed0`) и семь наборов Behruz (`a7410b3`). Наборы Ziyodullo (`ac8e182`): 19 из 19 и 13 из 13 | — | [PR 8](https://github.com/Zaynab09/Our_Language/pull/8) | Ожидает ревью |
 
 ## Ibrohim
 

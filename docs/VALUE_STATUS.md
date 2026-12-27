@@ -20,7 +20,7 @@
 | --- | --- |
 | Проверка типов в анализаторе | [Анализатор](../src/compiler/semantic.c) проверяет известные типы, конфликты аннотаций и диапазон литералов `octet`. |
 | Проверка типов в программах `.zy` | [Парсер](../prototypes/parser/descent.c) передаёт аннотации в AST, VM проверяет значения при выполнении. |
-| `vector[whole]` | [Пример](../examples/execution/vector.zy) запускается через `run` и `compile → exec`. Запись `vector[T]` предложена к согласованию в [PR №21](https://github.com/Zaynab09/Our_Language/pull/21). |
+| `vector[whole]` | Поддержка `vector[T]` вошла в `develop` с [PR №21](https://github.com/Zaynab09/Our_Language/pull/21). [Пример](../examples/execution/vector.zy) выводит `85` через `run` и `compile → exec`. |
 
 ## Как подключить
 

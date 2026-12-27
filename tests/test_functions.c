@@ -151,7 +151,7 @@ static ZyCallStatus run(const TestFunction *functions, Vm *vm)
                                            f->capture_count, locals, closure)));
             break;
         }
-        default: assert(!"unknown test opcode");
+        default: assert(0 && "unknown test opcode");
         }
     }
 

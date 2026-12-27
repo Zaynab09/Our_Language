@@ -76,11 +76,6 @@ $(programs):
 $(call objects,$(tests)): private_flags := -UNDEBUG
 $(call objects,$(literal_test)): private_flags += -Itests -DZY_LITERAL_TEST_MAIN
 
-# Clang warns about the assertion idiom assert(!"message") in this snapshot.
-ifneq (,$(findstring clang,$(shell $(CC) --version)))
-$(OBJ)/src/runtime/type.o: WARNINGS += -Wno-string-conversion
-endif
-
 $(OBJ)/%.o: %.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(INCLUDES) $(WARNINGS) $(CFLAGS) $(private_flags) -MMD -MP -c $< -o $@

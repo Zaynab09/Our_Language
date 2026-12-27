@@ -137,7 +137,7 @@ bash tests/memory/run.sh sanitize
 
 ## Совместные проверки
 
-Нужны Bash, GCC с поддержкой C17 и GNU ld с `--wrap`. [Скрипт](../tests/memory/integration.sh) собирает модули из текущего дерева во временном каталоге. Для обычных запусков и CMake достаточно архива исходников. Только для исторического режима `release pr2` понадобятся tar и клон с коммитом `00be5b8`.
+Нужны Bash, GCC с поддержкой C17 и GNU ld с `--wrap`. [Скрипт](../tests/memory/integration.sh) собирает модули из текущего дерева во временном каталоге. Для обычных запусков и CMake достаточно архива исходников. Только для исторического режима `release pr2` понадобятся tar и клон с коммитами `00be5b8` и `9f3a0d6`.
 
 ```bash
 bash tests/memory/integration.sh release pr2
@@ -146,7 +146,7 @@ bash tests/memory/integration.sh
 ASAN_OPTIONS=detect_leaks=0 bash tests/memory/integration.sh sanitize
 ```
 
-- `pr2` проверяет совместимость с API [PR #2](https://github.com/Zaynab09/Our_Language/pull/2) до добавления аннотаций. Только в этом режиме скрипт извлекает файлы Functions и Semantic из [00be5b8](https://github.com/Zaynab09/Our_Language/commit/00be5b856bef2e7ac337643d2d535139e7dcfa9d) и определяет `ZY_MEMORY_PR2_COMPAT`. Запускаются 11 наборов, включая очистку памяти при ошибках анализа.
+- `pr2` проверяет совместимость с API [PR #2](https://github.com/Zaynab09/Our_Language/pull/2) до добавления аннотаций. Только в этом режиме скрипт извлекает файлы Functions и Semantic из [00be5b8](https://github.com/Zaynab09/Our_Language/commit/00be5b856bef2e7ac337643d2d535139e7dcfa9d), а AST и Parser — из [9f3a0d6](https://github.com/Zaynab09/Our_Language/commit/9f3a0d6986537284b72c1f494ab4175594fbe15a). Эти версии используют одинаковый набор узлов дерева. Скрипт определяет `ZY_MEMORY_PR2_COMPAT`. Запускаются 11 наборов, включая очистку памяти при ошибках анализа.
 - `vm` проверяет корни VM и повторную загрузку байт-кода.
 - Полный запуск проверяет 26 наборов с расширенной семантикой [PR #10](https://github.com/Zaynab09/Our_Language/pull/10), включая аннотации, VM, коллекции, классы и планировщик.
 

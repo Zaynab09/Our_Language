@@ -46,17 +46,20 @@ mkdir -p "$out"/{include,src,tests,prototypes}
 cp -R include/{memory,collections,lexer,zyron} "$out/include/"
 cp -R src/{memory,collections,lexer,runtime,compiler,vm} "$out/src/"
 cp -R tests/{memory,collections,lexer,value,support,integration} tests/test_*.c "$out/tests/"
-cp -R prototypes/{memory,ast,classes,parser} "$out/prototypes/"
+cp -R prototypes/{memory,classes} "$out/prototypes/"
 if [[ $scope == pr2 ]]; then
-    # Only this explicit compatibility check uses the pre-annotation API.
+    # PR #2 predates the tuple, map, set and slice nodes. Pair its semantic
+    # switch with the matching AST and parser from the integrated snapshot.
     frame_ref=00be5b856bef2e7ac337643d2d535139e7dcfa9d
+    parser_ref=9f3a0d6986537284b72c1f494ab4175594fbe15a
+    extract_revision "$parser_ref" prototypes/ast prototypes/parser
     extract_revision "$frame_ref" include/zyron/{closure,frame,semantic,suspend,symtable}.h \
         src/compiler/{semantic,symtable}.c src/runtime/closure.c src/vm/{frame,suspend}.c \
         tests/test_{closure,frame,functions,semantic,suspend,symtable,unwind}.c \
         tests/integration/test_parser_semantic.c
     flags+=(-DZY_MEMORY_PR2_COMPAT)
 else
-    cp -R prototypes/{iteration,async} "$out/prototypes/"
+    cp -R prototypes/{ast,parser,iteration,async} "$out/prototypes/"
     cp -R src/bytecode "$out/src/"
     cp -R modules "$out/"
 fi

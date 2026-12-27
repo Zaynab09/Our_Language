@@ -1,0 +1,18 @@
+scores = [90]
+scores.append(100)
+scores.insert(1, 85)
+scores.remove(0)
+show(scores, scores.len())                 >> [85, 100] 2
+
+grades = {}
+grades.set("Ali", scores[0])
+show(grades.get("Ali"), grades.has("Ali")) >> 85 true
+grades.remove("Ali")
+show(grades.get("Ali"), grades.len())      >> nil 0
+
+unique = set()
+unique.add(85)
+unique.add(85)
+show(unique.has(85), unique.len())         >> true 1
+unique.remove(85)
+show(unique.has(85), unique.len())         >> false 0

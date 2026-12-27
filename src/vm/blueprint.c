@@ -22,7 +22,8 @@ static const ZyFunction *method_function(const VM *vm, ZyValue value)
     if (value.tag != ZY_VALUE_OBJECT || zy_vm_builtin(vm, value) != ZY_BUILTIN_COUNT ||
         zy_object_kind(value) != ZY_OBJ_CALLABLE) return NULL;
     const ZyClosure *closure = zy_gc_data(value.as.object);
-    return closure->function;
+    /* A stored native method already has a receiver and has no ZyChunk. */
+    return zy_vm_collection_method(closure) ? NULL : closure->function;
 }
 
 static ZyMember class_member(const VM *vm, ZyValue value)
@@ -244,6 +245,11 @@ bool zy_vm_attribute(VM *vm, ZyOpcode op, const char *name)
     }
     if (target.tag == ZY_VALUE_OBJECT && zy_object_kind(target) == ZY_OBJ_MODULE)
         return zy_vm_export(vm, op, slot, name);
+    if (target.tag == ZY_VALUE_OBJECT) {
+        ZyObjectKind kind = zy_object_kind(target);
+        if (kind == ZY_OBJ_LIST || kind == ZY_OBJ_MAP || kind == ZY_OBJ_SET)
+            return zy_vm_bind_collection(vm, op, slot, name);
+    }
     ZyClass *cls = zy_meta_class_view(target);
     if (!cls) return zy_vm_error(vm, ZY_ERROR_TYPE, "cannot access attribute '%.80s' on %s",
                                  name, zy_type_name(zy_value_type(target)));

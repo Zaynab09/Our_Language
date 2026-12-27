@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-bool zy_vm_length(VM *vm, ZyValue value, uint64_t *out)
+static bool length_of(VM *vm, ZyValue value, uint64_t *out)
 {
     if (value.tag == ZY_VALUE_OBJECT) {
         ZyGcObject *object = value.as.object;
@@ -37,6 +37,15 @@ bool zy_vm_length(VM *vm, ZyValue value, uint64_t *out)
                        zy_type_name(zy_value_type(value)));
 }
 
+bool zy_vm_length(VM *vm, ZyValue receiver, ZyValue *out)
+{
+    uint64_t length;
+    if (!length_of(vm, receiver, &length)) return false;
+    if (length > INT64_MAX) return zy_vm_error(vm, ZY_ERROR_OVERFLOW, "length exceeds whole");
+    *out = zy_whole((int64_t)length);
+    return true;
+}
+
 static bool collection_error(VM *vm, ZyCollStatus status)
 {
     switch (status) {
@@ -53,6 +62,135 @@ static bool publishable(VM *vm, ZyValue value)
 {
     return !vm->provisional || zy_meta_class_view(value) != vm->provisional ||
            zy_vm_error(vm, ZY_ERROR_METACLASS, "cannot publish an unfinished class");
+}
+
+/* GET_ATTR binds a native method before CALL evaluates its arguments. Use
+ * a regular captured cell so the receiver survives storage, await and GC.
+ * Function identity distinguishes these methods from same-named user code. */
+struct ZyCollectionMethod {
+    ZyObjectKind owner;
+    ZyFunction fn;
+    enum {
+        METHOD_APPEND, METHOD_INSERT, METHOD_REMOVE, METHOD_LENGTH,
+        METHOD_GET, METHOD_SET, METHOD_HAS, METHOD_ADD
+    } action;
+};
+
+static const ZyCollectionMethod methods[] = {
+    {ZY_OBJ_LIST, {.name = "append", .arity = 1}, METHOD_APPEND},
+    {ZY_OBJ_LIST, {.name = "insert", .arity = 2}, METHOD_INSERT},
+    {ZY_OBJ_LIST, {.name = "remove", .arity = 1}, METHOD_REMOVE},
+    {ZY_OBJ_LIST, {.name = "len",    .arity = 0}, METHOD_LENGTH},
+    {ZY_OBJ_MAP,  {.name = "get",    .arity = 1}, METHOD_GET},
+    {ZY_OBJ_MAP,  {.name = "set",    .arity = 2}, METHOD_SET},
+    {ZY_OBJ_MAP,  {.name = "has",    .arity = 1}, METHOD_HAS},
+    {ZY_OBJ_MAP,  {.name = "remove", .arity = 1}, METHOD_REMOVE},
+    {ZY_OBJ_MAP,  {.name = "len",    .arity = 0}, METHOD_LENGTH},
+    {ZY_OBJ_SET,  {.name = "add",    .arity = 1}, METHOD_ADD},
+    {ZY_OBJ_SET,  {.name = "has",    .arity = 1}, METHOD_HAS},
+    {ZY_OBJ_SET,  {.name = "remove", .arity = 1}, METHOD_REMOVE},
+    {ZY_OBJ_SET,  {.name = "len",    .arity = 0}, METHOD_LENGTH}
+};
+
+const ZyCollectionMethod *zy_vm_collection_method(const ZyClosure *closure)
+{
+    if (closure->cell_count != 1) return NULL;
+    for (size_t i = 0; i < sizeof methods / sizeof *methods; ++i)
+        if (closure->function == &methods[i].fn) return &methods[i];
+    return NULL;
+}
+
+bool zy_vm_bind_collection(VM *vm, ZyOpcode op, size_t slot, const char *name)
+{
+    ZyValue *target = vm->state.stack + slot;
+    ZyObjectKind kind = zy_object_kind(*target);
+    const char *type = zy_type_name(zy_value_type(*target));
+    if (op != ZY_BC_GET_ATTR)
+        return zy_vm_error(vm, ZY_ERROR_ATTRIBUTE, "cannot set attribute '%.80s' on %s", name, type);
+    for (size_t i = 0; i < sizeof methods / sizeof *methods; ++i) {
+        const ZyCollectionMethod *method = &methods[i];
+        if (method->owner != kind || strcmp(method->fn.name, name)) continue;
+        ZyGcObject *cell = zy_cell_new(vm->state.heap, *target);
+        if (!cell) return zy_vm_value_error(vm, ZY_VAL_OOM);
+        *target = zy_from_object(cell);
+        ZyCapture receiver = {.index = 0, .from_local = true};
+        ZyGcObject *bound = zy_closure_new(vm->state.heap, &method->fn, &receiver, 1, target, NULL);
+        if (!bound) return zy_vm_value_error(vm, ZY_VAL_OOM);
+        *target = zy_from_object(bound);
+        return true;
+    }
+    return zy_vm_error(vm, ZY_ERROR_ATTRIBUTE, "%s has no attribute '%.80s'", type, name);
+}
+
+bool zy_vm_call_collection(VM *vm, const ZyCollectionMethod *method,
+                           const ZyClosure *closure, size_t argc)
+{
+    const ZyCell *cell = zy_gc_data(closure->cells[0]);
+    ZyValue receiver = cell->value;
+    if (argc != method->fn.arity)
+        return zy_vm_error(vm, ZY_ERROR_TYPE, "wrong number of arguments to %s.%s: got %zu",
+                           zy_type_name(zy_value_type(receiver)), method->fn.name, argc);
+    size_t slot = vm->state.top - argc - 1;
+    const ZyValue *args = vm->state.stack + slot + 1;
+    void *data = zy_gc_collection_data(receiver.as.object);
+    ZyValue result = zy_nil();
+    ZyCollStatus status = ZY_COLL_OK;
+    size_t index = 0;
+    if (method->owner == ZY_OBJ_LIST &&
+        (method->action == METHOD_INSERT || method->action == METHOD_REMOVE)) {
+        if (args[0].tag != ZY_VALUE_WHOLE)
+            return zy_vm_error(vm, ZY_ERROR_TYPE, "index must be whole");
+        if (args[0].as.whole < 0 || (uint64_t)args[0].as.whole > SIZE_MAX)
+            return collection_error(vm, ZY_COLL_INDEX);
+        index = (size_t)args[0].as.whole;
+    }
+    switch (method->action) {
+    case METHOD_APPEND:
+        if (!publishable(vm, args[0])) return false;
+        status = zy_list_append(data, args);
+        break;
+    case METHOD_INSERT:
+        if (!publishable(vm, args[1])) return false;
+        status = zy_list_insert(data, index, &args[1]);
+        break;
+    case METHOD_REMOVE:
+        if (method->owner == ZY_OBJ_LIST) status = zy_list_remove(data, index, NULL);
+        else if (method->owner == ZY_OBJ_MAP) status = zy_map_remove(data, args, NULL);
+        else {
+            status = zy_set_remove(data, args);
+            if (status == ZY_COLL_NO_KEY) return zy_vm_error(vm, ZY_ERROR_KEY, "missing set item");
+        }
+        break;
+    case METHOD_LENGTH:
+        if (!zy_vm_length(vm, receiver, &result)) return false;
+        break;
+    case METHOD_GET: {
+        const void *item;
+        status = zy_map_get(data, args, &item);
+        if (status == ZY_COLL_OK) result = *(const ZyValue *)item;
+        else if (status == ZY_COLL_NO_KEY) status = ZY_COLL_OK; /* get defaults to nil */
+        break;
+    }
+    case METHOD_SET:
+        if (!publishable(vm, args[0]) || !publishable(vm, args[1])) return false;
+        status = zy_map_set(data, args, &args[1]);
+        break;
+    case METHOD_HAS: {
+        bool found;
+        status = method->owner == ZY_OBJ_MAP ? zy_map_contains(data, args, &found)
+                                             : zy_set_contains(data, args, &found);
+        if (status == ZY_COLL_OK) result = zy_logic(found);
+        break;
+    }
+    case METHOD_ADD:
+        if (!publishable(vm, args[0])) return false;
+        status = zy_set_add(data, args, NULL);
+        break;
+    }
+    if (status != ZY_COLL_OK) return collection_error(vm, status);
+    vm->state.stack[slot] = result;
+    vm->state.top = slot + 1;
+    return true;
 }
 
 static ZyGcObject *new_tuple(VM *vm, const ZyValue *items, size_t count)
@@ -340,7 +478,7 @@ static bool slice(VM *vm)
     int64_t step = args[3].tag == ZY_VALUE_NIL ? 1 : args[3].as.whole;
     if (!step) return zy_vm_error(vm, ZY_ERROR_VALUE, "slice step cannot be zero");
     uint64_t size;
-    if (!zy_vm_length(vm, args[0], &size)) return false;
+    if (!length_of(vm, args[0], &size)) return false;
     if (size > INT64_MAX) return zy_vm_error(vm, ZY_ERROR_OVERFLOW, "slice length exceeds whole");
     int64_t length = (int64_t)size;
     ZyNumberSpan indices = {slice_bound(args[1], length, step < 0, true),

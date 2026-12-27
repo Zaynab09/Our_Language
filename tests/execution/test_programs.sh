@@ -82,6 +82,10 @@ program "$examples/types.zy" '5.0 15.0 255\nexpected a whole number\n'
 program "$examples/vector.zy" '85\n'
 grep -Fq 'vector[whole], count=3' "$tmp/vector.asm"
 grep -Fq 'GET_INDEX' "$tmp/vector.asm"
+program "$examples/collection_methods.zy" '[85, 100] 2\n85 true\nnil 0\ntrue 1\nfalse 0\n'
+grep -Fq 'GET_ATTR' "$tmp/collection_methods.asm"
+grep -Fq 'CALL' "$tmp/collection_methods.asm"
+program "$here/programs/bound_collections.zy" 'callable 1\nreceiver\nkey\nok 0\n[1]\ntrue\n'
 program "$here/programs/typed_vector.zy" 'vector 2 2.5 3.0\nwrong element type\n1.0\n'
 grep -Fq 'CHECK_VECTOR' "$tmp/typed_vector.asm"
 program "$here/programs/typed_bindings.zy" '1.0\nkept 3.0\n10 3.0\n1.0\n2.0\nstopped 2.0\nouter 4.0 7\nbad field\n'

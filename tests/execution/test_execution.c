@@ -366,6 +366,50 @@ static void collections(void)
     runtime_error("show([1][1.0:2])\n", "TypeError");
 }
 
+static void collection_methods(void)
+{
+    example("xs = []\nys = xs\nshow(xs.append(2), xs.insert(0, 1), xs.insert(2, 3))\n"
+            "show(ys, ys.len() == len(xs))\nshow(xs.remove(1), ys)\n"
+            "m = {}\nshow(m.set(\"a\", nil), m.get(\"a\"), m.has(\"a\"))\n"
+            "show(m.get(\"b\"), m.has(\"b\"))\n"
+            "m.set(\"a\", 2)\nm.set((1, 2), 7)\nshow(m.get((1, 2)), m[\"a\"], m.len())\n"
+            "show(m.remove(\"a\"), m.has(\"a\"))\n"
+            "s = set()\nshow(s.add(1), s.add(1.0), s.has(1), s.len())\n"
+            "show(s.remove(1.0), s.len(), s.has(1))\n",
+            "nil nil nil\n[1, 2, 3] true\nnil [1, 3]\nnil nil true\nnil false\n7 2 2\n"
+            "nil false\nnil nil true 1\nnil 0 false\n");
+    /* A native callable in a class field must not be rebound to the instance. */
+    example("xs = []\nblueprint Box:\n    save = xs.append\n"
+            "    func append(this, x):\n        give x + 1\n"
+            "box = Box()\nbox.save(box.append(4))\nshow(xs)\n"
+            "func apply(f, x):\n    give f(x)\n"
+            "m = {\"a\": 42}\nget = m.get\nm = {}\nshow(apply(get, \"a\"))\n",
+            "[5]\n42\n");
+    example("m = {\"a\": 1, \"b\": 2}\ncycle k within m:\n    m.set(k, m[k] + 1)\n"
+            "s = {1, 2}\ncycle k within s:\n    s.add(k)\nshow(m, s)\n",
+            "{\"a\": 2, \"b\": 3} {1, 2}\n");
+    runtime_error("[].append()\n", "arguments to list.append");
+    runtime_error("[].insert(1, 3)\n", "IndexError");
+    runtime_error("[].insert(true, 3)\n", "index must be whole");
+    runtime_error("[1].remove(-1)\n", "IndexError");
+    runtime_error("[1].remove(1)\n", "IndexError");
+    runtime_error("[1].len(1)\n", "arguments to list.len");
+    runtime_error("{}.set(1)\n", "arguments to map.set");
+    runtime_error("{}.get([])\n", "unhashable");
+    runtime_error("{}.set([], 1)\n", "unhashable");
+    runtime_error("{}.has(set())\n", "unhashable");
+    runtime_error("{}.remove(0)\n", "KeyError");
+    runtime_error("set().add({})\n", "unhashable");
+    runtime_error("set().has([])\n", "unhashable");
+    runtime_error("set().remove(0)\n", "KeyError");
+    runtime_error("[].add(1)\n", "AttributeError");
+    runtime_error("{}.append(1)\n", "AttributeError");
+    runtime_error("s = set()\ns.len = 1\n", "AttributeError");
+    runtime_error("xs = [1]\ncycle x within xs:\n    xs.append(x)\n", "RuntimeError");
+    runtime_error("m = {1: 2}\ncycle k within m:\n    m.remove(k)\n", "RuntimeError");
+    runtime_error("s = {1}\ncycle x within s:\n    s.add(2)\n", "RuntimeError");
+}
+
 static void vectors(void)
 {
     example("scores: vector[whole] = [90, 85, 100]\na = scores\na[1] += 1\n"
@@ -407,6 +451,7 @@ int main(void)
 {
     builtins();
     collections();
+    collection_methods();
     vectors();
     example("", "");
     example("x = 10 + 20\nshow(x)\nseal limit = 40\nx = limit - x\nshow(x)\n", "30\n10\n");

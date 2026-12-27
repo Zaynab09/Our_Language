@@ -198,6 +198,8 @@ static bool call(VM *vm, size_t argc)
         ZyBuiltin builtin = zy_vm_builtin(vm, value);
         if (builtin != ZY_BUILTIN_COUNT) return zy_vm_call_builtin(vm, builtin, argc);
         const ZyClosure *closure = zy_gc_data(value.as.object);
+        const ZyCollectionMethod *method = zy_vm_collection_method(closure);
+        if (method) return zy_vm_call_collection(vm, method, closure, argc);
         chunk = (const ZyChunk *)closure->function;
     } else {
         return zy_vm_error(vm, ZY_ERROR_TYPE, "value is not callable");

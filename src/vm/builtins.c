@@ -96,13 +96,9 @@ bool zy_vm_call_builtin(VM *vm, ZyBuiltin id, size_t argc)
         if (!read_line(vm, &result)) return false;
         break;
     case ZY_BUILTIN_SET: return zy_vm_set(vm, argc);
-    case ZY_BUILTIN_LEN: {
-        uint64_t length;
-        if (!zy_vm_length(vm, args[0], &length)) return false;
-        if (length > INT64_MAX) return zy_vm_error(vm, ZY_ERROR_OVERFLOW, "length exceeds whole");
-        result = zy_whole((int64_t)length);
+    case ZY_BUILTIN_LEN:
+        if (!zy_vm_length(vm, args[0], &result)) return false;
         break;
-    }
     case ZY_BUILTIN_TYPE: {
         const char *name = zy_type_name(zy_value_type(args[0]));
         status = zy_text_new(vm->state.heap, name, strlen(name), &result);

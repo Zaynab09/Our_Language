@@ -227,6 +227,17 @@ int main(void)
     check("blueprint Meta:\n"
           "    func after_create(this, cls):\n        this.leak = cls\n"
           "blueprint User(meta=Meta):\n    null\n", "", "MetaclassError");
+    check("xs = []\nsave = xs.append\nblueprint Meta:\n"
+          "    func after_create(this, cls):\n        save(cls)\n"
+          "blueprint User(meta=Meta):\n    null\n", "", "MetaclassError");
+    check("m = {}\nblueprint Meta:\n"
+          "    func after_create(this, cls):\n        m.set(\"leak\", cls)\n"
+          "blueprint User(meta=Meta):\n    null\n", "", "MetaclassError");
+    check("s = set()\nblueprint Meta:\n"
+          "    func after_create(this, cls):\n        s.add(cls)\n"
+          "blueprint User(meta=Meta):\n    null\n", "", "MetaclassError");
+    check("xs = []\nblueprint Meta:\n    after_create = xs.insert\n"
+          "blueprint User(meta=Meta):\n    null\n", "", "TypeError");
     check("blueprint Meta:\n"
           "    func before_create(this):\n        show(\"unreachable\")\n"
           "blueprint User(meta=Meta):\n    null\n", "", "TypeError");

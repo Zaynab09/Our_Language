@@ -68,6 +68,26 @@ program "$examples/compound.zy" '[2, 9, 4] 15\n'
 program "$here/programs/iteration_control.zy" 'true true\n10 nil 10\n40\nvalue 5\ndone 5\ndone 4\nvalue 3\ndone 3\ndone 2\nreturn\n4\n'
 program "$here/programs/iteration_nested.zy" '[10, 90] [10, 90] [11, 90]\nnil nil\n'
 program "$here/programs/iteration_fault.zy" '1 2\ncleaned\n' 'RuntimeError: stream fault at 4:9'
+program "$here/programs/iteration_changed.zy" 'list remove error [10, 20] [10, 30]
+list remove last error [10, 20, 30] [10, 20]
+list append error [10] [10, 20, 10]
+list insert error [10] [10, 10, 20]
+list same length error [10] [10, 20]
+map remove error ["a"] {"b": 2}
+map add error ["a"] {"a": 1, "b": 2, "new": 0}
+set remove error [1] {2}
+set add error [1] {1, 2, 99}
+list replace ok [10, 20, 7] [10, 20, 7]
+list bad remove ok [10, 20] [10, 20]
+map replace ok ["a", "b"] {"a": 9, "b": 9}
+set same item ok [1, 2] {1, 2}
+stop [10, 30]
+next error
+next error
+10
+30
+40
+' 'RuntimeError: '
 program "$here/programs/iteration_async.zy" '[11]\ndone\n[12]\ndone\n42\n'
 program "$here/programs/assignment_once.zy" 'target\nindex\nrhs\n[[7], []]\nreceiver\nrhs\n20\nindex error\nunchanged 20\n'
 program "$here/programs/assignment_ops.zy" '15 15 15\n12 12 12\n24 24 24\n4 4 4\n1 1 1\n27 27 27\n13.5 13.5 13.5\n'

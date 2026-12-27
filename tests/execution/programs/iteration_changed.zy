@@ -1,0 +1,98 @@
+func visit(name, items, change):
+    seen = []
+    attempt:
+        cycle x within items:
+            seen.append(x)
+            change(items, x)
+        show(name, "ok", seen, items)
+    rescue:
+        show(name, "error", seen, items)
+
+func list_remove(xs, x):
+    when x == 20:
+        xs.remove(1)
+
+func list_remove_last(xs, x):
+    when x == 30:
+        xs.remove(2)
+
+>> The limit keeps a broken check from looping forever.
+func list_append(xs, x):
+    when xs.len() < 9:
+        xs.append(x)
+
+func list_insert(xs, x):
+    when xs.len() < 9:
+        xs.insert(0, x)
+
+func list_swap(xs, x):
+    xs.remove(0)
+    xs.insert(0, x)
+
+func list_replace(xs, x):
+    xs[2] = 7
+
+func bad_remove(xs, x):
+    attempt:
+        xs.remove(99)
+    rescue:
+        nil
+
+func map_remove(m, k):
+    m.remove(k)
+
+func map_add(m, k):
+    m["new"] = 0
+
+func map_replace(m, k):
+    m[k] = 9
+
+func set_remove(s, x):
+    s.remove(x)
+
+func set_add(s, x):
+    s.add(99)
+
+func set_same(s, x):
+    s.add(x)
+
+>> Adding or removing items stops the loop at its next step.
+visit("list remove", [10, 20, 30], list_remove)
+visit("list remove last", [10, 20, 30], list_remove_last)
+visit("list append", [10, 20], list_append)
+visit("list insert", [10, 20], list_insert)
+visit("list same length", [10, 20], list_swap)
+visit("map remove", {"a": 1, "b": 2}, map_remove)
+visit("map add", {"a": 1, "b": 2}, map_add)
+visit("set remove", {1, 2}, set_remove)
+visit("set add", {1, 2}, set_add)
+
+>> Replacing a value, or changing nothing, does not.
+visit("list replace", [10, 20, 30], list_replace)
+visit("list bad remove", [10, 20], bad_remove)
+visit("map replace", {"a": 1, "b": 2}, map_replace)
+visit("set same item", {1, 2}, set_same)
+
+>> Leaving the loop right after the change is allowed.
+xs = [10, 20, 30]
+cycle x within xs:
+    when x == 20:
+        xs.remove(1)
+        stop
+show("stop", xs)
+
+>> The error is final for that iterator. A new one works.
+cursor = iter(xs)
+next(cursor)
+xs.append(40)
+cycle i within span(0, 2):
+    attempt:
+        next(cursor)
+    rescue:
+        show("next", "error")
+cycle x within xs:
+    show(x)
+
+>> The last error is not caught, so the test can check its type.
+cycle x within xs:
+    xs.remove(0)

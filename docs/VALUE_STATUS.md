@@ -14,13 +14,13 @@
 | Преобразования `whole(value)`, `real(value)` | [conversion.h](../include/zyron/conversion.h), [conversion.c](../src/runtime/conversion.c) |
 | Проверка аннотаций | [type.h](../include/zyron/type.h), [type.c](../src/runtime/type.c) |
 
-## Не готово
+## Интеграция в этой ветке
 
-| Часть | Чего ждёт |
+| Часть | Состояние |
 | --- | --- |
-| Проверка типов в анализаторе | Подключения в анализаторе (Behruz). Поля типа в AST готовы (`feature/classes`, `003b1a7`), функции проверки готовы здесь |
-| Проверка типов в программах `.zy` | Разбора аннотаций в парсере (Zaynab). Инструкция `CHECK_TYPE` в VM готова (PR 6) |
-| `vector[whole]` и другие параметры типов | Отдельного этапа |
+| Проверка типов в анализаторе | [Анализатор](../src/compiler/semantic.c) проверяет известные типы, конфликты аннотаций и диапазон литералов `octet`. |
+| Проверка типов в программах `.zy` | [Парсер](../prototypes/parser/descent.c) передаёт аннотации в AST, VM проверяет значения при выполнении. |
+| `vector[whole]` | [Пример](../examples/execution/vector.zy) запускается через `run` и `compile → exec`. Запись `vector[T]` предложена к согласованию в [PR №21](https://github.com/Zaynab09/Our_Language/pull/21). |
 
 ## Как подключить
 

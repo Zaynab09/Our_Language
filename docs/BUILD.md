@@ -78,18 +78,18 @@ setarch -R cmake -DSANITIZE=thread -P cmake/check.cmake
 | `value` | Yahyo | `value.unit` | `memory`, `collections` |
 | `ast` | Umedjon | `ast.standalone`, `ast.memory`, `ast.lexer` | `memory` и `lexer` для одноимённых тестов |
 | `classes` | Umedjon | `classes.unit` | `memory` |
-| `lexer` | Firuz | `lexer.unit` | — |
+| `lexer` | Firuz | `lexer.literals`, `lexer.unit` | GNU ld `--wrap` для `lexer.unit` |
 | `collections` | Firuz | `collections.unit` | — |
 | `functions` | Behruz | `functions.symtable`, `functions.frame`, `functions.closure`, `functions.calls`, `functions.suspend`, `functions.unwind`, `functions.semantic` | Первым двум ничего; `functions.semantic` — `ast` и `value`; остальным — `value` |
 | `iteration` | Zaynab | `iteration.unit`, `iteration.stream`, `iteration.generator`, `iteration.values` | `functions` и `value`; `iteration.values` — ещё `classes` |
 | `parser` | Zaynab | `parser.syntax`, `parser.semantics`, `functions.parser` | `lexer` и `ast`; последним двум — ещё `functions` |
-| `execution` | Yusuf | `execution.pipeline`, `execution.file`, `execution.validator`, `execution.metaclasses`, `execution.async`, `execution.async_oom`, `execution.cli`, `execution.programs` | `parser`, `functions`, `classes`, `value`, `async`, `metaclasses` |
+| `execution` | Yusuf | `execution.pipeline`, `execution.file`, `execution.validator`, `execution.metaclasses`, `execution.modules`, `execution.async`, `execution.async_oom`, `execution.cli`, `execution.programs` | `parser`, `functions`, `classes`, `value`, `async`, `metaclasses` |
 | `async` | Shohrux | `async.unit` | — |
 | `integration` | Ibrohim, Shohrux | `integration.async_frame`, `async.stress`, `async.vm`, `async.rescue_programs`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots`, `integration.vm_roots` | Модули, которые соединяет тест |
 | `metaclasses` | Ziyodullo | `metaclasses.*`, `async.fault` | `value`, `classes`, `functions`, `async` |
 | `concurrency` | Nozim | `concurrency.sync`, `concurrency.isolation`, `concurrency.race_detected` | `memory` и `async` для `concurrency.isolation` |
 
-У `metaclasses` свой `CMakeLists.txt`. Общая сборка подключает его и передаёт ему настоящие модули команды, поэтому вместе с тестами на заглушках запускаются и тесты с настоящими классами, кучей и планировщиком. Файл `execution.cmake` приходит вместе с кодом VM из ветки Yusuf.
+У `metaclasses` свой `CMakeLists.txt`. Общая сборка подключает его и передаёт ему настоящие модули команды, поэтому вместе с тестами на заглушках запускаются и тесты с настоящими классами, кучей и планировщиком. Модуль `execution` использует общий декодер из `zy_lexer`. Тест `lexer.literals` работает и на macOS, где системный компоновщик не поддерживает GNU `--wrap`.
 
 Тест `build.toolchain` проверяет, что код собирается как C17 и что `assert` в тестах работает и в Release.
 

@@ -333,7 +333,7 @@ printf 'Ali\n5\n' | build/zyron exec build/demo.zybc
 
 ## Проверки
 
-Из корня чистого архива запустите `cmake -DSTRICT=ON -P cmake/check.cmake` в Linux с GCC и GNU ld. На macOS выполните `cmake -P cmake/check.cmake`. Системный компоновщик Apple пропускает тесты, для которых нужен GNU `--wrap`. Для отдельного запуска декодера, компилятора и примеров после сборки используйте `ctest --test-dir build/check-debug -R '^(lexer[.]literals|execution[.])' --output-on-failure`.
+Из корня чистого архива запустите `cmake -DSTRICT=ON -P cmake/check.cmake` в Linux с GCC и GNU ld. На macOS выполните `cmake -P cmake/check.cmake`. Системный компоновщик Apple пропускает тесты, для которых нужен GNU `--wrap`. Для отдельного запуска декодера, компилятора и примеров после сборки используйте `ctest --test-dir build/check-debug -R '^(lexer[.]literals|execution[.]|async[.](rescue_programs|cancellation))' --output-on-failure`.
 
 ```sh
 make test

@@ -39,6 +39,8 @@ cmake -P cmake/check.cmake
 
 Для общей сборки перед слиянием добавьте строгий режим: `cmake -DSTRICT=ON -P cmake/check.cmake`. Параметр `-DSANITIZE=ON` включает санитайзеры в Linux. Если что-то не собралось или тест не прошёл, команда завершается с ошибкой. В строгом режиме ошибкой считается и пропущенный или отключённый тест. Команда не останавливается на первой ошибке, а показывает результаты всех модулей. Отчёты JUnit лежат в `build/check-debug/test-results.xml` и `build/check-release/test-results.xml`.
 
+На Linux и macOS в CTest входят `async.rescue_programs` и `async.cancellation`. Для ограничения времени [скриптам](../prototypes/async/rescue_e2e/README.md) нужен один из трёх инструментов — `timeout`, `gtimeout` или Perl. Обе проверки запускаются и на системах без GNU `--wrap`.
+
 ### Docker
 
 Если Windows блокирует запуск тестов, выполните их в Docker. Команда для PowerShell из корня проекта:
@@ -85,7 +87,7 @@ setarch -R cmake -DSANITIZE=thread -P cmake/check.cmake
 | `parser` | Zaynab | `parser.syntax`, `parser.semantics`, `functions.parser` | `lexer` и `ast`; последним двум — ещё `functions` |
 | `execution` | Yusuf | `execution.pipeline`, `execution.file`, `execution.validator`, `execution.metaclasses`, `execution.modules`, `execution.async`, `execution.async_oom`, `execution.cli`, `execution.programs` | `parser`, `functions`, `classes`, `value`, `async`, `metaclasses` |
 | `async` | Shohrux | `async.unit` | — |
-| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `async.stress`, `async.vm`, `async.rescue_programs`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots`, `integration.vm_roots` | Модули, которые соединяет тест |
+| `integration` | Ibrohim, Shohrux | `integration.async_frame`, `async.stress`, `async.vm`, `async.rescue_programs`, `async.cancellation`, `integration.runtime_roots`, `integration.generator_roots`, `integration.front_end`, `integration.collection_roots`, `integration.vm_roots` | Модули, которые соединяет тест |
 | `metaclasses` | Ziyodullo | `metaclasses.*`, `async.fault` | `value`, `classes`, `functions`, `async` |
 | `concurrency` | Nozim | `concurrency.sync`, `concurrency.isolation`, `concurrency.race_detected` | `memory` и `async` для `concurrency.isolation` |
 

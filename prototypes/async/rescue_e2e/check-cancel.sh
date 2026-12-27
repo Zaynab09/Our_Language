@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/timeout.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 bin=$1
@@ -42,12 +43,12 @@ check() {
     for mode in run exec; do
         file="$tmp/$name.zy"
         if [[ $mode == exec ]]; then
-            "$bin" compile "$file" -o "${file}bc"
+            zyron_run_limited 15 "$bin" compile "$file" -o "${file}bc"
             rm "$file"
             file="${file}bc"
         fi
         status=0
-        timeout 15 "$bin" "$mode" "$file" >"$tmp/out" 2>"$tmp/err" || status=$?
+        zyron_run_limited 15 "$bin" "$mode" "$file" >"$tmp/out" 2>"$tmp/err" || status=$?
         cat "$tmp/out" "$tmp/err"
         if [[ $name == invalid ]]; then
             [[ $status == 1 && ! -s $tmp/out ]]
@@ -65,7 +66,7 @@ check invalid ''
 for args in '' '1, 2'; do
     echo "cancel($args)" > "$tmp/arity.zy"
     status=0
-    "$bin" compile "$tmp/arity.zy" -o "$tmp/arity.zybc" 2>"$tmp/err" || status=$?
+    zyron_run_limited 15 "$bin" compile "$tmp/arity.zy" -o "$tmp/arity.zybc" 2>"$tmp/err" || status=$?
     cat "$tmp/err"
     [[ $status == 1 ]]
     grep -q 'CompileError: cancel expects 1 argument' "$tmp/err"

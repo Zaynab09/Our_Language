@@ -28,12 +28,6 @@ if [[ $mode == cmake ]]; then
     sanitize=OFF
     if [[ $scope == sanitize ]]; then sanitize=ON; fi
     cmake -DSTRICT=ON -DSANITIZE="$sanitize" -DBUILD_ROOT="$out" -P cmake/check.cmake
-    # The Async lifecycle cases are separate from the CTest rescue suite.
-    for config in debug release; do
-        echo "[async cancellation: $config]"
-        bash prototypes/async/rescue_e2e/check-cancel.sh "$out/check-$config/zyron"
-        echo "Async cancellation checks passed ($config)"
-    done
     exit 0
 fi
 

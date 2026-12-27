@@ -19,7 +19,7 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/prototypes/async/async_frame.c")
             SOURCES prototypes/async/test_stress.c LINK zy_async_frame)
         if(TARGET zy_execution)
             zy_add_test(async.vm
-                SOURCES prototypes/async/test_async_vm.c LINK zy_execution zy_async_frame
+                SOURCES prototypes/async/test_async_vm.c LINK zy_execution
                 ARGS async-vm-test.zybc)
         else()
             zy_skip(async.vm "needs the execution module")
@@ -43,6 +43,19 @@ if(TARGET zy_iteration)
         LINK zy_runtime_roots zy_iteration)
 else()
     zy_skip("iterator and generator roots" "need the iteration module")
+endif()
+
+# Both CLI suites work without the GNU linker allocation wrappers.
+if(TARGET zyron)
+    set(zy_rescue_dir "${PROJECT_SOURCE_DIR}/prototypes/async/rescue_e2e")
+    if(EXISTS "${zy_rescue_dir}/run.sh" AND EXISTS "${zy_rescue_dir}/check-cancel.sh"
+            AND EXISTS "${zy_rescue_dir}/timeout.sh")
+        add_test(NAME async.rescue_programs COMMAND bash "${zy_rescue_dir}/run.sh" "$<TARGET_FILE:zyron>")
+        add_test(NAME async.cancellation COMMAND bash "${zy_rescue_dir}/check-cancel.sh" "$<TARGET_FILE:zyron>")
+        set_tests_properties(async.rescue_programs async.cancellation PROPERTIES TIMEOUT 120)
+    else()
+        zy_skip("async CLI tests" "need the rescue and cancellation scripts")
+    endif()
 endif()
 
 if(APPLE)
@@ -80,13 +93,6 @@ if(TARGET zy_collections AND TARGET zy_iteration)
         WRAP ${zy_wrap_all})
 else()
     zy_skip(integration.collection_roots "needs the collections and iteration modules")
-endif()
-
-# Async programs run through the real interpreter, from source and bytecode.
-set(zy_rescue_script "${PROJECT_SOURCE_DIR}/prototypes/async/rescue_e2e/run.sh")
-if(TARGET zyron AND EXISTS "${zy_rescue_script}")
-    add_test(NAME async.rescue_programs COMMAND bash "${zy_rescue_script}" "$<TARGET_FILE:zyron>")
-    set_tests_properties(async.rescue_programs PROPERTIES TIMEOUT 120)
 endif()
 
 # The VM with a garbage collection between almost all instructions.

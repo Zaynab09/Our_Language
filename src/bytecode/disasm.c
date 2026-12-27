@@ -99,6 +99,10 @@ bool zy_disassemble(FILE *out, ZyBytecode *module, ZyExecError *error)
                 function_name(out, &module->chunks[ins.argument].fn);
             } else if (ins.op == ZY_BC_CHECK_TYPE) {
                 fprintf(out, "  ; %s", zy_type_name((ZyType)ins.argument));
+            } else if (ins.op == ZY_BC_BUILD_VECTOR || ins.op == ZY_BC_CHECK_VECTOR) {
+                fprintf(out, "  ; vector[%s]", zy_type_name(zy_vector_element(ins.argument)));
+                if (ins.op == ZY_BC_BUILD_VECTOR)
+                    fprintf(out, ", count=%" PRIu32, zy_vector_count(ins.argument));
             }
             if (fputc('\n', out) == EOF || ferror(out))
                 return zy_exec_error(error, ip, "IOError: cannot write disassembly");

@@ -1,0 +1,2 @@
+scores: vector[whole] = [90, 85, 100]
+show(scores[1])  >> 85

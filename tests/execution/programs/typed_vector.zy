@@ -1,0 +1,17 @@
+async func first(values: vector[real]):
+    give values[0]
+
+scores: vector[real] = [1, 2.5]
+copy = scores[::-1]
+copy[0] = 3
+show(type(scores), len(scores), scores[1], await first(copy))
+empty: vector[text] = []
+attempt:
+    show(await first(empty))
+rescue:
+    show("wrong element type")
+alias = scores
+attempt:
+    alias[0] = "bad"
+rescue:
+    show(scores[0])

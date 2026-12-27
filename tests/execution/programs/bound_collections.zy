@@ -1,0 +1,36 @@
+func make():
+    values = []
+    give (values.append, values.len)
+
+async func later():
+    give "ok"
+
+pair = make()
+pair[0](await later())
+show(type(pair[0]), pair[1]())
+
+func receiver(m):
+    show("receiver")
+    give m
+
+func key():
+    show("key")
+    give "k"
+
+values = {}
+receiver(values).set(key(), await later())
+read = values.get
+values = {}
+show(read("k"), values.len())
+
+xs = [1]
+attempt:
+    xs.insert(2, 7)
+rescue:
+    show(xs)
+
+seen = {1}
+attempt:
+    seen.remove(7)
+rescue:
+    show(seen.has(1))

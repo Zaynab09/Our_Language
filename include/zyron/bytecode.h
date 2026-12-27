@@ -30,6 +30,19 @@ extern const ZyBuiltinInfo zy_builtins[ZY_BUILTIN_COUNT];
 
 enum { ZY_CLASS_BASE = 1, ZY_CLASS_META = 2, ZY_CLASS_SHIFT = 2 };
 
+enum { ZY_VECTOR_SHIFT = 8 };
+_Static_assert(ZY_TYPE_TASK <= UINT8_MAX, "vector element type must fit in one byte");
+
+static inline ZyType zy_vector_element(uint32_t argument)
+{
+    return (ZyType)(argument & UINT8_MAX);
+}
+
+static inline uint32_t zy_vector_count(uint32_t argument)
+{
+    return argument >> ZY_VECTOR_SHIFT;
+}
+
 static inline size_t zy_class_operands(uint32_t argument)
 {
     return 2u * (argument >> ZY_CLASS_SHIFT) + ((argument & ZY_CLASS_BASE) != 0) +

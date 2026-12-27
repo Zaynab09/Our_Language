@@ -24,7 +24,8 @@ classes := prototypes/classes/classes.c \
 value := src/runtime/value.c src/runtime/collection.c src/runtime/conversion.c \
          src/runtime/number.c src/runtime/operations.c src/runtime/show.c \
          src/runtime/text.c src/runtime/type.c
-shared := $(team) $(value) src/lexer/lexer.c src/memory/allocator.c src/memory/arena.c \
+lexer := src/lexer/lexer.c src/lexer/literal.c
+shared := $(team) $(value) $(lexer) src/memory/allocator.c src/memory/arena.c \
           src/memory/heap.c src/memory/gc.c src/collections/sequence.c \
           src/collections/span.c src/collections/table.c
 execution := src/bytecode/chunk.c src/bytecode/validator.c src/bytecode/file.c \
@@ -35,8 +36,9 @@ cli := src/cli/main.c src/cli/loader.c
 parser_test := tests/integration/test_parser_semantic.c
 semantic_test := tests/test_semantic.c
 units := test_execution test_file test_validator test_metaclasses test_async test_modules
-tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test) $(semantic_test)
-programs := $(addprefix $(BUILD)/,zyron test_parser_semantic test_semantic $(units))
+literal_test := tests/lexer/test_literal.c
+tests := $(addprefix tests/execution/,$(addsuffix .c,$(units))) $(parser_test) $(semantic_test) $(literal_test)
+programs := $(addprefix $(BUILD)/,zyron test_literal test_parser_semantic test_semantic $(units))
 objects = $(patsubst %.c,$(OBJ)/%.o,$(1))
 core := $(call objects,$(shared) $(classes) $(async) $(iteration) $(execution))
 
@@ -45,6 +47,7 @@ core := $(call objects,$(shared) $(classes) $(async) $(iteration) $(execution))
 all: $(BUILD)/zyron
 
 test: $(programs)
+	$(BUILD)/test_literal
 	$(BUILD)/test_semantic
 	$(BUILD)/test_parser_semantic
 	$(BUILD)/test_execution
@@ -61,6 +64,7 @@ sanitize:
 	$(MAKE) BUILD=$(BUILD)/$(SAN_DIR) CFLAGS="$(SAN_FLAGS)" test
 
 $(BUILD)/zyron: $(core) $(call objects,$(cli))
+$(BUILD)/test_literal: $(call objects,$(lexer) $(literal_test))
 $(addprefix $(BUILD)/,$(units)): $(BUILD)/%: $(core) $(OBJ)/tests/execution/%.o
 $(BUILD)/test_parser_semantic: $(call objects,$(shared) $(parser_test))
 $(BUILD)/test_semantic: $(call objects,$(shared) $(semantic_test))
@@ -70,11 +74,7 @@ $(programs):
 
 # Tests use assert even when the caller selects release flags.
 $(call objects,$(tests)): private_flags := -UNDEBUG
-
-# Clang warns about the assertion idiom assert(!"message") in this snapshot.
-ifneq (,$(findstring clang,$(shell $(CC) --version)))
-$(OBJ)/src/runtime/type.o: WARNINGS += -Wno-string-conversion
-endif
+$(call objects,$(literal_test)): private_flags += -Itests -DZY_LITERAL_TEST_MAIN
 
 $(OBJ)/%.o: %.c Makefile
 	@mkdir -p $(@D)

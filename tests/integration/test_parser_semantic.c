@@ -129,6 +129,14 @@ static void test_annotations(void)
     expect_error("x: whole = \"abc\"\n", ZY_SEMANTIC_TYPE_MISMATCH, "\"abc\"");
     expect_error("x: int = 1\n", ZY_SEMANTIC_UNKNOWN_TYPE, "int");
     expect_error("x: octet = 256\n", ZY_SEMANTIC_OCTET_RANGE, "256");
+    expect_ok("scores: vector[whole] = [90, 85, 100]\nshow(scores[1])\n");
+    expect_ok("func f(x: vector[real]):\n    x = [1, 2.5]\n    give x[1]\n");
+    expect_error("v: vector[missing] = []\n", ZY_SEMANTIC_UNKNOWN_TYPE, "missing");
+    expect_error("v: list[text] = []\n", ZY_SEMANTIC_TYPE_ARGUMENT, "list");
+    expect_error("v: vector[dynamic] = []\n", ZY_SEMANTIC_TYPE_ARGUMENT, "dynamic");
+    expect_error("v: vector[whole] = [1, true]\n", ZY_SEMANTIC_TYPE_MISMATCH, "true");
+    expect_error("v: vector[octet] = [1, 256]\n", ZY_SEMANTIC_OCTET_RANGE, "256");
+    expect_error("v: vector[real] = []\nv: vector[text] = []\n", ZY_SEMANTIC_TYPE_CONFLICT, "text");
 
     /* await binds before +, its result is known only at run time. */
     expect_ok("attempt:\n    x: text = await 1\nrescue:\n    show(\"caught\")\n");

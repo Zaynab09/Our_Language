@@ -180,6 +180,9 @@ static void rune_literals(void)
     assert(m->constant_count == 3 && m->constants[0].tag == ZY_VALUE_RUNE);
     output(m, "A A 65 A\n");
     zy_bytecode_free(m);
+    example("show(len(\"a\\0b\"), \"Ж\\n🙂\"[2], '\\0' == '\\0', \"\" == \"\")\n",
+            "3 🙂 true true\n");
+    compile_error("show(\"\\u0041\")\n", "unknown escape");
     compile_error("show('\\q')\n", "unknown escape");
     compile_error("show('')\n", "expected one character");
     compile_error("show('ab')\n", "expected one character");
@@ -197,9 +200,16 @@ static void rune_literals(void)
     assert(root);
     for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         assert(!zy_compile_ast(root, bad[i], strlen(bad[i]), &error));
-        assert(error.offset == 5 && strstr(error.message, "invalid rune"));
+        if (!strcmp(bad[i], "show('abc')\n"))
+            assert(error.offset == 5 && strstr(error.message, "invalid rune"));
+        else
+            assert(error.offset == 6 && strstr(error.message, "invalid UTF-8"));
     }
     zy_arena_destroy(arena);
+    /* The decoder reports the first bad byte, even after a valid escape. */
+    const char invalid[] = "show(\"a\\n\xff\\q\")\n";
+    assert(!zy_compile_source(invalid, sizeof invalid - 1, &error));
+    assert(error.offset == 9 && strstr(error.message, "invalid UTF-8"));
 }
 
 static void lifetime(void)
@@ -356,10 +366,93 @@ static void collections(void)
     runtime_error("show([1][1.0:2])\n", "TypeError");
 }
 
+static void collection_methods(void)
+{
+    example("xs = []\nys = xs\nshow(xs.append(2), xs.insert(0, 1), xs.insert(2, 3))\n"
+            "show(ys, ys.len() == len(xs))\nshow(xs.remove(1), ys)\n"
+            "m = {}\nshow(m.set(\"a\", nil), m.get(\"a\"), m.has(\"a\"))\n"
+            "show(m.get(\"b\"), m.has(\"b\"))\n"
+            "m.set(\"a\", 2)\nm.set((1, 2), 7)\nshow(m.get((1, 2)), m[\"a\"], m.len())\n"
+            "show(m.remove(\"a\"), m.has(\"a\"))\n"
+            "s = set()\nshow(s.add(1), s.add(1.0), s.has(1), s.len())\n"
+            "show(s.remove(1.0), s.len(), s.has(1))\n",
+            "nil nil nil\n[1, 2, 3] true\nnil [1, 3]\nnil nil true\nnil false\n7 2 2\n"
+            "nil false\nnil nil true 1\nnil 0 false\n");
+    /* A native callable in a class field must not be rebound to the instance. */
+    example("xs = []\nblueprint Box:\n    save = xs.append\n"
+            "    func append(this, x):\n        give x + 1\n"
+            "box = Box()\nbox.save(box.append(4))\nshow(xs)\n"
+            "func apply(f, x):\n    give f(x)\n"
+            "m = {\"a\": 42}\nget = m.get\nm = {}\nshow(apply(get, \"a\"))\n",
+            "[5]\n42\n");
+    example("m = {\"a\": 1, \"b\": 2}\ncycle k within m:\n    m.set(k, m[k] + 1)\n"
+            "s = {1, 2}\ncycle k within s:\n    s.add(k)\nshow(m, s)\n",
+            "{\"a\": 2, \"b\": 3} {1, 2}\n");
+    runtime_error("[].append()\n", "arguments to list.append");
+    runtime_error("[].insert(1, 3)\n", "IndexError");
+    runtime_error("[].insert(true, 3)\n", "index must be whole");
+    runtime_error("[1].remove(-1)\n", "IndexError");
+    runtime_error("[1].remove(1)\n", "IndexError");
+    runtime_error("[1].len(1)\n", "arguments to list.len");
+    runtime_error("{}.set(1)\n", "arguments to map.set");
+    runtime_error("{}.get([])\n", "unhashable");
+    runtime_error("{}.set([], 1)\n", "unhashable");
+    runtime_error("{}.has(set())\n", "unhashable");
+    runtime_error("{}.remove(0)\n", "KeyError");
+    runtime_error("set().add({})\n", "unhashable");
+    runtime_error("set().has([])\n", "unhashable");
+    runtime_error("set().remove(0)\n", "KeyError");
+    runtime_error("[].add(1)\n", "AttributeError");
+    runtime_error("{}.append(1)\n", "AttributeError");
+    runtime_error("s = set()\ns.len = 1\n", "AttributeError");
+    runtime_error("xs = [1]\ncycle x within xs:\n    xs.append(x)\n", "RuntimeError");
+    runtime_error("m = {1: 2}\ncycle k within m:\n    m.remove(k)\n", "RuntimeError");
+    runtime_error("s = {1}\ncycle x within s:\n    s.add(2)\n", "RuntimeError");
+}
+
+static void vectors(void)
+{
+    example("scores: vector[whole] = [90, 85, 100]\na = scores\na[1] += 1\n"
+            "b = a[::-1]\nb[0] = 7\n"
+            "show(type(a), len(a), a, 86 within scores, type(b), b[0])\n"
+            "func first(a: vector[whole]):\n    give a[0]\n"
+            "v: vector = scores\nshow(first(v))\nscores = [9, 8]\n"
+            "cycle i within scores:\n    show(i)\n",
+            "vector 3 [90, 86, 100] true vector 7\n90\n9\n8\n");
+    example("r: vector[real] = [2, 4.5]\nr[1] = 3\n"
+            "seal q: vector[octet] = [0, 1]\nq[1] = +255\n"
+            "show(type(r[0]), r[1], type(q[1]), q[1])\n"
+            "blueprint Student:\n    marks: vector[text] = [\"да\"]\n"
+            "show(Student().marks[0], type([1]), type([]))\n",
+            "real 3.0 octet 255\nда list list\n");
+    example("v: vector[whole] = [7]\na = v\nattempt:\n    a[0] = false\n"
+            "rescue:\n    show(v[0])\n", "7\n");
+    compile_error("v: vector[whole] = [1, \"x\"]\n", "expected whole, got text");
+    compile_error("v: vector[octet] = [256]\n", "OverflowError");
+    compile_error("v: vector[octet] = [1]\nv[0] = 256\n", "OverflowError");
+    compile_error("v: vector[whole] = [1]\nv[0] = \"x\"\n", "expected whole, got text");
+    compile_error("v: vector[text] = [\"a\"]\nn: whole = v[0]\n", "expected whole, got text");
+    compile_error("v: vector[whole] = []\nv: vector[text] = []\n", "conflicting type annotation");
+    compile_error("v: vector[dynamic] = []\n", "concrete element type");
+    compile_error("v: list[whole] = []\n", "expected vector[T]");
+    compile_error("v: vector[] = []\n", "SyntaxError");
+    compile_error("v: vector[whole, real] = []\n", "SyntaxError");
+    runtime_error("func f():\n    give \"x\"\nv: vector[whole] = [1, f()]\n",
+                  "vector element 1: expected whole, got text");
+    runtime_error("func f(a: vector[whole]):\n    give a\nv: vector[text] = []\nf(v[:])\n",
+                  "expected vector[whole], got vector[text]");
+    runtime_error("func f(a: vector[whole]):\n    give a\nf([1])\n", "got list");
+    runtime_error("v: vector[whole] = []\nshow(v[0])\n", "IndexError");
+    runtime_error("v: vector[whole] = [1]\nv[1] = 2\n", "IndexError");
+    runtime_error("v: vector[whole] = [1]\nshow({v: 2})\n", "unhashable");
+}
+
 int main(void)
 {
     builtins();
     collections();
+    collection_methods();
+    vectors();
     example("", "");
     example("x = 10 + 20\nshow(x)\nseal limit = 40\nx = limit - x\nshow(x)\n", "30\n10\n");
     example("show(2 + 3 * 4, (2 + 3) * 4, 2 ** 3 ** 2, -7 // 3, -7 % 3, 7 / 2)\n",

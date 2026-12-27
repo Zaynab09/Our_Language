@@ -92,7 +92,7 @@ static bool run(const TestFunction *functions)
             break;
         }
         case PAUSE: pause_and_move(); break;
-        default: assert(!"unknown test opcode");
+        default: assert(0 && "unknown test opcode");
         }
     }
     return true;

@@ -1,15 +1,15 @@
 # Async Rescue через основной CLI
 
-Из корня репозитория в Bash с GNU timeout выполните
+Из корня репозитория запустите тесты в Bash. Нужен `timeout`, `gtimeout` или Perl для системного таймера.
 
 ```bash
 bash prototypes/async/rescue_e2e/run.sh ./build/zyron
 ```
 
-В Git Bash на Windows укажите ./build/zyron.exe. Нужна сборка с поддержкой
-async, await, trigger, attempt, rescue и ensure. До её появления этот набор
-запускается отдельно от обязательных проверок. Каждый файл выполняется через
-команду run в отдельном процессе. Лимит на программу составляет 10 секунд.
+В Git Bash на Windows укажите `./build/zyron.exe`. В общей сборке Linux и
+macOS CTest запускает оба набора как `async.rescue_programs` и
+`async.cancellation`. В первом наборе на один вызов `run`, `compile` или
+`exec` отводится 10 секунд, во втором — 15 секунд.
 
 Проверяем обычный выход, перехват после паузы, два ожидания одной ошибки,
 передачу исходной ошибки после await в ensure, замену ошибки внутри ensure,
@@ -24,7 +24,7 @@ async, await, trigger, attempt, rescue и ensure. До её появления �
 добавление имени исходника в строке await в стеке модуля. Идентичность объекта
 ошибки проверяется отдельно на уровне C.
 
-Для проверки правил cancel выполните из корня feature/async
+Для отдельной проверки правил `cancel` выполните из корня репозитория
 `bash prototypes/async/rescue_e2e/check-cancel.sh /path/to/zyron`.
 Сценарий recover.zy взят из tests/execution/programs/async_cancel_rescue.zy
 в ef50a07. Проверяем отмену до старта, во время ожидания и после завершения,

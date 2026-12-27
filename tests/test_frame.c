@@ -56,7 +56,7 @@ static ZyCallStatus run(const TestFunction *functions, int callee,
             stack[top++] = value;
             break;
         }
-        default: assert(!"unknown test opcode");
+        default: assert(0 && "unknown test opcode");
         }
     }
     if (status == ZY_CALL_OK) {

@@ -52,6 +52,12 @@ static bool valid_operand(const ZyBytecode *module, size_t index, ZyInstruction 
         return arg < ZY_BUILTIN_COUNT;
     case ZY_BC_CHECK_TYPE:
         return arg <= ZY_TYPE_TASK;
+    case ZY_BC_CHECK_VECTOR:
+        return arg > ZY_TYPE_DYNAMIC && arg <= ZY_TYPE_TASK;
+    case ZY_BC_BUILD_VECTOR:
+        return zy_vector_element(ins.argument) > ZY_TYPE_DYNAMIC &&
+               zy_vector_element(ins.argument) <= ZY_TYPE_TASK &&
+               zy_vector_count(ins.argument) <= ZY_EXEC_MAX_SLOTS - 1 - locals;
     case ZY_BC_LOAD:
     case ZY_BC_STORE:
         return arg < locals;
@@ -213,6 +219,7 @@ static bool flow(ZyChunk *chunk, uint32_t *depths, Path *pending, ZyExecError *e
                 ins.op == ZY_BC_BUILD_TUPLE || ins.op == ZY_BC_BUILD_SET)
                 pops += ins.argument;
             if (ins.op == ZY_BC_BUILD_MAP) pops += 2u * ins.argument;
+            if (ins.op == ZY_BC_BUILD_VECTOR) pops += zy_vector_count(ins.argument);
             if (ins.op == ZY_BC_BUILD_CLASS) pops += zy_class_operands(ins.argument);
             if (depth < pops) return invalid(chunk, ip, error, "stack underflow");
             if (ins.op == ZY_BC_TRIGGER) break;

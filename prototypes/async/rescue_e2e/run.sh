@@ -3,30 +3,30 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${1:-./build/zyron}
 command -v "$bin" >/dev/null || { echo "Missing interpreter: $bin" >&2; exit 2; }
-command -v timeout >/dev/null || { echo 'GNU timeout required' >&2; exit 2; }
+source "$here/timeout.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 failed=0
 check() {
     local name=$1 expected=$2 error=${3:-} status=0
     cp "$here/$name.zy" "$tmp/$name.zy"
-    timeout -k 2 10 "$bin" run "$tmp/$name.zy" </dev/null >"$tmp/out" 2>"$tmp/err" || status=$?
+    zyron_run_limited 10 "$bin" run "$tmp/$name.zy" </dev/null >"$tmp/out" 2>"$tmp/err" || status=$?
     local rc=0
-    if ! timeout -k 2 10 "$bin" compile "$tmp/$name.zy" -o "$tmp/$name.zybc"; then
+    if ! zyron_run_limited 10 "$bin" compile "$tmp/$name.zy" -o "$tmp/$name.zybc"; then
         echo "FAIL $name compile" >&2
         failed=$((failed+1))
         return
     fi
     rm "$tmp/$name.zy"
-    timeout -k 2 10 "$bin" exec "$tmp/$name.zybc" </dev/null >"$tmp/bout" 2>"$tmp/berr" || rc=$?
+    zyron_run_limited 10 "$bin" exec "$tmp/$name.zybc" </dev/null >"$tmp/bout" 2>"$tmp/berr" || rc=$?
     # exec includes the saved source name in module-level await frames.
-    sed -i "s/^  at await in <module> $name[.]zy (/  at await in <module> (/" "$tmp/berr"
+    sed -i.bak "s/^  at await in <module> $name[.]zy (/  at await in <module> (/" "$tmp/berr"
     if [[ $status != "$rc" ]] || ! diff -u "$tmp/out" "$tmp/bout" || ! diff -u "$tmp/err" "$tmp/berr"; then
         echo "FAIL $name bytecode mismatch" >&2
         failed=$((failed+1))
         return
     fi
-    sed -i 's/\r$//' "$tmp/out" "$tmp/err"
+    sed -i.bak $'s/\r$//' "$tmp/out" "$tmp/err"
     if diff -u <(printf '%s\n' "$expected") "$tmp/out" &&
        { if [[ -n $error ]]; then
              (( status == 1 )) && [[ $(head -n 1 "$tmp/err") == "$error" ]]

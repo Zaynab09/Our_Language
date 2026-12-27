@@ -63,11 +63,16 @@ bool zy_vm_load_builtin(VM *vm, ZyBuiltin id);
 ZyBuiltin zy_vm_builtin(const VM *vm, ZyValue value);
 bool zy_vm_call_builtin(VM *vm, ZyBuiltin id, size_t argc);
 bool zy_vm_value_error(VM *vm, ZyValueStatus status);
-bool zy_vm_length(VM *vm, ZyValue value, uint64_t *out);
+bool zy_vm_length(VM *vm, ZyValue receiver, ZyValue *out);
 bool zy_vm_raise(VM *vm, const ZyError *diagnostic);
 bool zy_vm_reserve(VM *vm, size_t need);
 bool zy_vm_stream(VM *vm, const ZyChunk *chunk, size_t argc);
-bool zy_vm_collection(VM *vm, ZyOpcode op, size_t argument);
+bool zy_vm_collection(VM *vm, ZyOpcode op, uint32_t argument);
+typedef struct ZyCollectionMethod ZyCollectionMethod;
+bool zy_vm_bind_collection(VM *vm, ZyOpcode op, size_t slot, const char *name);
+const ZyCollectionMethod *zy_vm_collection_method(const ZyClosure *closure);
+bool zy_vm_call_collection(VM *vm, const ZyCollectionMethod *method,
+                           const ZyClosure *closure, size_t argc);
 bool zy_vm_set(VM *vm, size_t argc);
 bool zy_vm_advance(VM *vm, ZyValue *item, bool *done);
 bool zy_vm_iteration(VM *vm, ZyOpcode op, size_t argument);

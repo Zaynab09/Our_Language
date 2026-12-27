@@ -27,7 +27,8 @@ typedef enum {
     ZY_SEMANTIC_UNKNOWN_TYPE,      /* x: wholee */
     ZY_SEMANTIC_TYPE_CONFLICT,     /* x: text after x: whole in the same scope */
     ZY_SEMANTIC_TYPE_MISMATCH,     /* see expected and found */
-    ZY_SEMANTIC_OCTET_RANGE        /* a literal outside 0..255 */
+    ZY_SEMANTIC_OCTET_RANGE,       /* a literal outside 0..255 */
+    ZY_SEMANTIC_TYPE_ARGUMENT      /* only vector accepts a concrete element type */
 } ZySemanticStatus;
 
 typedef struct {
@@ -75,6 +76,14 @@ ZySemanticStatus zy_semantic_analyze(ZySemantic *result,
 
 /* For the compiler: where a name used or assigned in this scope lives. */
 ZyNameRef zy_semantic_resolve(ZySemantic *semantic, ZyScope *scope, ZySourceSpan name);
+
+/* Resolve a validated annotation, including fields that have no local slot. */
+ZySemanticStatus zy_semantic_annotation(ZySemantic *semantic, ZySourceSpan name,
+                                        ZySourceSpan element, ZyType *type, ZyType *item);
+
+/* Element type of a known vector binding, DYNAMIC for other receivers. */
+ZyType zy_semantic_element_type(ZySemantic *semantic, const ZyScope *scope,
+                                const ZyAstNode *receiver);
 
 /* The entry of a FUNC or MODULE node, or NULL. */
 const ZySemanticFunction *zy_semantic_function(const ZySemantic *semantic,

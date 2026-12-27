@@ -81,3 +81,6 @@ ZY_OP(BUILD_SET,     0x5c, 4, 0, 1)
 /* BUILD_MAP counts pairs. SLICE consumes object, start, stop and step. */
 ZY_OP(BUILD_MAP,     0x5d, 4, 0, 1)
 ZY_OP(SLICE,         0x5e, 0, 4, 1)
+/* Low byte: element ZyType. BUILD_VECTOR consumes the upper 24 bits' count. */
+ZY_OP(BUILD_VECTOR,  0x5f, 4, 0, 1)
+ZY_OP(CHECK_VECTOR,  0x60, 4, 1, 1)

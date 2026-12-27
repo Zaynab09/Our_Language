@@ -57,7 +57,7 @@ ZyType zy_value_type(ZyValue value)
     case ZY_OBJ_TASK: return ZY_TYPE_TASK;
     case ZY_OBJ_CELL: break;
     }
-    assert(!"a cell is not a program value");
+    assert(0 && "a cell is not a program value");
     return ZY_TYPE_DYNAMIC;
 }
 

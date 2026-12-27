@@ -15,7 +15,7 @@ ZYRON — учебный язык с блоками по отступам и Gra
 | Статус | Состояние в этой ветке |
 | --- | --- |
 | **Implemented** | Из `.zy` и `.zybc` работают ввод, коллекции и срезы, аннотации типов, замыкания, генераторы, объекты и методы, метаклассы, импорт функций и `async/await`. |
-| **In Progress** | Экранирование в `text` и `rune` пока разбирает компилятор. |
+| **На согласовании** | Синтаксис `vector[T]` и поведение методов коллекций из [раздела 9](docs/LANGUAGE_SPEC.md#9-коллекции). Примеры уже запускаются в этой ветке. |
 | **Planned** | Асинхронный ввод-вывод. Обычный `input()` читает строку синхронно. |
 
 Для [интерактивного примера](examples/execution/demo.zy) соберите VM из корня проекта. Введите имя `Ali` и число `5` на отдельных строках. Программа создаст объект `User`, вызовет `math_utils.square(5)` из [соседнего файла](examples/execution/math_utils.zy) и выведет коллекции и срез `[5, 25]`.
@@ -253,16 +253,23 @@ build/zyron exec build/functions.zybc
 
 Первый запуск выводит `30` и `10`, второй — `30` и `120`. [Описание исполнения](docs/EXECUTION.md) содержит формат файла, ограничения и пример импорта.
 
-Для отдельной проверки аллокатора, арены AST, кучи и Mark-and-Sweep запустите из корня проекта в Bash с GCC команду `bash tests/memory/run.sh`. [Описание API и проверки памяти](docs/MEMORY.md) включает режимы аудита и санитайзеров. Для совместной проверки Memory с другими модулями в Debug и Release запустите `bash tests/memory/integration.sh cmake` после `git fetch origin`. Скрипт использует CMake из [PR #5](https://github.com/Zaynab09/Our_Language/pull/5) во временном каталоге.
-
-Сценарии с AST, Value, замыканиями, кадрами, коллекциями, итератором, генератором и планировщиком запускает `bash tests/memory/integration.sh`. Нужны GCC, tar и GNU ld с поддержкой `--wrap`. Перед первым запуском выполните `git fetch origin`. Скрипт извлекает [фиксированные версии прототипов](docs/MEMORY.md#совместные-проверки) во временный каталог. Рабочая ветка сохраняется.
-
-После добавления конфигурации CMake и тестов CTest ожидается следующий порядок команд из корня репозитория:
+[Пример вектора](examples/execution/vector.zy) печатает `85` в обоих режимах. [Методы коллекций](examples/execution/collection_methods.zy) показывают все 13 операций с `list`, `map` и `set`.
 
 ```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
+build/zyron run examples/execution/vector.zy
+build/zyron compile examples/execution/vector.zy -o build/vector.zybc
+build/zyron exec build/vector.zybc
+build/zyron run examples/execution/collection_methods.zy
+```
+
+Для [проверок памяти](docs/MEMORY.md#совместные-проверки) в Linux с GCC и GNU ld выполните `bash tests/memory/run.sh` и `bash tests/memory/integration.sh`. Режим `bash tests/memory/integration.sh cmake` дополнительно проверяет отмену задач в Debug и Release. Все три команды используют исходники из рабочего дерева.
+
+Общая [сборка CMake](docs/BUILD.md) работает из архива текущей ревизии. Для полной проверки Debug и Release в Linux с GCC и GNU ld выполните `cmake -DSTRICT=ON -P cmake/check.cmake`. Отдельную конфигурацию на Linux и macOS можно проверить так
+
+```sh
+cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/cmake --parallel 4
+ctest --test-dir build/cmake --output-on-failure
 ```
 
 При проверке реализации сопоставляйте результат с наблюдаемым поведением. Например, для арифметики ожидается вывод `30`, для `stop` вне цикла — семантическая ошибка, для повреждённого файла `.zybc` — отказ до исполнения.

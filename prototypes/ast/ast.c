@@ -38,8 +38,10 @@ static bool zy_child(const ZyAstArena *arena, ZySourceSpan parent,
     }
     ZyAstKind kind = child->spec.kind;
     if (kind == ZY_AST_NAME && !zy_span_absent(child->spec.as.name.type_name)) {
+        ZySourceSpan element = child->spec.as.name.element_type;
         return role == ZY_CHILD_PARAM &&
-               zy_token_span(parent, child->spec.as.name.type_name);
+               zy_token_span(parent, child->spec.as.name.type_name) &&
+               (zy_span_absent(element) || zy_token_span(parent, element));
     }
     switch (role) {
     case ZY_CHILD_EXPR:
@@ -73,11 +75,14 @@ static bool zy_valid_assignment(const ZyAstArena *arena, const ZyAstSpec *spec)
 {
     const ZyAstNode *target = spec->as.assign.target, *value = spec->as.assign.value;
     ZySourceSpan span = spec->span, type = spec->as.assign.type_name;
-    ZySourceSpan op = spec->as.assign.compound_op;
+    ZySourceSpan op = spec->as.assign.compound_op, element = spec->as.assign.element_type;
     if (!zy_child(arena, span, target, ZY_CHILD_TARGET) ||
         !zy_child(arena, span, value, ZY_CHILD_EXPR)) {
         return false;
     }
+    if (!zy_span_absent(element) &&
+        (zy_span_absent(type) || !zy_token_span(span, element) || type.end >= element.begin ||
+         element.end >= value->spec.span.begin)) return false;
     if (target->spec.kind == ZY_AST_NAME) {
         return zy_span_absent(op) &&
                (zy_span_absent(type) ||
@@ -124,6 +129,10 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
     switch (spec->kind) {
     case ZY_AST_NAME: {
         ZySourceSpan type = spec->as.name.type_name;
+        ZySourceSpan element = spec->as.name.element_type;
+        if (!zy_span_absent(element) &&
+            (zy_span_absent(type) || element.file_id != span.file_id ||
+             type.end >= element.begin || element.begin >= element.end)) return false;
         return zy_span_absent(type) || (type.file_id == span.file_id &&
                                        span.end < type.begin && type.begin < type.end);
     }
@@ -265,13 +274,16 @@ static bool zy_validate(const ZyAstArena *arena, ZyAstSpec *spec, ZyAstList **li
         if (role == ZY_CHILD_PARAM) {
             /* A type ends before the next parameter or the function body. */
             const ZyAstSpec *param = &children->items[i]->spec;
-            ZySourceSpan type = param->as.name.type_name;
+            ZySourceSpan type = param->as.name.element_type.end
+                ? param->as.name.element_type : param->as.name.type_name;
             if (!zy_span_absent(type) && (param->span.begin <= spec->as.func.name.end ||
                                           type.end >= spec->as.func.body->spec.span.begin)) {
                 return false;
             }
-            if (i && children->items[i - 1]->spec.as.name.type_name.end > param->span.begin) {
-                return false;
+            if (i) {
+                const ZyAstSpec *previous = &children->items[i - 1]->spec;
+                if (previous->as.name.type_name.end > param->span.begin ||
+                    previous->as.name.element_type.end > param->span.begin) return false;
             }
         }
     }

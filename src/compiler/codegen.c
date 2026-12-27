@@ -2,6 +2,7 @@
 #include "zyron/collection.h"
 #include "zyron/semantic.h"
 #include "collections/table.h"
+#include "lexer/literal.h"
 #include "source_position.h"
 
 #include <errno.h>
@@ -24,6 +25,7 @@ typedef struct {
 
 typedef struct {
     ZySemantic *semantic;
+    ZySource source;
     ZyBytecode *module;
     ZyMap *indices;
     ZyExecError *error;
@@ -97,57 +99,36 @@ static bool make_text(Compiler *c, size_t offset, const char *bytes, size_t n, Z
     return true;
 }
 
-/* The lexer normally checks the length. The AST entry point can also
- * supply literals directly, so reject malformed and overlong sequences. */
-static bool single_rune(const unsigned char *s, size_t n, uint32_t *out)
-{
-    uint32_t value;
-    if (n == 1 && s[0] < 0x80) value = s[0];
-    else if (n == 2 && (s[0] & 0xe0) == 0xc0) value = s[0] & 0x1fu;
-    else if (n == 3 && (s[0] & 0xf0) == 0xe0) value = s[0] & 0x0fu;
-    else if (n == 4 && (s[0] & 0xf8) == 0xf0) value = s[0] & 0x07u;
-    else return false;
-    for (size_t i = 1; i < n; ++i) {
-        if ((s[i] & 0xc0) != 0x80) return false;
-        value = (value << 6) | (s[i] & 0x3fu);
-    }
-    static const uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
-    if (value < minimum[n] || !zy_exec_valid_rune(value)) return false;
-    *out = value;
-    return true;
-}
-
-/* Keep one escape path for text and rune until the lexer exposes its decoder. */
+/* The semantic scratch buffer holds a full source length. A decoded
+ * literal is never longer than its spelling and may contain zero bytes. */
 static bool quoted_value(Compiler *c, ZySourceSpan span, ZyValue *out)
 {
-    const char *source = c->semantic->source;
-    char quote = source[span.begin];
-    if (span.end - span.begin < 2 || source[span.end - 1] != quote)
-        return zy_exec_error(c->error, span.begin, "CompileError: invalid quoted literal");
-    char *buffer = c->semantic->name;
-    size_t n = 0;
-    for (size_t i = span.begin + 1; i < span.end - 1; i++) {
-        char ch = source[i];
-        if (ch == '\\') {
-            if (++i == span.end - 1)
-                return zy_exec_error(c->error, i, "CompileError: incomplete escape");
-            switch (source[i]) {
-            case 'n': ch = '\n'; break;
-            case 't': ch = '\t'; break;
-            case 'r': ch = '\r'; break;
-            case '0': ch = '\0'; break;
-            case '"': case '\\': case '\'': ch = source[i]; break;
-            default: return zy_exec_error(c->error, i, "CompileError: unknown escape");
-            }
+    ZySourceSpan bad = {0};
+    ZyLiteralStatus status;
+    if (c->source.bytes[span.begin] == '"') {
+        size_t length;
+        char *buffer = c->semantic->name;
+        status = zy_literal_text(c->source, span, buffer, &length, &bad);
+        if (status == ZY_LITERAL_OK) return make_text(c, span.begin, buffer, length, out);
+    } else {
+        uint32_t code;
+        status = zy_literal_rune(c->source, span, &code, &bad);
+        if (status == ZY_LITERAL_OK) {
+            *out = zy_rune(code);
+            return true;
         }
-        buffer[n++] = ch;
     }
-    if (quote == '"') return make_text(c, span.begin, buffer, n, out);
-    uint32_t rune;
-    if (!single_rune((const unsigned char *)buffer, n, &rune))
-        return zy_exec_error(c->error, span.begin, "CompileError: invalid rune literal");
-    *out = zy_rune(rune);
-    return true;
+    if (status == ZY_LITERAL_BAD_ESCAPE) {
+        /* Point at the offending character as in existing CLI diagnostics. */
+        if (bad.end - bad.begin == 1)
+            return zy_exec_error(c->error, bad.begin, "CompileError: incomplete escape");
+        return zy_exec_error(c->error, bad.begin + 1, "CompileError: unknown escape");
+    }
+    if (status == ZY_LITERAL_BAD_UTF8)
+        return zy_exec_error(c->error, bad.begin, "CompileError: invalid UTF-8 in literal");
+    if (status == ZY_LITERAL_BAD_RUNE)
+        return zy_exec_error(c->error, bad.begin, "CompileError: invalid rune literal");
+    return zy_exec_error(c->error, span.begin, "CompileError: invalid quoted literal");
 }
 
 static bool read_literal(Compiler *c, ZySourceSpan span, ZyValue *out)
@@ -219,16 +200,6 @@ static bool slot_type(Compiler *c, size_t slot, ZyType *type)
                          "CompileError: invalid type for %.80s", symbol->name);
 }
 
-static bool check_type(Compiler *c, ZyType type)
-{
-    return type == ZY_TYPE_DYNAMIC || emit(c, ZY_BC_CHECK_TYPE, (size_t)type);
-}
-
-static bool store_slot(Compiler *c, size_t slot, ZyType type)
-{
-    return check_type(c, type) && emit(c, ZY_BC_STORE, slot);
-}
-
 /* The positive magnitude of INT64_MIN does not fit in a whole. */
 static bool is_min_whole(Compiler *c, const ZyAstSpec *unary)
 {
@@ -270,6 +241,30 @@ static bool assigned_value(Compiler *c, ZyType type, const ZyAstNode *rhs)
     return constant(c, ZY_BC_LOAD_CONST, converted);
 }
 
+/* A vector literal has an element type even when it is empty. Converting
+ * known literals here keeps octet range checks identical to scalar slots.
+ * BUILD_VECTOR checks computed elements before publishing the container. */
+static bool binding_value(Compiler *c, ZyType type, ZyType item, const ZyAstNode *rhs)
+{
+    if (item != ZY_TYPE_DYNAMIC && rhs && zy_ast_view(rhs)->kind == ZY_AST_LIST) {
+        ZyAstList values = zy_ast_view(rhs)->as.children;
+        if (values.count >= ZY_EXEC_MAX_SLOTS)
+            return zy_exec_error(c->error, zy_ast_view(rhs)->span.begin, "CompileError: vector too large");
+        for (size_t i = 0; i < values.count; i++)
+            if (!assigned_value(c, item, values.items[i])) return false;
+        return emit(c, ZY_BC_BUILD_VECTOR, (values.count << ZY_VECTOR_SHIFT) | (size_t)item);
+    }
+    if (rhs && !assigned_value(c, type, rhs)) return false;
+    if (item != ZY_TYPE_DYNAMIC) return emit(c, ZY_BC_CHECK_VECTOR, (size_t)item);
+    return type == ZY_TYPE_DYNAMIC || emit(c, ZY_BC_CHECK_TYPE, (size_t)type);
+}
+
+static bool store_slot(Compiler *c, size_t slot, ZyType type, const ZyAstNode *rhs)
+{
+    return binding_value(c, type, c->function->scope->symbols[slot].element_type, rhs) &&
+           emit(c, ZY_BC_STORE, slot);
+}
+
 /* Function declarations and imports have already pushed their value.
  * For assignments, convert a literal before interning it. In particular,
  * whole -> octet is only legal for a literal, never for a computed value. */
@@ -282,8 +277,7 @@ static bool store_name(Compiler *c, ZySourceSpan span, const ZyAstNode *rhs)
     size_t slot = (size_t)ref.index;
     ZyType type;
     if (!slot_type(c, slot, &type)) return false;
-    if (rhs && !assigned_value(c, type, rhs)) return false;
-    return store_slot(c, slot, type);
+    return store_slot(c, slot, type, rhs);
 }
 
 static bool operation(Compiler *c, ZySourceSpan span, unsigned operands)
@@ -420,7 +414,10 @@ static bool assignment(Compiler *c, const ZyAstSpec *spec)
         } else if (!emit(c, ZY_BC_DUP, 0) ||
                    !name_operand(c, ZY_BC_GET_ATTR, target->as.member.name)) return false;
     }
-    if (!generate(c, spec->as.assign.value)) return false;
+    ZyType item = index && !op.end
+        ? zy_semantic_element_type(c->semantic, c->function->scope, target->as.index.object)
+        : ZY_TYPE_DYNAMIC;
+    if (!assigned_value(c, item, spec->as.assign.value)) return false;
     if (op.end) {
         op.end--; /* the final '=' belongs to the assignment */
         if (!operation(c, op, 2)) return false;
@@ -509,13 +506,12 @@ static bool blueprint(Compiler *c, const ZyAstSpec *spec)
             /* A field belongs to the class namespace, not the enclosing
              * function's symbol table. Check it before invoking the factory. */
             ZySourceSpan annotation = member->as.assign.type_name;
-            ZyType type = ZY_TYPE_DYNAMIC;
-            if (annotation.end &&
-                !zy_type_from_name(c->semantic->source + annotation.begin,
-                                   annotation.end - annotation.begin, &type))
+            ZyType type, item;
+            if (zy_semantic_annotation(c->semantic, annotation, member->as.assign.element_type,
+                                       &type, &item) != ZY_SEMANTIC_OK)
                 return zy_exec_error(c->error, annotation.begin, "TypeError: unknown field type");
             if (!name_operand(c, ZY_BC_LOAD_CONST, field->span) ||
-                !assigned_value(c, type, member->as.assign.value) || !check_type(c, type))
+                !binding_value(c, type, item, member->as.assign.value))
                 return false;
         } else {
             return zy_exec_error(c->error, member->span.begin,
@@ -725,7 +721,7 @@ static bool compile_chunk(Compiler *c, size_t index)
         ZyType type;
         if (!slot_type(c, slot, &type)) return false;
         if (type != ZY_TYPE_DYNAMIC &&
-            (!emit(c, ZY_BC_LOAD, slot) || !store_slot(c, slot, type))) return false;
+            (!emit(c, ZY_BC_LOAD, slot) || !store_slot(c, slot, type, NULL))) return false;
     }
     if (!generate(c, spec->as.func.body)) return false;
     ZyAstList body = zy_ast_view(spec->as.func.body)->as.children;
@@ -776,6 +772,8 @@ static const char *semantic_error(ZySemanticStatus status)
     case ZY_SEMANTIC_METHOD_THIS: return "SyntaxError: expected this parameter";
     case ZY_SEMANTIC_LEAVES_ENSURE: return "SyntaxError: cannot leave ensure";
     case ZY_SEMANTIC_OCTET_RANGE: return "OverflowError: octet literal out of range (0..255)";
+    case ZY_SEMANTIC_TYPE_ARGUMENT:
+        return "TypeError: expected vector[T] with a concrete element type";
     default: return "CompileError: invalid AST or source";
     }
 }
@@ -813,6 +811,7 @@ ZyBytecode *zy_compile_typed_ast(const ZyAstNode *root, const char *source, size
     } else if (zy_map_new(key, sizeof(uint32_t), &c.indices) != ZY_COLL_OK) {
         zy_exec_error(error, 0, "MemoryError: constant index");
     } else {
+        c.source = (ZySource){source, length, zy_ast_view(root)->span.file_id};
         c.module = zy_bytecode_new(semantic.count, error);
         bool ok = c.module != NULL;
         for (size_t i = 0; ok && i < semantic.count; i++) ok = compile_chunk(&c, i);

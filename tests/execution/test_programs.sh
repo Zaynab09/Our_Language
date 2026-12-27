@@ -82,6 +82,23 @@ program "$examples/types.zy" '5.0 15.0 255\nexpected a whole number\n'
 program "$examples/vector.zy" '85\n'
 grep -Fq 'vector[whole], count=3' "$tmp/vector.asm"
 grep -Fq 'GET_INDEX' "$tmp/vector.asm"
+
+# Exercise the published example itself, including the empty vector.
+mkdir "$tmp/spec"
+awk '
+    { sub(/\r$/, "") }
+    /^## / { section = ($0 ~ /^## 9[.] /) }
+    section && /^```zyron$/ { code = 1; next }
+    code && /^```$/ { closed = 1; exit }
+    code { print }
+    END { if (!closed) exit 1 }
+' "$here/../../docs/LANGUAGE_SPEC.md" > "$tmp/spec/section9.zy" || {
+    echo 'Missing ZYRON example in LANGUAGE_SPEC.md section 9' >&2
+    exit 1
+}
+program "$tmp/spec/section9.zy" '10\n200\nAli\n85\nlist vector 0\n'
+grep -Fq 'vector[whole], count=0' "$tmp/section9.asm"
+
 program "$examples/collection_methods.zy" '[85, 100] 2\n85 true\nnil 0\ntrue 1\nfalse 0\n'
 grep -Fq 'GET_ATTR' "$tmp/collection_methods.asm"
 grep -Fq 'CALL' "$tmp/collection_methods.asm"

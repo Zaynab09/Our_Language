@@ -4,6 +4,7 @@
 #include "collections/sequence.h"
 #include "collections/table.h"
 #include "memory/gc.h"
+#include "zyron/type.h"
 
 /* Create an empty list with Value's shared callbacks and GC tracing.
  * Failure leaves no container behind. Root the result before the next GC. */
@@ -20,6 +21,10 @@ ZyGcObject *zy_gc_value_list_new(ZyHeap *heap);
 ZyGcObject *zy_gc_adopt_list(ZyHeap *heap, ZyList *list, ZyTrace item);
 ZyGcObject *zy_gc_adopt_tuple(ZyHeap *heap, ZyTuple *tuple, ZyTrace item);
 ZyGcObject *zy_gc_adopt_vector(ZyHeap *heap, ZyVector *vector, ZyTrace item);
+/* The VM keeps T on the owner of vector[T], including for empty vectors
+ * and aliases. Generic C vectors have no annotation (ZY_TYPE_DYNAMIC). */
+ZyGcObject *zy_gc_adopt_typed_vector(ZyHeap *heap, ZyVector *vector, ZyTrace item, ZyType type);
+ZyType zy_gc_vector_type(ZyGcObject *handle);
 ZyGcObject *zy_gc_adopt_set(ZyHeap *heap, ZySet *set, ZyTrace item);
 ZyGcObject *zy_gc_adopt_map(ZyHeap *heap, ZyMap *map, ZyTrace key, ZyTrace value);
 

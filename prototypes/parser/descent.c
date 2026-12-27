@@ -98,8 +98,8 @@ static Node *attempt(Parser *p, ZyAstSpec spec, unsigned depth)
     return zy_parser_make(p, spec);
 }
 
-/* Optional ": type" after a name. The analyzer resolves the spelling. */
-static bool annotation(Parser *p, ZySourceSpan *type_name)
+/* Parse one optional type argument. Semantic analysis resolves both names. */
+static bool annotation(Parser *p, ZySourceSpan *type_name, ZySourceSpan *element_type)
 {
     if (peek(p).code != ZY_D_COLON) return true;
     zy_parser_advance(p);
@@ -109,7 +109,14 @@ static bool annotation(Parser *p, ZySourceSpan *type_name)
         return false;
     }
     *type_name = zy_parser_advance(p).span;
-    return true;
+    if (peek(p).code != ZY_D_LBRACKET) return true;
+    zy_parser_advance(p);
+    if (peek(p).kind != ZY_T_NAME && peek(p).code != ZY_KW_NIL) {
+        zy_parser_fail(p, "expected element type");
+        return false;
+    }
+    *element_type = zy_parser_advance(p).span;
+    return zy_parser_expect(p, ZY_D_RBRACKET, "expected ] after element type");
 }
 
 static bool name_list(Parser *p, NodeList *names, bool params, Node **meta)
@@ -151,7 +158,8 @@ static bool name_list(Parser *p, NodeList *names, bool params, Node **meta)
                 return false;
             }
             ZyAstSpec name = {.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span};
-            if (params && !annotation(p, &name.as.name.type_name)) return false;
+            if (params && !annotation(p, &name.as.name.type_name, &name.as.name.element_type))
+                return false;
             if (!zy_parser_append(p, names, zy_parser_make(p, name))) return false;
             if (peek(p).code != ZY_D_COMMA) break;
             zy_parser_advance(p);
@@ -213,7 +221,8 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
     if (sealed) {
         if (peek(p).kind != ZY_T_NAME) return zy_parser_fail(p, "expected sealed name");
         spec.as.assign.target = zy_parser_make(p, (ZyAstSpec){.kind = ZY_AST_NAME, .span = zy_parser_advance(p).span});
-        if (!spec.as.assign.target || !annotation(p, &spec.as.assign.type_name) ||
+        if (!spec.as.assign.target ||
+            !annotation(p, &spec.as.assign.type_name, &spec.as.assign.element_type) ||
             !zy_parser_expect(p, ZY_OP_ASSIGN, "expected =")) return NULL;
         spec.as.assign.is_sealed = true;
     } else {
@@ -243,7 +252,7 @@ static Node *simple(Parser *p, ZyAstSpec spec, bool sealed)
                 }
             }
             if (annotated) {
-                if (!annotation(p, &spec.as.assign.type_name) ||
+                if (!annotation(p, &spec.as.assign.type_name, &spec.as.assign.element_type) ||
                     !zy_parser_expect(p, ZY_OP_ASSIGN, "expected =")) return NULL;
             } else {
                 zy_parser_advance(p);

@@ -64,6 +64,38 @@ static ZyGcObject *new_tuple(VM *vm, const ZyValue *items, size_t count)
     return object;
 }
 
+static ZyGcObject *new_vector(VM *vm, const ZyValue *items, size_t count, ZyType type)
+{
+    ZyVector *vector;
+    if (zy_vector_new(zy_value_item_type(), items, count, &vector) != ZY_COLL_OK) return NULL;
+    ZyGcObject *object = zy_gc_adopt_typed_vector(vm->state.heap, vector, zy_gc_trace_value, type);
+    if (!object) zy_vector_free(vector);
+    return object;
+}
+
+static bool vector_item(VM *vm, ZyType expected, ZyValue value, size_t index, ZyValue *out)
+{
+    ZyValueStatus status = zy_type_coerce(expected, value, out);
+    if (status == ZY_VAL_BAD_TYPE)
+        return zy_vm_error(vm, ZY_ERROR_TYPE, "vector element %zu: expected %s, got %s",
+                           index, zy_type_name(expected), zy_type_name(zy_value_type(value)));
+    return status == ZY_VAL_OK || zy_vm_value_error(vm, status);
+}
+
+/* Mutable vectors are invariant. Rebinding a vector must not change how
+ * an existing alias checks its writes, even if the vector is empty. */
+static bool check_vector(VM *vm, ZyType expected)
+{
+    ZyValue value = vm->state.stack[vm->state.top - 1];
+    if (zy_value_type(value) != ZY_TYPE_VECTOR)
+        return zy_vm_error(vm, ZY_ERROR_TYPE, "expected vector[%s], got %s",
+                           zy_type_name(expected), zy_type_name(zy_value_type(value)));
+    ZyType actual = zy_gc_vector_type(value.as.object);
+    return actual == expected ||
+           zy_vm_error(vm, ZY_ERROR_TYPE, "expected vector[%s], got vector[%s]",
+                       zy_type_name(expected), zy_type_name(actual));
+}
+
 static ZyGcObject *new_table(VM *vm, bool is_map)
 {
     if (is_map) {
@@ -80,8 +112,9 @@ static ZyGcObject *new_table(VM *vm, bool is_map)
     return object;
 }
 
-static bool build(VM *vm, ZyOpcode op, size_t count)
+static bool build(VM *vm, ZyOpcode op, uint32_t argument)
 {
+    size_t count = op == ZY_BC_BUILD_VECTOR ? zy_vector_count(argument) : argument;
     size_t base = vm->state.top - (op == ZY_BC_BUILD_MAP ? 2 * count : count);
     ZyValue *items = vm->state.stack + base;
     for (size_t i = base; i < vm->state.top; i++)
@@ -90,6 +123,11 @@ static bool build(VM *vm, ZyOpcode op, size_t count)
     ZyGcObject *object;
     if (op == ZY_BC_BUILD_TUPLE) {
         object = new_tuple(vm, items, count);
+    } else if (op == ZY_BC_BUILD_VECTOR) {
+        ZyType type = zy_vector_element(argument);
+        for (size_t i = 0; i < count; i++)
+            if (!vector_item(vm, type, items[i], i, &items[i])) return false;
+        object = new_vector(vm, items, count, type);
     } else {
         object = op == ZY_BC_BUILD_LIST ? zy_gc_value_list_new(vm->state.heap)
                                        : new_table(vm, op == ZY_BC_BUILD_MAP);
@@ -155,6 +193,13 @@ static bool get_text(VM *vm, const ZyText *text, uint64_t index, ZyValue *out)
     return status == ZY_VAL_OK || zy_vm_value_error(vm, status);
 }
 
+static ZyCollStatus sequence_get(ZyObjectKind kind, const void *data, size_t index, const void **out)
+{
+    if (kind == ZY_OBJ_LIST) return zy_list_get(data, index, out);
+    if (kind == ZY_OBJ_VECTOR) return zy_vector_get(data, index, out);
+    return zy_tuple_get(data, index, out);
+}
+
 static bool subscript(VM *vm, bool store)
 {
     size_t base = vm->state.top - (store ? 3u : 2u);
@@ -171,9 +216,10 @@ static bool subscript(VM *vm, bool store)
         if (store && !publishable(vm, args[1])) return false;
         status = store ? zy_map_set(map, &args[1], &args[2]) : zy_map_get(map, &args[1], &item);
     } else {
-        if (kind != ZY_OBJ_LIST && kind != ZY_OBJ_TUPLE && kind != ZY_OBJ_TEXT && kind != ZY_OBJ_SPAN)
+        if (kind != ZY_OBJ_LIST && kind != ZY_OBJ_TUPLE && kind != ZY_OBJ_VECTOR &&
+            kind != ZY_OBJ_TEXT && kind != ZY_OBJ_SPAN)
             return zy_vm_error(vm, ZY_ERROR_TYPE, "value does not support indexing");
-        if (store && kind != ZY_OBJ_LIST)
+        if (store && kind != ZY_OBJ_LIST && kind != ZY_OBJ_VECTOR)
             return zy_vm_error(vm, ZY_ERROR_TYPE, "%s is immutable", zy_type_name(zy_value_type(source)));
         if (args[1].tag != ZY_VALUE_WHOLE)
             return zy_vm_error(vm, ZY_ERROR_TYPE, "index must be whole");
@@ -189,9 +235,14 @@ static bool subscript(VM *vm, bool store)
         } else {
             if (index > SIZE_MAX) return collection_error(vm, ZY_COLL_INDEX);
             void *data = zy_gc_collection_data(source.as.object);
-            if (store) status = zy_list_set(data, (size_t)index, &args[2]);
-            else if (kind == ZY_OBJ_LIST) status = zy_list_get(data, (size_t)index, &item);
-            else status = zy_tuple_get(data, (size_t)index, &item);
+            if (!store) status = sequence_get(kind, data, (size_t)index, &item);
+            else if (kind == ZY_OBJ_VECTOR) {
+                if (index >= zy_vector_length(data)) return collection_error(vm, ZY_COLL_INDEX);
+                ZyValue converted;
+                if (!vector_item(vm, zy_gc_vector_type(source.as.object), args[2],
+                                 (size_t)index, &converted)) return false;
+                status = zy_vector_set(data, (size_t)index, &converted);
+            } else status = zy_list_set(data, (size_t)index, &args[2]);
         }
     }
     if (status != ZY_COLL_OK) return collection_error(vm, status);
@@ -237,12 +288,13 @@ static bool slice_text(VM *vm, const ZyText *text, int64_t length, ZyNumberSpan 
 
 static bool slice_sequence(VM *vm, ZyValue source, ZyNumberSpan indices, ZyValue *out)
 {
-    bool tuple = zy_object_kind(source) == ZY_OBJ_TUPLE;
+    ZyObjectKind kind = zy_object_kind(source);
+    bool fixed = kind == ZY_OBJ_TUPLE || kind == ZY_OBJ_VECTOR;
     void *data = zy_gc_collection_data(source.as.object);
     size_t count = (size_t)zy_span_length(indices);
     ZyValue *items = NULL;
     ZyGcObject *object = NULL;
-    if (tuple) {
+    if (fixed) {
         if (count) {
             items = malloc(count * sizeof *items);
             if (!items) return collection_error(vm, ZY_COLL_OOM);
@@ -255,10 +307,9 @@ static bool slice_sequence(VM *vm, ZyValue source, ZyNumberSpan indices, ZyValue
     int64_t index;
     while (zy_span_next(indices, &cursor, &index) == ZY_COLL_OK) {
         const void *item;
-        ZyCollStatus status = tuple ? zy_tuple_get(data, (size_t)index, &item)
-                                    : zy_list_get(data, (size_t)index, &item);
+        ZyCollStatus status = sequence_get(kind, data, (size_t)index, &item);
         if (status == ZY_COLL_OK) {
-            if (tuple) items[cursor - 1] = *(const ZyValue *)item;
+            if (fixed) items[cursor - 1] = *(const ZyValue *)item;
             else status = zy_list_append(zy_gc_collection_data(object), item);
         }
         if (status != ZY_COLL_OK) {
@@ -266,8 +317,9 @@ static bool slice_sequence(VM *vm, ZyValue source, ZyNumberSpan indices, ZyValue
             return collection_error(vm, status);
         }
     }
-    if (tuple) {
-        object = new_tuple(vm, items, count);
+    if (fixed) {
+        object = kind == ZY_OBJ_TUPLE ? new_tuple(vm, items, count)
+                      : new_vector(vm, items, count, zy_gc_vector_type(source.as.object));
         free(items);
         if (!object) return collection_error(vm, ZY_COLL_OOM);
     }
@@ -279,7 +331,8 @@ static bool slice(VM *vm)
 {
     ZyValue *args = vm->state.stack + vm->state.top - 4;
     ZyType type = zy_value_type(args[0]);
-    if (type != ZY_TYPE_TEXT && type != ZY_TYPE_LIST && type != ZY_TYPE_TUPLE)
+    if (type != ZY_TYPE_TEXT && type != ZY_TYPE_LIST && type != ZY_TYPE_TUPLE &&
+        type != ZY_TYPE_VECTOR)
         return zy_vm_error(vm, ZY_ERROR_TYPE, "cannot slice %s", zy_type_name(type));
     for (size_t i = 1; i <= 3; i++)
         if (args[i].tag != ZY_VALUE_NIL && args[i].tag != ZY_VALUE_WHOLE)
@@ -309,11 +362,14 @@ static bool within(VM *vm)
     case ZY_TYPE_LIST:
         status = zy_list_contains(zy_gc_collection_data(source.as.object), args, &found);
         break;
+    case ZY_TYPE_VECTOR:
     case ZY_TYPE_TUPLE: {
-        ZyTuple *tuple = zy_gc_collection_data(source.as.object);
+        void *data = zy_gc_collection_data(source.as.object);
+        bool vector = zy_object_kind(source) == ZY_OBJ_VECTOR;
         ZyCollCursor cursor = {0};
         const void *item;
-        while (zy_tuple_next(tuple, &cursor, &item) == ZY_COLL_OK) {
+        while ((vector ? zy_vector_next(data, &cursor, &item)
+                       : zy_tuple_next(data, &cursor, &item)) == ZY_COLL_OK) {
             status = zy_value_item_equal(item, args, NULL, &found);
             if (status != ZY_COLL_OK || found) break;
         }
@@ -353,11 +409,13 @@ static bool within(VM *vm)
     return true;
 }
 
-bool zy_vm_collection(VM *vm, ZyOpcode op, size_t argument)
+bool zy_vm_collection(VM *vm, ZyOpcode op, uint32_t argument)
 {
     switch (op) {
     case ZY_BC_BUILD_LIST: case ZY_BC_BUILD_TUPLE: case ZY_BC_BUILD_SET: case ZY_BC_BUILD_MAP:
+    case ZY_BC_BUILD_VECTOR:
         return build(vm, op, argument);
+    case ZY_BC_CHECK_VECTOR: return check_vector(vm, (ZyType)argument);
     case ZY_BC_GET_INDEX: case ZY_BC_SET_INDEX: return subscript(vm, op == ZY_BC_SET_INDEX);
     case ZY_BC_SLICE: return slice(vm);
     case ZY_BC_WITHIN: return within(vm);

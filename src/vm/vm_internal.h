@@ -67,7 +67,7 @@ bool zy_vm_length(VM *vm, ZyValue value, uint64_t *out);
 bool zy_vm_raise(VM *vm, const ZyError *diagnostic);
 bool zy_vm_reserve(VM *vm, size_t need);
 bool zy_vm_stream(VM *vm, const ZyChunk *chunk, size_t argc);
-bool zy_vm_collection(VM *vm, ZyOpcode op, size_t argument);
+bool zy_vm_collection(VM *vm, ZyOpcode op, uint32_t argument);
 bool zy_vm_set(VM *vm, size_t argc);
 bool zy_vm_advance(VM *vm, ZyValue *item, bool *done);
 bool zy_vm_iteration(VM *vm, ZyOpcode op, size_t argument);

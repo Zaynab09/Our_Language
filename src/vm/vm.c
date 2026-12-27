@@ -256,6 +256,8 @@ static bool execute(VM *vm, size_t first, ZyValueStep *step)
         }
         switch (ins.op) {
         case ZY_BC_BUILD_LIST:
+        case ZY_BC_BUILD_VECTOR:
+        case ZY_BC_CHECK_VECTOR:
         case ZY_BC_BUILD_TUPLE:
         case ZY_BC_BUILD_MAP:
         case ZY_BC_BUILD_SET:
@@ -263,7 +265,7 @@ static bool execute(VM *vm, size_t first, ZyValueStep *step)
         case ZY_BC_SET_INDEX:
         case ZY_BC_SLICE:
         case ZY_BC_WITHIN:
-            if (!zy_vm_collection(vm, ins.op, arg)) return false;
+            if (!zy_vm_collection(vm, ins.op, ins.argument)) return false;
             break;
         case ZY_BC_SPAN:
         case ZY_BC_ITER:

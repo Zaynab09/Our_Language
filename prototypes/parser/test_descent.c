@@ -276,12 +276,14 @@ static void annotations(void)
                           "z = nil\n"
                           "func f(a: text, b, c: nil):\n    d: list = [a]\n    give d\n"
                           "blueprint P:\n    age: octet = 7\n"
-                          "    func g(this, n: whole):\n        give n\n");
+                          "    func g(this, n: whole):\n        give n\n"
+                          "seal scores: vector[whole] = [90, 85, 100]\n"
+                          "func first(v: vector[text], i: whole):\n    give v[i]\n");
     ZyAstArena arena = {.limit = 512};
     ZyParseResult r = zy_parse_program(src, &arena);
     assert(r.root && !r.error);
     ZyAstList list = view(r.root, ZY_AST_MODULE)->as.children;
-    assert(list.count == 5);
+    assert(list.count == 7);
 
     const ZyAstSpec *x = view(list.items[0], ZY_AST_ASSIGN);
     check_span(x->span, 0, 16);
@@ -308,6 +310,17 @@ static void annotations(void)
                "octet");
     const ZyAstSpec *g = view(child(type->as.blueprint.body, 1), ZY_AST_FUNC);
     check_text(src, view(g->as.func.params.items[1], ZY_AST_NAME)->as.name.type_name, "whole");
+    assert(!x->as.assign.element_type.end && !a->as.name.element_type.end);
+    const ZyAstSpec *scores = view(list.items[5], ZY_AST_ASSIGN);
+    check_text(src, scores->as.assign.type_name, "vector");
+    check_text(src, scores->as.assign.element_type, "whole");
+    assert(scores->as.assign.is_sealed);
+    view(scores->as.assign.value, ZY_AST_LIST);
+    const ZyAstSpec *first = view(list.items[6], ZY_AST_FUNC);
+    const ZyAstSpec *v = view(first->as.func.params.items[0], ZY_AST_NAME);
+    check_text(src, v->span, "v");
+    check_text(src, v->as.name.type_name, "vector");
+    check_text(src, v->as.name.element_type, "text");
 
     size_t allocations = arena.used;
     test_reset(&arena);
@@ -336,6 +349,9 @@ static void errors(void)
         {"x = ", "expected operand", 4, 4}, {"f(1,)", "expected operand", 4, 5},
         {"x: = 1", "expected type name", 3, 4}, {"x: 5 = 1", "expected type name", 3, 4},
         {"x: whole", "expected =", 8, 8}, {"x: whole += 1", "expected =", 9, 11},
+        {"x: vector[] = []", "expected element type", 10, 11},
+        {"x: vector[whole, text] = []", "expected ] after element type", 15, 16},
+        {"x: vector[whole = []", "expected ] after element type", 16, 17},
         {"seal x: = 1", "expected type name", 8, 9}, {"seal x: whole", "expected =", 13, 13},
         {"a.b: whole = 1", "only a name can have a type", 3, 4},
         {"a[0]: whole = 1", "only a name can have a type", 4, 5},

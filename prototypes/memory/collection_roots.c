@@ -5,7 +5,10 @@
 typedef struct {
     ZyCollection collection; /* Value API prefix: ZyObject header, then container. */
     ZyTrace item; /* key for maps */
-    ZyTrace value;
+    union {
+        ZyTrace value; /* only maps have a second trace */
+        ZyType element_type; /* only vectors have a declared element type */
+    };
 } ZyManagedCollection;
 
 static ZyCollStatus zy_next_entry(const ZyManagedCollection *owner, ZyCollCursor *cursor,
@@ -37,7 +40,7 @@ static void zy_trace_collection(const void *data, ZyVisit visit, void *context) 
         if (owner->item) {
             owner->item(item, visit, context);
         }
-        if (owner->value) {
+        if (owner->collection.header.kind == ZY_OBJ_MAP && owner->value) {
             owner->value(value, visit, context);
         }
     }
@@ -98,7 +101,23 @@ ZyGcObject *zy_gc_adopt_tuple(ZyHeap *heap, ZyTuple *tuple, ZyTrace item) {
 }
 
 ZyGcObject *zy_gc_adopt_vector(ZyHeap *heap, ZyVector *vector, ZyTrace item) {
-    return zy_adopt(heap, ZY_OBJ_VECTOR, vector, item, NULL);
+    return zy_gc_adopt_typed_vector(heap, vector, item, ZY_TYPE_DYNAMIC);
+}
+
+ZyGcObject *zy_gc_adopt_typed_vector(ZyHeap *heap, ZyVector *vector, ZyTrace item, ZyType type) {
+    if ((unsigned)type > ZY_TYPE_TASK) return NULL;
+    ZyGcObject *handle = zy_adopt(heap, ZY_OBJ_VECTOR, vector, item, NULL);
+    if (handle) {
+        ZyManagedCollection *owner = zy_gc_data(handle);
+        owner->element_type = type;
+    }
+    return handle;
+}
+
+ZyType zy_gc_vector_type(ZyGcObject *handle) {
+    const ZyManagedCollection *owner = zy_gc_data(handle);
+    return owner && owner->collection.header.kind == ZY_OBJ_VECTOR
+        ? owner->element_type : ZY_TYPE_DYNAMIC;
 }
 
 ZyGcObject *zy_gc_adopt_set(ZyHeap *heap, ZySet *set, ZyTrace item) {

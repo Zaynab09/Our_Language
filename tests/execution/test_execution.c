@@ -366,10 +366,48 @@ static void collections(void)
     runtime_error("show([1][1.0:2])\n", "TypeError");
 }
 
+static void vectors(void)
+{
+    example("scores: vector[whole] = [90, 85, 100]\na = scores\na[1] += 1\n"
+            "b = a[::-1]\nb[0] = 7\n"
+            "show(type(a), len(a), a, 86 within scores, type(b), b[0])\n"
+            "func first(a: vector[whole]):\n    give a[0]\n"
+            "v: vector = scores\nshow(first(v))\nscores = [9, 8]\n"
+            "cycle i within scores:\n    show(i)\n",
+            "vector 3 [90, 86, 100] true vector 7\n90\n9\n8\n");
+    example("r: vector[real] = [2, 4.5]\nr[1] = 3\n"
+            "seal q: vector[octet] = [0, 1]\nq[1] = +255\n"
+            "show(type(r[0]), r[1], type(q[1]), q[1])\n"
+            "blueprint Student:\n    marks: vector[text] = [\"да\"]\n"
+            "show(Student().marks[0], type([1]), type([]))\n",
+            "real 3.0 octet 255\nда list list\n");
+    example("v: vector[whole] = [7]\na = v\nattempt:\n    a[0] = false\n"
+            "rescue:\n    show(v[0])\n", "7\n");
+    compile_error("v: vector[whole] = [1, \"x\"]\n", "expected whole, got text");
+    compile_error("v: vector[octet] = [256]\n", "OverflowError");
+    compile_error("v: vector[octet] = [1]\nv[0] = 256\n", "OverflowError");
+    compile_error("v: vector[whole] = [1]\nv[0] = \"x\"\n", "expected whole, got text");
+    compile_error("v: vector[text] = [\"a\"]\nn: whole = v[0]\n", "expected whole, got text");
+    compile_error("v: vector[whole] = []\nv: vector[text] = []\n", "conflicting type annotation");
+    compile_error("v: vector[dynamic] = []\n", "concrete element type");
+    compile_error("v: list[whole] = []\n", "expected vector[T]");
+    compile_error("v: vector[] = []\n", "SyntaxError");
+    compile_error("v: vector[whole, real] = []\n", "SyntaxError");
+    runtime_error("func f():\n    give \"x\"\nv: vector[whole] = [1, f()]\n",
+                  "vector element 1: expected whole, got text");
+    runtime_error("func f(a: vector[whole]):\n    give a\nv: vector[text] = []\nf(v[:])\n",
+                  "expected vector[whole], got vector[text]");
+    runtime_error("func f(a: vector[whole]):\n    give a\nf([1])\n", "got list");
+    runtime_error("v: vector[whole] = []\nshow(v[0])\n", "IndexError");
+    runtime_error("v: vector[whole] = [1]\nv[1] = 2\n", "IndexError");
+    runtime_error("v: vector[whole] = [1]\nshow({v: 2})\n", "unhashable");
+}
+
 int main(void)
 {
     builtins();
     collections();
+    vectors();
     example("", "");
     example("x = 10 + 20\nshow(x)\nseal limit = 40\nx = limit - x\nshow(x)\n", "30\n10\n");
     example("show(2 + 3 * 4, (2 + 3) * 4, 2 ** 3 ** 2, -7 // 3, -7 % 3, 7 / 2)\n",

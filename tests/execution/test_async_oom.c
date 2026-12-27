@@ -70,6 +70,11 @@ int main(void)
         "cycle pair within items(span(1, 4)):\n"
         "    pair[0] += pair[1]\n"
         "    show(next(iter(pair)))\n", NULL);
+    check_allocations("typed vectors",
+        "func copy(v: vector[text]):\n    give v[::-1]\n"
+        "v: vector[text] = [\"a\" + \"b\", \"x\"]\n"
+        "w: vector[text] = copy(v)\nw[0] = v[0] + \"!\"\n"
+        "empty: vector[text] = w[0:0]\nshow(w, len(empty))\n", NULL);
     check_allocations("linked instances and collections",
         "use people\nuser = people.User(input(\"Name: \"))\n"
         "data = {\"name\": user.greet(), (1, 2): [1, 2, 3]}\n"

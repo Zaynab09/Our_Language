@@ -17,6 +17,7 @@ typedef struct {
     bool captured; /* used by a nested function, needs a cell */
     bool annotated;
     ZyType type; /* of every value stored here, DYNAMIC without an annotation */
+    ZyType element_type; /* T of vector[T], DYNAMIC for an unparameterized type */
 } ZySymbol;
 
 /* Where a new closure takes a cell from when the function is created. */

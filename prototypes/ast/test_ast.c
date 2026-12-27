@@ -918,6 +918,17 @@ static void zy_test_annotations(void)
     ZyAstSpec expr = {.kind = ZY_AST_EXPR_STMT, .span = zy_span(24, 32),
                       .as.single.expr = saved.items[0]};
     assert(zy_ast_make(arena, &expr, &out) == ZY_AST_BAD_INPUT && !out);
+    a.as.name.element_type = zy_span(33, 36); /* crosses b */
+    params[0] = zy_build(arena, a);
+    assert(zy_ast_make(arena, &func, &out) == ZY_AST_BAD_INPUT && !out);
+    a.as.name.element_type = zy_span(31, 33); /* overlaps the base type */
+    assert(zy_ast_make(arena, &a, &out) == ZY_AST_BAD_INPUT && !out);
+    a.as.name.element_type = (ZySourceSpan){8, 33, 34};
+    assert(zy_ast_make(arena, &a, &out) == ZY_AST_BAD_INPUT && !out);
+    a.as.name.type_name = (ZySourceSpan){0};
+    a.as.name.element_type = zy_span(33, 34);
+    assert(zy_ast_make(arena, &a, &out) == ZY_AST_BAD_INPUT && !out);
+    a.as.name.element_type = (ZySourceSpan){0};
     ZySourceSpan bad_types[] = {{8, 27, 32}, zy_span(27, 27), zy_span(28, 27), zy_span(24, 26)};
     for (size_t i = 0; i < sizeof(bad_types) / sizeof(bad_types[0]); ++i) {
         a.as.name.type_name = bad_types[i];
@@ -931,6 +942,12 @@ static void zy_test_annotations(void)
     params[0] = zy_build(arena, a);
     assert(zy_ast_make(arena, &func, &out) == ZY_AST_BAD_INPUT && !out);
 
+    assign.as.assign.element_type = zy_span(13, 16); /* overlaps the value */
+    assert(zy_ast_make(arena, &assign, &out) == ZY_AST_BAD_INPUT && !out);
+    assign.as.assign.type_name = (ZySourceSpan){0};
+    assign.as.assign.element_type = zy_span(8, 12);
+    assert(zy_ast_make(arena, &assign, &out) == ZY_AST_BAD_INPUT && !out);
+    assign.as.assign.element_type = (ZySourceSpan){0};
     ZySourceSpan bad_assign[] = {{8, 8, 12}, zy_span(8, 8), zy_span(5, 12), zy_span(8, 16)};
     for (size_t i = 0; i < sizeof(bad_assign) / sizeof(bad_assign[0]); ++i) {
         assign.as.assign.type_name = bad_assign[i];

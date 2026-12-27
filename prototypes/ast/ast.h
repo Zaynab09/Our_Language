@@ -44,7 +44,8 @@ typedef enum {
  * Parameters are NAME nodes and bodies are BLOCKs. A NAME span always
  * covers just the identifier, even in "x: whole". Parameter annotations
  * follow that span and belong to the enclosing FUNC. Both type_name
- * fields cover the type token without the colon, or are {0} if omitted.
+ * fields cover the type token without the colon. In vector[T] the separate
+ * element_type span covers T. Absent annotations and arguments are {0}.
  * Resolve the spelling with zy_type_from_name during semantic analysis.
  * Only a block or module can have an empty span. The parser supplies the
  * file's actual [0, source_length) as the MODULE span. Containment then
@@ -53,7 +54,7 @@ typedef struct {
     ZyAstKind kind;
     ZySourceSpan span;
     union {
-        struct { ZySourceSpan type_name; } name; /* only for FUNC parameters */
+        struct { ZySourceSpan type_name, element_type; } name; /* only for FUNC parameters */
         /* For "await f() + x", op covers "await" and operand is the CALL
          * for f(). The UNARY node is the left child of the BINARY '+'. */
         struct { ZySourceSpan op; const ZyAstNode *operand; } unary;
@@ -76,6 +77,7 @@ typedef struct {
              * target once, then combine the old value with the original RHS.
              * Simple names keep the parser's existing ASSIGN + BINARY form. */
             ZySourceSpan compound_op;
+            ZySourceSpan element_type;            /* T in vector[T] */
         } assign;
         /* EXPR_STMT, EMIT, GIVE and TRIGGER require one expression. */
         struct { const ZyAstNode *expr; } single;

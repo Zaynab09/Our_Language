@@ -180,6 +180,9 @@ static void rune_literals(void)
     assert(m->constant_count == 3 && m->constants[0].tag == ZY_VALUE_RUNE);
     output(m, "A A 65 A\n");
     zy_bytecode_free(m);
+    example("show(len(\"a\\0b\"), \"Ж\\n🙂\"[2], '\\0' == '\\0', \"\" == \"\")\n",
+            "3 🙂 true true\n");
+    compile_error("show(\"\\u0041\")\n", "unknown escape");
     compile_error("show('\\q')\n", "unknown escape");
     compile_error("show('')\n", "expected one character");
     compile_error("show('ab')\n", "expected one character");
@@ -197,9 +200,16 @@ static void rune_literals(void)
     assert(root);
     for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
         assert(!zy_compile_ast(root, bad[i], strlen(bad[i]), &error));
-        assert(error.offset == 5 && strstr(error.message, "invalid rune"));
+        if (!strcmp(bad[i], "show('abc')\n"))
+            assert(error.offset == 5 && strstr(error.message, "invalid rune"));
+        else
+            assert(error.offset == 6 && strstr(error.message, "invalid UTF-8"));
     }
     zy_arena_destroy(arena);
+    /* The decoder reports the first bad byte, even after a valid escape. */
+    const char invalid[] = "show(\"a\\n\xff\\q\")\n";
+    assert(!zy_compile_source(invalid, sizeof invalid - 1, &error));
+    assert(error.offset == 9 && strstr(error.message, "invalid UTF-8"));
 }
 
 static void lifetime(void)

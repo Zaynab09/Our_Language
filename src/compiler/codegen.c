@@ -2,6 +2,7 @@
 #include "zyron/collection.h"
 #include "zyron/semantic.h"
 #include "collections/table.h"
+#include "lexer/literal.h"
 #include "source_position.h"
 
 #include <errno.h>
@@ -24,6 +25,7 @@ typedef struct {
 
 typedef struct {
     ZySemantic *semantic;
+    ZySource source;
     ZyBytecode *module;
     ZyMap *indices;
     ZyExecError *error;
@@ -97,57 +99,36 @@ static bool make_text(Compiler *c, size_t offset, const char *bytes, size_t n, Z
     return true;
 }
 
-/* The lexer normally checks the length. The AST entry point can also
- * supply literals directly, so reject malformed and overlong sequences. */
-static bool single_rune(const unsigned char *s, size_t n, uint32_t *out)
-{
-    uint32_t value;
-    if (n == 1 && s[0] < 0x80) value = s[0];
-    else if (n == 2 && (s[0] & 0xe0) == 0xc0) value = s[0] & 0x1fu;
-    else if (n == 3 && (s[0] & 0xf0) == 0xe0) value = s[0] & 0x0fu;
-    else if (n == 4 && (s[0] & 0xf8) == 0xf0) value = s[0] & 0x07u;
-    else return false;
-    for (size_t i = 1; i < n; ++i) {
-        if ((s[i] & 0xc0) != 0x80) return false;
-        value = (value << 6) | (s[i] & 0x3fu);
-    }
-    static const uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
-    if (value < minimum[n] || !zy_exec_valid_rune(value)) return false;
-    *out = value;
-    return true;
-}
-
-/* Keep one escape path for text and rune until the lexer exposes its decoder. */
+/* The semantic scratch buffer holds a full source length. A decoded
+ * literal is never longer than its spelling and may contain zero bytes. */
 static bool quoted_value(Compiler *c, ZySourceSpan span, ZyValue *out)
 {
-    const char *source = c->semantic->source;
-    char quote = source[span.begin];
-    if (span.end - span.begin < 2 || source[span.end - 1] != quote)
-        return zy_exec_error(c->error, span.begin, "CompileError: invalid quoted literal");
-    char *buffer = c->semantic->name;
-    size_t n = 0;
-    for (size_t i = span.begin + 1; i < span.end - 1; i++) {
-        char ch = source[i];
-        if (ch == '\\') {
-            if (++i == span.end - 1)
-                return zy_exec_error(c->error, i, "CompileError: incomplete escape");
-            switch (source[i]) {
-            case 'n': ch = '\n'; break;
-            case 't': ch = '\t'; break;
-            case 'r': ch = '\r'; break;
-            case '0': ch = '\0'; break;
-            case '"': case '\\': case '\'': ch = source[i]; break;
-            default: return zy_exec_error(c->error, i, "CompileError: unknown escape");
-            }
+    ZySourceSpan bad = {0};
+    ZyLiteralStatus status;
+    if (c->source.bytes[span.begin] == '"') {
+        size_t length;
+        char *buffer = c->semantic->name;
+        status = zy_literal_text(c->source, span, buffer, &length, &bad);
+        if (status == ZY_LITERAL_OK) return make_text(c, span.begin, buffer, length, out);
+    } else {
+        uint32_t code;
+        status = zy_literal_rune(c->source, span, &code, &bad);
+        if (status == ZY_LITERAL_OK) {
+            *out = zy_rune(code);
+            return true;
         }
-        buffer[n++] = ch;
     }
-    if (quote == '"') return make_text(c, span.begin, buffer, n, out);
-    uint32_t rune;
-    if (!single_rune((const unsigned char *)buffer, n, &rune))
-        return zy_exec_error(c->error, span.begin, "CompileError: invalid rune literal");
-    *out = zy_rune(rune);
-    return true;
+    if (status == ZY_LITERAL_BAD_ESCAPE) {
+        /* Point at the offending character as in existing CLI diagnostics. */
+        if (bad.end - bad.begin == 1)
+            return zy_exec_error(c->error, bad.begin, "CompileError: incomplete escape");
+        return zy_exec_error(c->error, bad.begin + 1, "CompileError: unknown escape");
+    }
+    if (status == ZY_LITERAL_BAD_UTF8)
+        return zy_exec_error(c->error, bad.begin, "CompileError: invalid UTF-8 in literal");
+    if (status == ZY_LITERAL_BAD_RUNE)
+        return zy_exec_error(c->error, bad.begin, "CompileError: invalid rune literal");
+    return zy_exec_error(c->error, span.begin, "CompileError: invalid quoted literal");
 }
 
 static bool read_literal(Compiler *c, ZySourceSpan span, ZyValue *out)
@@ -813,6 +794,7 @@ ZyBytecode *zy_compile_typed_ast(const ZyAstNode *root, const char *source, size
     } else if (zy_map_new(key, sizeof(uint32_t), &c.indices) != ZY_COLL_OK) {
         zy_exec_error(error, 0, "MemoryError: constant index");
     } else {
+        c.source = (ZySource){source, length, zy_ast_view(root)->span.file_id};
         c.module = zy_bytecode_new(semantic.count, error);
         bool ok = c.module != NULL;
         for (size_t i = 0; ok && i < semantic.count; i++) ok = compile_chunk(&c, i);

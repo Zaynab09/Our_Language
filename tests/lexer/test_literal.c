@@ -206,3 +206,10 @@ void test_literals(void) {
     every_escape();
     bad_arguments();
 }
+
+#ifdef ZY_LITERAL_TEST_MAIN
+int main(void) {
+    test_literals();
+    return EXIT_SUCCESS;
+}
+#endif
